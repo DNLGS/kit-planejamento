@@ -14,13 +14,14 @@ import { gravarConfig, INSTALADO, lerConfig, lerJson, normalizar, PADRAO, PAPEIS
 import { conferir, doKit } from './nucleo/despacho.mjs';
 import { atualizar, garantirPasta } from './nucleo/estado.mjs';
 import { criar, descartar, integrar, ver } from './nucleo/paralelo.mjs';
+import { lerPendencias, registrarPendencia, removerPendencia, rodarFila } from './nucleo/rodar.mjs';
 import { acharTask, impeditivos, listarTasks, prontas, validar } from './nucleo/tarefas.mjs';
 import { rodarSuite } from './nucleo/testes.mjs';
 
 const [cmd = 'ajuda', ...resto] = process.argv.slice(2);
 const op = (nome) => resto.includes(`--${nome}`);
 const valorDe = (nome) => { const i = resto.indexOf(`--${nome}`); return i < 0 ? '' : resto[i + 1] || ''; };
-const args = resto.filter((a, i) => !a.startsWith('--') && !['--forcar', '--ia'].includes(resto[i - 1]));
+const args = resto.filter((a, i) => !a.startsWith('--') && !['--forcar', '--ia', '--modelo', '--limite'].includes(resto[i - 1]));
 const dizer = (t) => process.stdout.write(`${t}\n`);
 const listar = (passos, simular) => dizer(`${simular ? 'SIMULAÇÃO, nada foi alterado\n' : ''}${passos.length ? passos.join('\n') : 'nada a mudar'}`);
 
@@ -100,6 +101,46 @@ const COMANDOS = {
     const c = projeto();
     if (args.length) for (const n of args) dizer(`${n} → ${arquivar(c, n)}`);
     else dizer(candidatos(c).map((x) => `${x.nome}: ${x.pendentes.length ? `pendente ${x.pendentes.join(', ')}` : 'pronto para arquivar'}`).join('\n') || 'nenhum plano');
+  },
+
+  pendencias() {
+    const c = projeto();
+    const [acao, alvo, motivo, recomendacao] = args;
+    if (acao === 'registrar') {
+      const tid = id(alvo);
+      if (!motivo) throw new Error('use: pendencias registrar T-012 "<motivo>" ["<recomendacao>"]');
+      const t = acharTask(c, tid);
+      registrarPendencia(c.principal, { id: tid, titulo: t?.titulo || '', motivo, recomendacao: recomendacao || '' });
+      return dizer(`${tid}: decisão crítica registrada`);
+    }
+    if (acao === 'resolver') {
+      const qual = alvo === 'todas' ? 'todas' : id(alvo);
+      const n = removerPendencia(c.principal, qual);
+      return dizer(n ? `${n} pendência(s) resolvida(s)` : 'nenhuma pendência correspondente');
+    }
+    if (acao === 'limpar') {
+      const n = removerPendencia(c.principal, 'todas');
+      return dizer(`${n} pendência(s) removida(s)`);
+    }
+    if (acao) throw new Error('use: pendencias [registrar T-012 "<motivo>" ["<rec>"] | resolver T-012|todas | limpar]');
+    const lista = lerPendencias(c.principal);
+    if (!lista.length) return dizer('Nenhuma decisão crítica pendente.');
+    dizer(lista.map((p) => `- ${p.id}${p.titulo ? ` (${p.titulo})` : ''}: ${p.motivo}${p.recomendacao ? `\n  Recomendação: ${p.recomendacao}` : ''}`).join('\n'));
+  },
+
+  rodar() {
+    const c = projeto();
+    const ia = valorDe('ia');
+    if (ia && !IAS[ia]) throw new Error(`--ia aceita: ${Object.keys(IAS).join(', ')}`);
+    const lim = Number(valorDe('limite') || 20);
+    if (!Number.isInteger(lim) || lim < 1) throw new Error('--limite precisa ser um inteiro positivo');
+    const semCommits = op('sem-commits') || /\bsem\s+commits?\b/i.test(args.join(' '));
+    const alvo = args.join(' ').replace(/\bsem\s+commits?\b/gi, '').trim();
+    const r = rodarFila(c, {
+      ia, alvo, modelo: valorDe('modelo'), limite: lim, semCommits, simular: op('simular'), cli: comandoCli(),
+      log: (m) => dizer(m),
+    });
+    dizer(r.texto);
   },
 
   modelos() {

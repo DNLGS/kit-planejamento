@@ -57,12 +57,15 @@ test('instalar: simula sem escrever, preserva o que é do usuário, é repetíve
   assert.equal(s.hooks.PreToolUse[0].hooks[0].command, 'rtk hook claude');
   assert.equal(Object.keys(s.hooks).length, 6);
   assert.equal(arvore(c.p('.kit-agentes/backup')).filter((f) => f.endsWith('leitor.md')).length, 1);
-  assert.equal(arvore(c.p('.claude/skills')).length, 7);
-  assert.equal(arvore(c.p('.config/opencode/commands')).length, 7);
-  assert.equal(arvore(c.p('.gemini/config/plugins/kit-agentes/skills')).length, 7);
+  assert.equal(arvore(c.p('.claude/skills')).length, 8);
+  assert.equal(arvore(c.p('.config/opencode/commands')).length, 8);
+  assert.equal(arvore(c.p('.gemini/config/plugins/kit-agentes/skills')).length, 8);
   assert.equal(fs.existsSync(c.p('.claude/skills/kit-novo/SKILL.md')), true);
   assert.equal(fs.existsSync(c.p('.config/opencode/commands/kit-novo.md')), true);
   assert.equal(fs.existsSync(c.p('.gemini/config/plugins/kit-agentes/skills/kit-novo/SKILL.md')), true);
+  assert.equal(fs.existsSync(c.p('.claude/skills/kit-rodar/SKILL.md')), true);
+  assert.equal(fs.existsSync(c.p('.config/opencode/commands/kit-rodar.md')), true);
+  assert.equal(fs.existsSync(c.p('.gemini/config/plugins/kit-agentes/skills/kit-rodar/SKILL.md')), true);
   assert.equal(fs.existsSync(c.p('.claude/skills/kit-entregar/SKILL.md')), false);
   assert.equal(fs.existsSync(c.p('.config/opencode/commands/kit-entregar.md')), false);
   assert.equal(fs.existsSync(c.p('.gemini/config/plugins/kit-agentes/skills/kit-entregar/SKILL.md')), false);
@@ -73,11 +76,14 @@ test('instalar: simula sem escrever, preserva o que é do usuário, é repetíve
   assert.doesNotMatch(
     ler(c.p('.claude/skills/kit-planejar/SKILL.md'))
       + ler(c.p('.claude/skills/kit-novo/SKILL.md'))
+      + ler(c.p('.claude/skills/kit-rodar/SKILL.md'))
       + ler(c.p('.config/opencode/plugins/kit/index.ts'))
       + ler(c.p('.config/opencode/commands/kit-andamento.md'))
       + ler(c.p('.config/opencode/commands/kit-novo.md'))
+      + ler(c.p('.config/opencode/commands/kit-rodar.md'))
       + ler(c.p('.gemini/config/plugins/kit-agentes/skills/kit-planejar/SKILL.md'))
-      + ler(c.p('.gemini/config/plugins/kit-agentes/skills/kit-novo/SKILL.md')),
+      + ler(c.p('.gemini/config/plugins/kit-agentes/skills/kit-novo/SKILL.md'))
+      + ler(c.p('.gemini/config/plugins/kit-agentes/skills/kit-rodar/SKILL.md')),
     /\{\{\w+\}\}/,
   );
 
@@ -287,4 +293,16 @@ test('migrar: cria o config novo a partir do antigo sem mexer no resto', (t) => 
   assert.equal(JSON.parse(ler(path.join(p.raiz, '.kit/config.json'))).comandos.test, 'npm test');
   assert.ok(fs.existsSync(path.join(p.raiz, '.claude/sdd.json')));
   assert.match(c.rodar(p.raiz, 'migrar').tudo, /já está/);
+});
+
+test('cli: pendencias e rodar --simular funcionam ponta a ponta', (t) => {
+  const c = casa(t);
+  const p = projeto();
+  t.after(p.fim);
+  assert.match(c.rodar(p.raiz, 'pendencias').tudo, /Nenhuma decisão crítica/);
+  assert.match(c.rodar(p.raiz, 'rodar', '--simular', '--ia', 'antigravity').tudo, /SIMULAÇÃO \(antigravity\): próximo lote = T-012/);
+  assert.match(c.rodar(p.raiz, 'pendencias', 'registrar', 'T-012', 'muda contrato público', 'manter campo antigo').tudo, /T-012: decisão crítica registrada/);
+  assert.match(c.rodar(p.raiz, 'pendencias').tudo, /T-012.*muda contrato público[\s\S]*manter campo antigo/);
+  assert.match(c.rodar(p.raiz, 'rodar', '--simular', '--ia', 'antigravity').tudo, /nenhuma task pronta.*T-012/);
+  assert.match(c.rodar(p.raiz, 'pendencias', 'resolver', 'T-012').tudo, /1 pendência\(s\) resolvida\(s\)/);
 });

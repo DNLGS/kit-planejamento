@@ -4,6 +4,7 @@ import { lerFila, lerPendentes } from './aprendizados.mjs';
 import { candidatos } from './arquivo.mjs';
 import { mesmo, relativo } from './caminhos.mjs';
 import { atualizar, lerEstado } from './estado.mjs';
+import { lerPendencias } from './rodar.mjs';
 import { acharTask, listarTasks, marcarFeitas, prontas } from './tarefas.mjs';
 
 export function resumo(cfg, { curto = false } = {}) {
@@ -26,6 +27,8 @@ export function resumo(cfg, { curto = false } = {}) {
   if (fila >= cfg.limites.fila) l.push(`Fila de aprendizados: ${fila}. Acione o escriba`);
   else if (fila && !curto) l.push(`Fila de aprendizados: ${fila}`);
   if (pend) l.push(`Aprendizados esperando aprovação: ${pend} (kit aprendizados)`);
+  const crit = lerPendencias(cfg.principal);
+  if (crit.length) l.push(`Decisões críticas pendentes: ${crit.map((x) => x.id).join(', ')} (kit pendencias)`);
   if (!curto) {
     if (e.testes) l.push(`Última suíte: ${e.testes.status} em ${new Date(e.testes.inicio).toLocaleString('pt-BR')}${Object.entries(e.sujo).some(([f, q]) => q >= e.testes.inicio && relativo(cfg.raiz, f) !== null) ? ' (há edição depois dela)' : ''}`);
     const arq = candidatos(cfg).filter((c) => !c.pendentes.length);

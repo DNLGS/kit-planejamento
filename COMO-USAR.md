@@ -48,6 +48,16 @@ Depois, feche e reabra a IA.
 /executar S-1        uma sprint inteira
 ```
 
+**`/rodar`**: executa todas as tasks prontas de uma vez, sem precisar chamar `/executar` de novo. Abre uma **sessão nova (contexto limpo)** para cada lote, pula qualquer task que exigir decisão crítica (e quem depender dela) para seguir o resto, e no final entrega um resumo só com o que foi feito e as **decisões críticas** que precisam de você.
+
+```
+/rodar                      todas as tasks prontas
+/rodar S-1                  só a sprint S-1
+/rodar --ia antigravity     escolhendo a IA
+```
+
+Também pode rodar direto no terminal: `node "$HOME\.kit-agentes\cli.mjs" rodar`.
+
 **`/revisar`**: procura problema no que mudou. Não corrige nada.
 
 ```
@@ -61,7 +71,8 @@ Depois, feche e reabra a IA.
 
 | Quero... | Comando |
 |---|---|
-| Criar um projeto do zero | `/novo` e depois `/executar` |
+| Criar um projeto do zero | `/novo` e depois `/executar` ou `/rodar` |
+| Executar todas as tasks direto (sessão nova por lote) | `/rodar` |
 | Corrigir um bug | `/planejar` e depois `/executar` |
 | Criar algo novo | `/planejar` e depois `/executar` |
 | Só conferir o que mudou | `/revisar` |

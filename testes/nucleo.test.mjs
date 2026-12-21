@@ -16,7 +16,8 @@ import { mapa } from '../nucleo/mapa.mjs';
 import { montar } from '../nucleo/pacote.mjs';
 import { comandoTocaSegredo, ehSegredo, perigo } from '../nucleo/seguranca.mjs';
 import { criar, integrar, ver } from '../nucleo/paralelo.mjs';
-import { acharTask, impeditivos, lerTasks, prontas, proximoId, validar } from '../nucleo/tarefas.mjs';
+import { lerPendencias, registrarPendencia, removerPendencia, rodarFila } from '../nucleo/rodar.mjs';
+import { acharTask, impeditivos, lerTasks, marcarFeitas, prontas, proximoId, validar } from '../nucleo/tarefas.mjs';
 import { lerJUnit, rodarSuite } from '../nucleo/testes.mjs';
 import { projeto, TASK } from './apoio.mjs';
 
@@ -445,4 +446,68 @@ test('planejador recebe modelo do nível, próximo ID e comandos', (t) => {
   const p = usar(t);
   const r = pedir(p, 'planejador', 'NIVEL: ENXUTO\nLER: src/cte.mjs\nDOSSIE\n...').prompt;
   for (const e of [/MODELO ENXUTO/, /PRÓXIMO ID: T-013/, /test: npm test/, /1: export function emitir/]) assert.match(r, e);
+});
+
+test('rodar: executa em sessões novas por lote, pula decisão crítica e dependentes, e resume no fim', (t) => {
+  const mk = (id, dep, arq) => `### ${id}: Task ${id}\n- [ ] Concluída\n- TIPO: api · DEP: ${dep}\n- ARQ: ${arq}\n`;
+  const p = usar(t, {
+    config: { limites: { paralelo: 1 } },
+    arquivos: {
+      'docs/planos/cfop.md': null,
+      'docs/planos/fila.md': mk('T-001', 'nenhuma', 'src/a.mjs')
+        + mk('T-002', 'T-001', 'src/b.mjs')
+        + mk('T-003', 'T-002', 'src/c.mjs')
+        + mk('T-004', 'T-001', 'src/d.mjs'),
+    },
+  });
+  const marcar = (id) => {
+    const f = path.join(p.raiz, 'docs/planos/fila.md');
+    fs.writeFileSync(f, marcarFeitas(fs.readFileSync(f, 'utf8'), [id]).md);
+  };
+  const chamadas = [];
+  const r = rodarFila(p.cfg, {
+    ia: 'antigravity',
+    cli: 'kit',
+    executarSessao({ ia, prompt }) {
+      chamadas.push({ ia, prompt });
+      const id = prompt.match(/\/kit-executar (T-\d+)/)[1];
+      if (id === 'T-002') return { status: 0, saida: 'CRITICO: T-002 — migração apaga coluna antiga | RECOMENDACAO: criar coluna nova em duas fases' };
+      marcar(id);
+      return { status: 0, saida: `${id} concluída` };
+    },
+  });
+
+  assert.equal(chamadas.length, 3);
+  assert.deepEqual(r.concluidas.map((x) => x.id), ['T-001', 'T-004']);
+  assert.deepEqual(r.pendencias.map((x) => x.id), ['T-002']);
+  assert.deepEqual(r.aguardando.map((x) => x.id), ['T-003']);
+  assert.match(r.texto, /Sessões executadas: 3/);
+  assert.match(r.texto, /T-002 \(Task T-002\): migração apaga coluna antiga/);
+  assert.match(r.texto, /Recomendação: criar coluna nova em duas fases/);
+  assert.match(r.texto, /Tasks aguardando essas decisões: T-003/);
+  assert.match(resumo(p.cfg), /Decisões críticas pendentes: T-002/);
+
+  // Simular não executa sessões e respeita pendências existentes.
+  const sim = rodarFila(p.cfg, { ia: 'claude', simular: true, executarSessao: () => { throw new Error('não deveria chamar'); } });
+  assert.match(sim.texto, /SIMULAÇÃO \(claude\): nenhuma task pronta/);
+
+  // Resolver pendência libera T-002 e T-003.
+  assert.equal(removerPendencia(p.raiz, 'T-002'), 1);
+  assert.equal(lerPendencias(p.raiz).length, 0);
+  registrarPendencia(p.raiz, { id: 'T-002', motivo: 'teste' });
+  assert.equal(removerPendencia(p.raiz, 'todas'), 1);
+});
+
+test('rodar: sessão que falha sem concluir não entra em loop infinito', (t) => {
+  const p = usar(t);
+  let n = 0;
+  const r = rodarFila(p.cfg, {
+    ia: 'claude',
+    limite: 5,
+    executarSessao() { n++; return { status: 1, saida: 'erro de autenticação' }; },
+  });
+  assert.equal(n, 1);
+  assert.equal(r.concluidas.length, 0);
+  assert.equal(r.pendencias.length, 1);
+  assert.match(r.pendencias[0].motivo, /sessão falhou \(código 1\)/);
 });

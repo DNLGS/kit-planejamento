@@ -39,4 +39,4 @@ O kit anexa task, regras, aprendizados, mapa e comandos. Não repita no pedido.
 - Ao usuário: frases completas e simples; o que foi feito, prova, o que não foi verificado.
 
 ## CLI
-`{{KIT}} <comando>`: andamento · proximas · validar [T-012] · testar · concluir T-012 · worktree criar|ver|integrar T-012 · aprendizados · arquivar · modelos · configurar · doutor
+`{{KIT}} <comando>`: andamento · proximas · validar [T-012] · testar · concluir T-012 · worktree criar|ver|integrar T-012 · aprendizados · arquivar · pendencias · rodar · modelos · configurar · doutor

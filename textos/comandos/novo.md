@@ -62,4 +62,4 @@ LIB: nome versão · assinatura · exemplo · link
 - `ENXUTO`: 1 arquivo em `planos/` com 2 a 5 tasks (1ª task cria a base + teste passando).
 - Rode `{{KIT}} validar` até zerar problemas e rode `{{KIT}} doutor`.
 
-FIM: pasta criada · stack e arquitetura · docs gerados · tasks da 1ª sprint (ID, título, paralelas) · decisões tomadas · resultado do `doutor` · próximo passo: `/executar` (ou abrir a IA na pasta criada e rodar `/executar`) e `/configurar` se quiser ajustar modelos.
+FIM: pasta criada · stack e arquitetura · docs gerados · tasks da 1ª sprint (ID, título, paralelas) · decisões tomadas · resultado do `doutor` · próximo passo: `/executar` (1 lote) ou `/rodar` (tudo automático com sessão nova por lote; ou abrir a IA na pasta criada) e `/configurar` se quiser ajustar modelos.

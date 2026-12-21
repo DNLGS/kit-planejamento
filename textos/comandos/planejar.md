@@ -52,4 +52,4 @@ COMPLETO: SPEC → DESIGN → PLAN → TASKS em sequência, sem esperar aprovaç
 - `{{KIT}} validar` → devolva os problemas ao planejador até zerar.
 - Leia as tasks: alguém sem contexto executaria? Se não, o que falta vai para a task.
 
-FIM: nível · tasks (ID, título, paralelas) · decisões tomadas · ASSUMIDOS · o que ficou fora. Informe que `/executar` está pronto; não peça permissão.
+FIM: nível · tasks (ID, título, paralelas) · decisões tomadas · ASSUMIDOS · o que ficou fora. Informe que `/executar` (1 lote) ou `/rodar` (tudo automático com sessão nova por lote) está pronto; não peça permissão.

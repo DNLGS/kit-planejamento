@@ -11,6 +11,7 @@ Um núcleo de regras, um adaptador fino por IA. Cada agente faz um serviço, só
 | `/kit-configurar` | IA e esforço por tipo de tarefa, neste projeto |
 | `/kit-planejar` | escolhe o tamanho (direto, enxuto, completo), pesquisa e gera as tasks |
 | `/kit-executar` | teste → código → revisão → verificação → fechamento e commit local, em paralelo quando dá |
+| `/kit-rodar` | executa todas as tasks em sequência automática com sessão nova por lote e resumo só de decisões críticas |
 | `/kit-revisar` | revisa e verifica, sem corrigir |
 | `/kit-andamento` | onde parou e o próximo passo |
 
@@ -56,6 +57,8 @@ node "$HOME\.kit-agentes\cli.mjs" instalar --remover
 
 `node ~/.kit-agentes/cli.mjs <comando>`, na pasta do projeto:
 
+- `rodar [alvo] [--ia antigravity|claude|opencode]`: executa todos os lotes em sessões novas (contexto limpo), pulando decisões críticas e resumindo só elas no fim
+- `pendencias [resolver T-012|todas]`: lista ou marca como resolvidas as decisões críticas registradas no modo autônomo
 - `doutor`: prova que os hooks e a config estão ativos
 - `validar [T-012]`: confere as tasks sem usar IA
 - `modelos [filtro]`: modelos reais, preço e esforços aceitos

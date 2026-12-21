@@ -1,0 +1,246 @@
+// Execução contínua em sessões novas: roda um lote por sessão (contexto limpo), pula decisões críticas e resume no fim.
+import { execFileSync, spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { barras } from './caminhos.mjs';
+import { INSTALADO, lerJson } from './config.mjs';
+import { garantirPasta } from './estado.mjs';
+import { acharTask, listarTasks, sobrepoe } from './tarefas.mjs';
+
+const arquivoPendencias = (raiz) => path.join(raiz, '.kit', 'pendencias.json');
+
+export function lerPendencias(raiz) {
+  try {
+    const v = JSON.parse(fs.readFileSync(arquivoPendencias(raiz), 'utf8'));
+    return Array.isArray(v) ? v : [];
+  } catch {
+    return [];
+  }
+}
+
+function gravarPendencias(raiz, lista) {
+  const dir = garantirPasta(raiz);
+  const f = path.join(dir, 'pendencias.json');
+  if (!lista.length) { fs.rmSync(f, { force: true }); return; }
+  fs.writeFileSync(f, `${JSON.stringify(lista, null, 2)}\n`);
+}
+
+export function registrarPendencia(raiz, { id, titulo = '', motivo, recomendacao = '' }) {
+  const atual = lerPendencias(raiz).filter((p) => p.id !== id);
+  atual.push({
+    id,
+    titulo: String(titulo || '').trim(),
+    motivo: String(motivo || 'decisão crítica pendente').trim(),
+    recomendacao: String(recomendacao || '').trim(),
+    quando: new Date().toISOString(),
+  });
+  gravarPendencias(raiz, atual);
+  return atual;
+}
+
+export function removerPendencia(raiz, alvo) {
+  const atual = lerPendencias(raiz);
+  if (alvo === 'todas') { gravarPendencias(raiz, []); return atual.length; }
+  const resto = atual.filter((p) => p.id !== alvo);
+  gravarPendencias(raiz, resto);
+  return atual.length - resto.length;
+}
+
+function casaAlvo(cfg, t, alvo) {
+  if (!alvo) return true;
+  if (/^T-\d+[a-z]?$/i.test(alvo)) return t.id.toUpperCase() === alvo.toUpperCase();
+  const q = alvo.toLowerCase();
+  const rel = barras(path.relative(cfg.raiz, t.arquivo)).toLowerCase();
+  return t.grupo.toLowerCase().includes(q) || path.basename(t.arquivo, '.md').toLowerCase().includes(q) || rel.includes(q);
+}
+
+// Próximo lote executável respeitando alvo, dependências e tasks puladas por decisão crítica.
+export function selecionarLote(cfg, { alvo = '', pular = new Set() } = {}) {
+  const todas = listarTasks(cfg, { arquivadas: true });
+  const feitas = new Set(todas.filter((t) => t.feita).map((t) => t.id));
+  const lote = [];
+  for (const t of todas) {
+    if (t.feita || pular.has(t.id) || !casaAlvo(cfg, t, alvo)) continue;
+    if (!t.dep.every((d) => feitas.has(d))) continue;
+    if (lote.length < cfg.limites.paralelo && !lote.some((o) => sobrepoe(o, t))) lote.push(t);
+  }
+  return lote;
+}
+
+export function dependentesDe(cfg, bloqueadas, alvo = '') {
+  const abertas = listarTasks(cfg).filter((t) => !t.feita && casaAlvo(cfg, t, alvo));
+  const travadas = new Set(bloqueadas);
+  let mudou = true;
+  while (mudou) {
+    mudou = false;
+    for (const t of abertas) {
+      if (travadas.has(t.id)) continue;
+      if (t.dep.some((d) => travadas.has(d))) { travadas.add(t.id); mudou = true; }
+    }
+  }
+  return abertas.filter((t) => travadas.has(t.id) && !bloqueadas.has(t.id));
+}
+
+export function colherCriticos(saida) {
+  const achados = [];
+  const re = /^\W*CRITICO:\s*(T-\d+[a-z]?)\s*[—–-]\s*([^|\r\n]+?)(?:\s*\|\s*RECOMENDA[CÇ][AÃ]O:\s*(.+))?$/gim;
+  for (const m of String(saida || '').matchAll(re)) {
+    achados.push({ id: m[1].toUpperCase(), motivo: m[2].trim(), recomendacao: (m[3] || '').trim() });
+  }
+  return achados;
+}
+
+export function detectarIa(preferida = '') {
+  if (preferida) return preferida;
+  if (process.env.ANTIGRAVITY_CONVERSATION_ID || process.env.ANTIGRAVITY_LS_ADDRESS) return 'antigravity';
+  if (process.env.CLAUDECODE || process.env.CLAUDE_CODE_ENTRYPOINT) return 'claude';
+  if (process.env.OPENCODE) return 'opencode';
+  const reg = lerJson(path.join(INSTALADO(), 'instalado.json')).valor;
+  for (const ia of ['antigravity', 'claude', 'opencode']) if (reg?.ias?.includes(ia)) return ia;
+  return 'antigravity';
+}
+
+export function promptDoLote(lote, { cli, semCommits = false } = {}) {
+  const ids = lote.map((t) => t.id).join(' ');
+  const lista = lote.map((t) => `${t.id}: ${t.titulo}`).join(' | ');
+  return [
+    `/kit-executar ${ids}${semCommits ? ' sem commits' : ''}`,
+    '',
+    `MODO AUTÔNOMO (sessão nova, contexto limpo). Execute SOMENTE este lote: ${lista}.`,
+    'Regras adicionais desta execução:',
+    '- Não peça confirmação ao usuário. Decisões não críticas: escolha a melhor opção (padrão do projeto > mais simples > mais reversível), registre em DECISOES e siga.',
+    '- Ao terminar o lote com a suíte verde, conclua as tasks e faça o commit local automaticamente (salvo se "sem commits" foi pedido). Sem push.',
+    '- Se alguma task exigir DECISÃO CRÍTICA (ação destrutiva/irreversível, dinheiro/produção/segurança com risco de dano, ambiguidade sem desempate ou 3 rodadas reprovadas):',
+    '  1) NÃO execute nem chute essa task.',
+    `  2) Registre imediatamente: ${cli} pendencias registrar <T-xxx> "<o que precisa decidir>" "<sua recomendacao>"`,
+    '  3) Escreva no final uma linha exata: CRITICO: <T-xxx> — <o que precisa decidir> | RECOMENDACAO: <sua recomendacao>',
+    '  4) Siga executando as demais tasks deste lote que não dependam dela.',
+  ].join('\n');
+}
+
+export function executarSessaoCli({ ia, prompt, cwd, modelo = '' }) {
+  const env = { ...process.env };
+  delete env.CLAUDECODE;
+  delete env.CLAUDE_CODE_ENTRYPOINT;
+  delete env.ANTIGRAVITY_CONVERSATION_ID;
+  const win = process.platform === 'win32';
+
+  if (ia === 'antigravity') {
+    const args = ['-p', prompt, '--mode', 'auto', ...(modelo ? ['--model', modelo] : [])];
+    const r = spawnSync('agy', args, { cwd, env, encoding: 'utf8', maxBuffer: 20e6 });
+    return { status: r.status ?? (r.error ? 1 : 0), saida: `${r.stdout || ''}${r.stderr || ''}${r.error ? `\n${r.error.message}` : ''}` };
+  }
+  if (ia === 'claude') {
+    const args = ['-p', '--permission-mode', 'auto', ...(modelo ? ['--model', modelo] : [])];
+    const r = spawnSync('claude', args, { cwd, env, input: prompt, shell: win, encoding: 'utf8', maxBuffer: 20e6 });
+    return { status: r.status ?? (r.error ? 1 : 0), saida: `${r.stdout || ''}${r.stderr || ''}${r.error ? `\n${r.error.message}` : ''}` };
+  }
+  if (ia === 'opencode') {
+    const tmp = path.join(os.tmpdir(), `kit-rodar-${process.pid}-${Date.now()}.md`);
+    fs.writeFileSync(tmp, prompt);
+    try {
+      const args = ['run', '--agent', 'orquestrador', '--auto', ...(modelo ? ['--model', modelo] : []), '--file', tmp, 'Siga exatamente as instrucoes do arquivo anexado.'];
+      const r = spawnSync('opencode', args, { cwd, env, shell: win, encoding: 'utf8', maxBuffer: 20e6 });
+      return { status: r.status ?? (r.error ? 1 : 0), saida: `${r.stdout || ''}${r.stderr || ''}${r.error ? `\n${r.error.message}` : ''}` };
+    } finally {
+      try { fs.rmSync(tmp, { force: true }); } catch { /* ok */ }
+    }
+  }
+  throw new Error(`IA não suportada em rodar: ${ia}. Use: antigravity, claude ou opencode`);
+}
+
+function headAtual(raiz) {
+  try { return execFileSync('git', ['-C', raiz, 'rev-parse', '--short', 'HEAD'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim(); } catch { return ''; }
+}
+
+function commitsDesde(raiz, antes) {
+  if (!antes) return [];
+  try {
+    return execFileSync('git', ['-C', raiz, 'log', '--oneline', `${antes}..HEAD`], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim().split('\n').filter(Boolean);
+  } catch { return []; }
+}
+
+export function formatarResumo({ concluidas, pendencias, aguardando, commits, rodadas, limite, interrompidoPorLimite, cli }) {
+  const linhas = ['# RESUMO DA EXECUÇÃO AUTÔNOMA'];
+  linhas.push(`Sessões executadas: ${rodadas}${interrompidoPorLimite ? ` (parou no limite de ${limite})` : ''}`);
+  linhas.push(`Concluídas: ${concluidas.length}${concluidas.length ? ` — ${concluidas.map((t) => `${t.id} (${t.titulo})`).join(' · ')}` : ''}`);
+  if (commits.length) linhas.push(`Commits locais:\n${commits.map((c) => `- ${c}`).join('\n')}`);
+
+  if (pendencias.length) {
+    linhas.push(`\n## DECISÕES CRÍTICAS PENDENTES (${pendencias.length})`);
+    for (const p of pendencias) {
+      linhas.push(`- ${p.id}${p.titulo ? ` (${p.titulo})` : ''}: ${p.motivo}${p.recomendacao ? `\n  Recomendação: ${p.recomendacao}` : ''}`);
+    }
+    if (aguardando.length) linhas.push(`Tasks aguardando essas decisões: ${aguardando.map((t) => t.id).join(', ')}`);
+    linhas.push(`Depois de decidir: ${cli} pendencias resolver <T-xxx> (ou "todas") e rode novamente.`);
+  } else {
+    linhas.push('\n## DECISÕES CRÍTICAS PENDENTES\nNenhuma. Tudo pronto.');
+  }
+  return linhas.join('\n');
+}
+
+export function rodarFila(cfg, { ia = '', alvo = '', modelo = '', limite = 20, semCommits = false, simular = false, cli = 'kit', log = () => {}, executarSessao = executarSessaoCli } = {}) {
+  const escolhida = detectarIa(ia);
+  const pular = new Set(lerPendencias(cfg.principal).map((p) => p.id));
+  const concluidas = [];
+  const headInicial = headAtual(cfg.raiz);
+  let rodadas = 0;
+
+  if (simular) {
+    const lote = selecionarLote(cfg, { alvo, pular });
+    return {
+      concluidas,
+      pendencias: lerPendencias(cfg.principal),
+      aguardando: dependentesDe(cfg, pular, alvo),
+      rodadas: 0,
+      texto: lote.length
+        ? `SIMULAÇÃO (${escolhida}): próximo lote = ${lote.map((t) => `${t.id} ${t.titulo}`).join(' · ')}${pular.size ? `\nPuladas por pendência crítica: ${[...pular].join(', ')}` : ''}`
+        : `SIMULAÇÃO (${escolhida}): nenhuma task pronta para executar${pular.size ? ` (pendências críticas: ${[...pular].join(', ')})` : ''}.`,
+    };
+  }
+
+  while (rodadas < limite) {
+    const lote = selecionarLote(cfg, { alvo, pular });
+    if (!lote.length) break;
+    rodadas++;
+    log(`[sessão ${rodadas}/${limite} · ${escolhida}] ${lote.map((t) => t.id).join(', ')}`);
+    const prompt = promptDoLote(lote, { cli, semCommits });
+    const res = executarSessao({ ia: escolhida, prompt, cwd: cfg.raiz, modelo });
+
+    for (const c of colherCriticos(res.saida)) {
+      const t = acharTask(cfg, c.id);
+      if (!lerPendencias(cfg.principal).some((p) => p.id === c.id)) {
+        registrarPendencia(cfg.principal, { id: c.id, titulo: t?.titulo || '', motivo: c.motivo, recomendacao: c.recomendacao });
+      }
+    }
+
+    const pendenciasAgora = new Set(lerPendencias(cfg.principal).map((p) => p.id));
+    for (const t of lote) {
+      const atual = acharTask(cfg, t.id);
+      if (!atual || atual.feita) {
+        concluidas.push(t);
+        removerPendencia(cfg.principal, t.id);
+        continue;
+      }
+      pular.add(t.id);
+      if (!pendenciasAgora.has(t.id)) {
+        const resumoErro = String(res.saida || '').trim().split(/\r?\n/).filter((l) => l.trim()).slice(-2).join(' | ').slice(0, 240);
+        registrarPendencia(cfg.principal, {
+          id: t.id,
+          titulo: t.titulo,
+          motivo: res.status ? `sessão falhou (código ${res.status}): ${resumoErro || 'sem saída'}` : `sessão encerrou sem concluir a task${resumoErro ? `: ${resumoErro}` : ''}`,
+          recomendacao: 'Revise o bloqueio ou a task e rode novamente após ajustar.',
+        });
+      }
+    }
+  }
+
+  const interrompidoPorLimite = rodadas >= limite && selecionarLote(cfg, { alvo, pular }).length > 0;
+  const pendencias = lerPendencias(cfg.principal);
+  const bloqueadas = new Set([...pular, ...pendencias.map((p) => p.id)]);
+  const aguardando = dependentesDe(cfg, bloqueadas, alvo);
+  const commits = commitsDesde(cfg.raiz, headInicial);
+  const texto = formatarResumo({ concluidas, pendencias, aguardando, commits, rodadas, limite, interrompidoPorLimite, cli });
+  return { concluidas, pendencias, aguardando, commits, rodadas, interrompidoPorLimite, texto };
+}
