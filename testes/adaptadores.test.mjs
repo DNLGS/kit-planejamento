@@ -1,0 +1,242 @@
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+import { projeto } from './apoio.mjs';
+
+const CLI = path.resolve('cli.mjs');
+
+// Casa temporária: nada é lido nem escrito nas pastas reais de Claude e OpenCode.
+function casa(t) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'kit casa ação-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3 }));
+  const env = {
+    ...process.env,
+    KIT_CASA: dir,
+    CLAUDE_CONFIG_DIR: path.join(dir, '.claude'),
+    XDG_CONFIG_HOME: path.join(dir, '.config'),
+    ANTIGRAVITY_CONFIG_DIR: path.join(dir, '.gemini', 'config'),
+  };
+  delete env.CLAUDE_PROJECT_DIR;
+  const rodar = (cwd, ...a) => {
+    const r = spawnSync(process.execPath, [CLI, ...a], { cwd, env, encoding: 'utf8' });
+    return { ...r, tudo: r.stdout + r.stderr };
+  };
+  const hook = (e) => {
+    const r = spawnSync(process.execPath, [path.join(dir, '.kit-agentes/adaptadores/claude/hook.mjs')], { env, input: JSON.stringify(e), encoding: 'utf8' });
+    assert.equal(r.status, 0, r.stderr);
+    return r.stdout ? JSON.parse(r.stdout) : null;
+  };
+  const hookAgy = (e) => {
+    const r = spawnSync(process.execPath, [path.join(dir, '.kit-agentes/adaptadores/antigravity/hook.mjs')], { env, input: JSON.stringify(e), encoding: 'utf8' });
+    assert.equal(r.status, 0, r.stderr);
+    return r.stdout ? JSON.parse(r.stdout) : null;
+  };
+  return { dir, rodar, hook, hookAgy, p: (...x) => path.join(dir, ...x) };
+}
+const ler = (f) => fs.readFileSync(f, 'utf8');
+const arvore = (d) => (fs.existsSync(d) ? fs.readdirSync(d, { recursive: true, withFileTypes: true }).filter((x) => x.isFile()).map((x) => path.relative(d, path.join(x.parentPath, x.name)).replaceAll('\\', '/')).sort() : []);
+
+test('instalar: simula sem escrever, preserva o que é do usuário, é repetível e remove tudo', (t) => {
+  const c = casa(t);
+  fs.mkdirSync(c.p('.claude/agents'), { recursive: true });
+  const settings = { model: 'opus', hooks: { PreToolUse: [{ matcher: 'Bash', hooks: [{ type: 'command', command: 'rtk hook claude' }] }] } };
+  fs.writeFileSync(c.p('.claude/settings.json'), JSON.stringify(settings));
+  fs.writeFileSync(c.p('.claude/agents/leitor.md'), 'leitor do usuário');
+  fs.writeFileSync(c.p('.claude/agents/meu.md'), 'meu');
+
+  assert.match(c.rodar(c.dir, 'instalar', '--simular').tudo, /SIMULAÇÃO/);
+  assert.equal(fs.existsSync(c.p('.kit-agentes')), false);
+
+  const r = c.rodar(c.dir, 'instalar');
+  assert.equal(r.status, 0, r.tudo);
+  const s = JSON.parse(ler(c.p('.claude/settings.json')));
+  assert.equal(s.model, 'opus');
+  assert.equal(s.hooks.PreToolUse[0].hooks[0].command, 'rtk hook claude');
+  assert.equal(Object.keys(s.hooks).length, 6);
+  assert.equal(arvore(c.p('.kit-agentes/backup')).filter((f) => f.endsWith('leitor.md')).length, 1);
+  assert.equal(arvore(c.p('.claude/skills')).length, 6);
+  assert.equal(arvore(c.p('.config/opencode/commands')).length, 6);
+  assert.equal(arvore(c.p('.gemini/config/plugins/kit-agentes/skills')).length, 6);
+  assert.equal(fs.existsSync(c.p('.claude/skills/kit-entregar/SKILL.md')), false);
+  assert.equal(fs.existsSync(c.p('.config/opencode/commands/kit-entregar.md')), false);
+  assert.equal(fs.existsSync(c.p('.gemini/config/plugins/kit-agentes/skills/kit-entregar/SKILL.md')), false);
+  assert.equal(arvore(c.p('.gemini/config/plugins/kit-agentes/agents')).length, 7);
+  assert.ok(arvore(c.p('.config/opencode/agents')).includes('orquestrador.md'));
+  assert.ok(fs.existsSync(c.p('.gemini/config/plugins/kit-agentes/plugin.json')));
+  assert.ok(fs.existsSync(c.p('.gemini/config/plugins/kit-agentes/hooks.json')));
+  assert.doesNotMatch(
+    ler(c.p('.claude/skills/kit-planejar/SKILL.md'))
+      + ler(c.p('.config/opencode/plugins/kit/index.ts'))
+      + ler(c.p('.config/opencode/commands/kit-andamento.md'))
+      + ler(c.p('.gemini/config/plugins/kit-agentes/skills/kit-planejar/SKILL.md')),
+    /\{\{\w+\}\}/,
+  );
+
+  const de_novo = c.rodar(c.dir, 'instalar').tudo;
+  assert.doesNotMatch(de_novo, /backup|hooks em/);
+  assert.equal(JSON.parse(ler(c.p('.claude/settings.json'))).hooks.PreToolUse.length, 2);
+  const doutor = c.rodar(c.dir, 'doutor').tudo;
+  assert.match(doutor, /Claude Code: hook bloqueia comando perigoso/);
+  assert.match(doutor, /Antigravity: hook bloqueia comando perigoso/);
+  assert.doesNotMatch(doutor, /FALHA/);
+
+  assert.equal(c.rodar(c.dir, 'instalar', '--remover').status, 0);
+  assert.deepEqual(JSON.parse(ler(c.p('.claude/settings.json'))), settings);
+  assert.deepEqual(arvore(c.p('.claude')), ['agents/meu.md', 'settings.json']);
+  assert.deepEqual(arvore(c.p('.config')), []);
+  assert.deepEqual(arvore(c.p('.gemini/config/plugins')), []);
+});
+
+test('configurar e sincronizar: modelo por projeto nas duas IAs, sem estragar opencode.json', (t) => {
+  const c = casa(t);
+  const p = projeto({ arquivos: { '.opencode/opencode.json': '{"theme":"x","agents":{"meu":{"model":"a/b"}}}', 'docs/agentes/programador-tributos.md': '---\ndescription: Programador de tributos. Use em ICMS.\n---\nICMS usa tabela T.\n' } });
+  t.after(p.fim);
+  c.rodar(p.raiz, 'instalar');
+  const r = c.rodar(p.raiz, 'configurar', 'claude', 'programar', 'sonnet#high');
+  assert.equal(r.status, 0, r.tudo);
+  const md = ler(path.join(p.raiz, '.claude/agents/programador.md'));
+  assert.match(md, /model: sonnet\neffort: high/);
+  assert.match(ler(path.join(p.raiz, '.claude/agents/programador-tributos.md')), /model: sonnet[\s\S]*ICMS usa tabela T/);
+  assert.match(c.rodar(p.raiz, 'configurar', 'claude', 'programar', 'sonnet#turbo').tudo, /ERRO: esforço "turbo"/);
+  assert.match(c.rodar(p.raiz, 'configurar', 'claude', 'programar', 'gpt-9').tudo, /não existe no Claude/);
+  assert.match(c.rodar(p.raiz, 'configurar', 'claude', 'orquestrar', 'opus').tudo, /própria sessão/);
+
+  const cfg = JSON.parse(ler(path.join(p.raiz, '.kit/config.json')));
+  cfg.ias.opencode = { programar: 'prov/m#high', 'programar.forte': 'prov/g#max' };
+  fs.writeFileSync(path.join(p.raiz, '.kit/config.json'), JSON.stringify(cfg));
+  assert.match(c.rodar(p.raiz, 'doutor').tudo, /FALHA modelos e agentes do projeto em dia/);
+  c.rodar(p.raiz, 'sincronizar');
+  const oc = JSON.parse(ler(path.join(p.raiz, '.opencode/opencode.json')));
+  assert.deepEqual(oc, { theme: 'x', agents: { meu: { model: 'a/b' }, programador: { model: 'prov/m#high' } } });
+  assert.match(ler(path.join(p.raiz, '.opencode/agents/programador-forte.md')), /model: "prov\/g#max"/);
+  c.rodar(p.raiz, 'configurar', 'claude', 'programar', '-');
+  assert.equal(fs.existsSync(path.join(p.raiz, '.claude/agents/programador.md')), false);
+
+  const ra = c.rodar(p.raiz, 'configurar', 'antigravity', 'programar', 'pro');
+  assert.equal(ra.status, 0, ra.tudo);
+  assert.match(ler(path.join(p.raiz, '.agents/agents/programador.md')), /model: pro\nsubagent: true\nmainAgent: false/);
+  assert.match(ler(path.join(p.raiz, '.agents/agents/programador-tributos.md')), /model: pro[\s\S]*ICMS usa tabela T/);
+  assert.match(c.rodar(p.raiz, 'configurar', 'antigravity', 'programar', 'modelo-fake').tudo, /inválido no Antigravity/);
+  assert.match(c.rodar(p.raiz, 'configurar', 'antigravity', 'orquestrar', 'pro').tudo, /própria sessão/);
+  c.rodar(p.raiz, 'configurar', 'antigravity', 'programar', '-');
+  assert.equal(fs.existsSync(path.join(p.raiz, '.agents/agents/programador.md')), false);
+});
+
+test('hook do Antigravity: delega com pacote, fecha o escopo, colhe anotação e roda suíte no Stop', (t) => {
+  const c = casa(t);
+  const p = projeto({ arquivos: { 'ok.js': 'console.log("QUEBROU"); process.exit(1)' }, config: { comandos: { test: 'node ok.js' } } });
+  t.after(p.fim);
+  c.rodar(p.raiz, 'instalar', '--ia', 'antigravity');
+  const base = { cwd: p.raiz, conversationId: 'conv-main', workspacePaths: [p.raiz] };
+  const pre = (name, args, extra = {}) => c.hookAgy({ ...base, hookEventName: 'PreToolUse', toolCall: { name, args }, ...extra });
+
+  assert.match(c.hookAgy({ ...base, hookEventName: 'SessionStart' }).injectSteps[0].systemMessage.systemMessage, /\/kit-planejar/);
+  assert.match(pre('invoke_subagent', { TypeName: 'research', Prompt: 'x' }).reason, /não é do kit/);
+  assert.match(pre('run_command', { CommandLine: 'git add -A' }).reason, /perigoso/);
+  assert.match(pre('read_file', { Path: path.join(p.raiz, '.env') }).reason, /segredo/);
+  assert.deepEqual(pre('read_file', { Path: path.join(p.raiz, 'src/cte.mjs') }), {});
+
+  const d = pre('invoke_subagent', { TypeName: 'programador', Role: 'Code Implementer', Prompt: 'TASK: T-012' });
+  assert.equal(d.decision, 'allow');
+  assert.match(d.overwrite.Prompt, /# MAPA/);
+
+  const subExtra = { conversationId: 'conv-sub-1', lastUserInput: d.overwrite.Prompt };
+  assert.deepEqual(pre('read_file', { Path: path.join(p.raiz, 'src/cte.mjs') }, subExtra), {});
+  assert.match(pre('read_file', { Path: path.join(p.raiz, 'src/outro.mjs') }, subExtra).reason, /FALTA/);
+  assert.match(pre('write_file', { Path: path.join(p.raiz, 'src/cte.mjs'), Content: '' }, subExtra).reason, /fora de ARQ/);
+  assert.equal(pre('edit_file', { Path: path.join(p.raiz, 'tests/cfop.test.mjs') }, subExtra).decision, 'deny');
+  assert.equal(pre('search_web', { query: 'x' }, subExtra).decision, 'deny');
+
+  const tr = c.p('sub1.jsonl');
+  fs.writeFileSync(tr, `${JSON.stringify({ text: 'FEITO: x\nANOTAR: bug: emitir aceita CFOP vazio' })}\n`);
+  assert.deepEqual(c.hookAgy({ ...base, conversationId: 'conv-sub-1', transcriptPath: tr, hookEventName: 'Stop', terminationReason: 'NO_TOOL_CALL' }), { decision: 'allow' });
+  assert.match(ler(path.join(p.raiz, '.kit/fila/aprendizados.jsonl')), /CFOP vazio/);
+
+  assert.deepEqual(c.hookAgy({ ...base, hookEventName: 'Stop', terminationReason: 'NO_TOOL_CALL', fullyIdle: true, continuationActive: false }), { decision: 'allow' });
+  c.hookAgy({ ...base, hookEventName: 'PostToolUse', toolCall: { name: 'edit_file', args: { Path: path.join(p.raiz, 'src/cte.mjs') } } });
+  const stopFail = c.hookAgy({ ...base, hookEventName: 'Stop', terminationReason: 'NO_TOOL_CALL', fullyIdle: true, continuationActive: false });
+  assert.equal(stopFail.decision, 'continue');
+  assert.match(stopFail.reason, /QUEBROU/);
+  assert.deepEqual(c.hookAgy({ ...base, hookEventName: 'Stop', terminationReason: 'NO_TOOL_CALL', fullyIdle: true, continuationActive: true }), { decision: 'allow' });
+});
+
+test('hook do Claude: delega com pacote, fecha o escopo, colhe anotação e reage a erro', (t) => {
+  const c = casa(t);
+  const p = projeto();
+  t.after(p.fim);
+  c.rodar(p.raiz, 'instalar');
+  const base = { cwd: p.raiz, session_id: 's', transcript_path: c.p('t.jsonl') };
+  const pre = (tool_name, tool_input, sub) => c.hook({ ...base, hook_event_name: 'PreToolUse', tool_name, tool_input, ...(sub ? { agent_id: sub, agent_type: 'programador' } : {}) })?.hookSpecificOutput;
+
+  assert.match(c.hook({ ...base, hook_event_name: 'SessionStart' }).hookSpecificOutput.additionalContext, /Próximas: T-012/);
+  assert.match(pre('Agent', { subagent_type: 'Explore', prompt: 'x' }).permissionDecisionReason, /não é do kit/);
+  assert.match(pre('Bash', { command: 'git add -A' }).permissionDecisionReason, /perigoso/);
+  assert.match(pre('Read', { file_path: path.join(p.raiz, '.env') }).permissionDecisionReason, /segredo/);
+  assert.equal(pre('Read', { file_path: path.join(p.raiz, 'src/cte.mjs') }), undefined);
+
+  const d = pre('Agent', { subagent_type: 'programador', prompt: 'TASK: T-012', description: 'd' });
+  assert.equal(d.updatedInput.description, 'd');
+  assert.match(d.updatedInput.prompt, /# MAPA/);
+  // O vínculo vem da transcrição do subagente, mesmo sem o PostToolUse ter chegado.
+  fs.mkdirSync(c.p('t/subagents'), { recursive: true });
+  fs.writeFileSync(c.p('t/subagents/agent-a1.jsonl'), JSON.stringify({ message: { content: d.updatedInput.prompt } }));
+  assert.equal(pre('Read', { file_path: path.join(p.raiz, 'src/cte.mjs') }, 'a1'), undefined);
+  assert.match(pre('Read', { file_path: path.join(p.raiz, 'src/outro.mjs') }, 'a1').permissionDecisionReason, /FALTA/);
+  assert.match(pre('Write', { file_path: path.join(p.raiz, 'src/cte.mjs'), content: '' }, 'a1').permissionDecisionReason, /fora de ARQ/);
+  assert.equal(pre('Edit', { file_path: path.join(p.raiz, 'tests/cfop.test.mjs') }, 'a1').permissionDecision, 'deny');
+  for (const [f, i] of [['WebFetch', { url: 'x' }], ['mcp__x__y', {}], ['Agent', {}], ['Bash', { command: 'type src\\outro.mjs' }]]) assert.equal(pre(f, i, 'a1').permissionDecision, 'deny', f);
+
+  c.hook({ ...base, hook_event_name: 'SubagentStop', agent_id: 'a1', agent_type: 'programador', last_assistant_message: 'FEITO: x\nANOTAR: bug: emitir aceita CFOP vazio' });
+  assert.match(ler(path.join(p.raiz, '.kit/fila/aprendizados.jsonl')), /CFOP vazio/);
+
+  fs.writeFileSync(path.join(p.raiz, '.kit/estado.lock'), '');
+  fs.utimesSync(path.join(p.raiz, '.kit/estado.lock'), new Date(Date.now() + 60e3), new Date(Date.now() + 60e3));
+  assert.match(pre('Read', { file_path: path.join(p.raiz, 'src/cte.mjs') }, 'a1').permissionDecisionReason, /erro interno/);
+  assert.match(ler(path.join(p.raiz, '.kit/erros.log')), /ocupado/);
+});
+
+test('hook do Claude: suíte roda ao encerrar só quando precisa, e falha segura o encerramento uma vez', (t) => {
+  const c = casa(t);
+  const p = projeto({ arquivos: { 'ok.js': 'console.log("QUEBROU"); process.exit(1)' }, config: { comandos: { test: 'node ok.js' } } });
+  t.after(p.fim);
+  c.rodar(p.raiz, 'instalar');
+  const parar = (extra) => c.hook({ cwd: p.raiz, hook_event_name: 'Stop', background_tasks: [], ...extra });
+  assert.equal(parar(), null);
+  c.hook({ cwd: p.raiz, hook_event_name: 'PostToolUse', tool_name: 'Edit', tool_input: { file_path: path.join(p.raiz, 'src/cte.mjs') } });
+  assert.equal(parar({ background_tasks: [{ status: 'running' }] }), null);
+  const r = parar();
+  assert.equal(r.decision, 'block');
+  assert.match(r.reason, /QUEBROU/);
+  assert.equal(parar(), null);
+});
+
+test('hook do Claude: fora de projeto com kit, só proteções gerais', (t) => {
+  const c = casa(t);
+  c.rodar(c.dir, 'instalar');
+  const fora = fs.mkdtempSync(path.join(os.tmpdir(), 'semkit-'));
+  t.after(() => fs.rmSync(fora, { recursive: true, force: true }));
+  fs.writeFileSync(path.join(fora, 'g.log'), 'x\n'.repeat(40000));
+  const pre = (tool_name, tool_input, extra) => c.hook({ cwd: fora, hook_event_name: 'PreToolUse', tool_name, tool_input, ...extra })?.hookSpecificOutput;
+  assert.equal(pre('Agent', { subagent_type: 'Explore', prompt: 'x' }), undefined);
+  assert.match(pre('Read', { file_path: path.join(fora, 'g.log') }).permissionDecisionReason, /leitor/);
+  assert.equal(pre('Read', { file_path: path.join(fora, 'g.log') }, { agent_id: 'x', agent_type: 'leitor' }), undefined);
+  assert.match(pre('Bash', { command: 'rm -rf x' }).permissionDecisionReason, /perigoso/);
+  assert.equal(c.hook({ cwd: fora, hook_event_name: 'SessionStart' }), null);
+  assert.deepEqual(fs.readdirSync(fora), ['g.log']);
+});
+
+test('migrar: cria o config novo a partir do antigo sem mexer no resto', (t) => {
+  const c = casa(t);
+  const p = projeto({ arquivos: { '.kit/config.json': null, '.claude/sdd.json': '{"docsDir":"docs","test":"npm test"}' } });
+  t.after(p.fim);
+  const antes = arvore(p.raiz);
+  assert.match(c.rodar(p.raiz, 'migrar', '--simular').tudo, /SIMULAÇÃO/);
+  assert.deepEqual(arvore(p.raiz), antes);
+  assert.equal(c.rodar(p.raiz, 'migrar').status, 0);
+  assert.equal(JSON.parse(ler(path.join(p.raiz, '.kit/config.json'))).comandos.test, 'npm test');
+  assert.ok(fs.existsSync(path.join(p.raiz, '.claude/sdd.json')));
+  assert.match(c.rodar(p.raiz, 'migrar').tudo, /já está/);
+});

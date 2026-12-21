@@ -1,0 +1,140 @@
+// Decide se um subagente pode fazer uma ação. Devolve null (pode) ou o motivo do bloqueio.
+import fs from 'node:fs';
+import path from 'node:path';
+import { barras, casa, contarLinhas, ehDocumento, ehManifesto, ehTeste, mesmo, relativo } from './caminhos.mjs';
+import { ehSegredo, perigo } from './seguranca.mjs';
+
+// le: task (ARQ+LER) | projeto (código) | docs · escreve: teste | codigo | docs | null · shell: comandos do config
+export const PERFIS = {
+  leitor: { le: 'projeto', escreve: null, shell: [] },
+  planejador: { le: 'docs', escreve: 'docs', shell: [] },
+  testador: { le: 'task', escreve: 'teste', shell: ['test', 'lint'] },
+  programador: { le: 'task', escreve: 'codigo', shell: ['test', 'lint', 'build', 'format'] },
+  revisor: { le: 'task', escreve: null, shell: [] },
+  verificador: { le: 'task', escreve: null, shell: ['lint', 'build', 'coverage'], suite: true },
+  escriba: { le: 'docs', escreve: 'docs', shell: [] },
+};
+
+// programador-tributos, programador-forte → programador. Agente próprio do projeto (ciot-agent) age como programador.
+export function perfilDe(agente) {
+  const nome = String(agente || '');
+  const base = Object.keys(PERFIS).find((p) => nome === p || nome.startsWith(`${p}-`)) || 'programador';
+  return { base, ...PERFIS[base] };
+}
+
+const FALTA = 'Não contorne. Devolva ao orquestrador: FALTA: <arquivo> — <motivo>';
+const META = /[;&|<>`$\r\n(){}]/;
+
+function permitidos(ctx) {
+  return [...(ctx.task ? [...ctx.task.escrita, ...ctx.task.leitura] : []), ...(ctx.liberados || [])];
+}
+
+// Caminho → relativo à pasta de trabalho. Task com worktree só enxerga a worktree, nunca o checkout principal.
+function localizar(ctx, caminho) {
+  const raiz = ctx.worktree || ctx.cfg.raiz;
+  const abs = path.resolve(ctx.dir || ctx.cfg.raiz, caminho);
+  return { rel: relativo(raiz, abs), abs, fora: `${caminho}: fora de ${raiz}. Use caminho absoluto dentro dela` };
+}
+
+function ler(ctx, perfil) {
+  const { rel, abs, fora } = localizar(ctx, ctx.caminho || '.');
+  if (ehSegredo(abs)) return `${path.basename(abs)}: arquivo de segredo`;
+  // Fora do projeto só entra o que o orquestrador liberou pelo nome completo (um log de servidor, por exemplo).
+  const solto = rel === null && (ctx.liberados || []).find((l) => path.isAbsolute(l.caminho) && mesmo(path.resolve(l.caminho), abs));
+  if (rel === null && !solto) return `${fora}. ${FALTA}`;
+  return conferirLeitura(ctx, perfil, rel ?? barras(abs), abs, solto ? [solto] : permitidos(ctx).filter((p) => casa(p.caminho, rel)));
+}
+
+function conferirLeitura(ctx, perfil, rel, abs, regras) {
+  const { cfg } = ctx;
+  const emDocs = casa(cfg.docsDir, rel);
+  // Manifesto serve a todos; teste pronto serve de exemplo ao testador.
+  const livre = ehManifesto(rel) || (perfil.escreve === 'teste' && ehTeste(rel));
+  if (!regras.length && !livre) {
+    if (casa(`${cfg.docsDir}/arquivo`, rel)) return `${rel}: arquivo morto. ${FALTA}`;
+    if (perfil.le === 'task') return `${rel}: fora do escopo da task ${ctx.task?.id || '(nenhuma informada)'}. ${FALTA}`;
+    if (perfil.le === 'docs' && !emDocs) return `${rel}: ${perfil.base} só lê ${cfg.docsDir}/ e o que veio em LER. ${FALTA}`;
+    if (perfil.le === 'projeto' && ehDocumento(rel, cfg.docsDir)) return `${rel}: documento é com o orquestrador. ${FALTA}`;
+  }
+  if (ctx.acao !== 'ler') return null;
+
+  const total = contarLinhas(abs);
+  if (total === null) return null;
+  const max = cfg.limites.linhasPorLeitura;
+  const ini = ctx.faixa?.ini || 1;
+  const qtd = Math.min(ctx.faixa?.qtd || total, total);
+  const janela = regras.length && regras.every((r) => r.faixa) ? regras.map((r) => r.faixa) : null;
+  if (janela && total > max && !janela.some(([a, b]) => ini >= a - 20 && ini + qtd - 1 <= b + 20)) {
+    return `${rel}: leia só ${janela.map((f) => f.join('-')).join(' ou ')} (use início e quantidade de linhas)`;
+  }
+  if (qtd > max) return `${rel}: ${total} linhas. Leia por faixa de até ${max}; use as linhas do MAPA no pacote ou busque o termo`;
+  const teto = perfil.base === 'leitor' ? cfg.limites.linhasLeitor : cfg.limites.linhasPorTask;
+  if ((ctx.linhasLidas || 0) + qtd > teto) return `teto de ${teto} linhas lidas nesta task. Devolva o que já tem e diga o que falta: FALTA: <trecho> — <motivo>`;
+  ctx.linhas = qtd;
+  return null;
+}
+
+function escrever(ctx, perfil) {
+  const { cfg, task } = ctx;
+  if (!perfil.escreve) return `${perfil.base} não altera arquivos. Só reporte`;
+  const { rel, abs, fora } = localizar(ctx, ctx.caminho || '');
+  if (rel === null) return fora;
+  if (ehSegredo(rel)) return `${rel}: arquivo de segredo`;
+
+  if (perfil.escreve === 'docs') {
+    return casa(cfg.docsDir, rel) && !casa(`${cfg.docsDir}/arquivo`, rel) ? null : `${perfil.base} só escreve em ${cfg.docsDir}/`;
+  }
+  if (!task) return `sem task: o orquestrador precisa delegar com "TASK: T-xxx"`;
+  const alvo = task.escrita.find((a) => casa(a.caminho, rel));
+  if (!alvo) return `${rel}: fora de ARQ da ${task.id}. ${FALTA}`;
+  const teste = mesmo(alvo.caminho, rel) ? alvo.teste : ehTeste(rel);
+  if (perfil.escreve === 'teste' && !teste) return `${rel}: testador só escreve teste. Código é com o programador`;
+  if (perfil.escreve === 'codigo' && teste) return `${rel}: programador não altera teste. Teste errado? Devolva: FALTA: ${rel} — <por que está errado>`;
+  if (ctx.acao === 'criar' && fs.existsSync(abs) && fs.statSync(abs).size > 0) return `${rel} já existe: altere com Edit, não reescreva o arquivo inteiro`;
+  return null;
+}
+
+// Comandos que o perfil pode rodar: { rótulo: comando }. A task também libera o que ela mesma exige em PRONTO.
+export function comandosDe(perfil, { cfg, task, cli }) {
+  const r = {};
+  if (perfil.suite && cli) r.suíte = `${cli} testar`;
+  for (const k of perfil.shell) if (cfg.comandos[k]?.trim()) r[k] = cfg.comandos[k].trim();
+  if (perfil.shell.length) {
+    const extras = [...(task?.campos.PRONTO || '').matchAll(/`([^`]+)`/g)].map((m) => m[1].trim()).filter((c) => /\s/.test(c) && !META.test(c) && !perigo(c));
+    for (const c of extras) if (!Object.values(r).includes(c) && !(perfil.suite && c === cfg.comandos.test)) r[`pronto${Object.keys(r).length}`] = c;
+  }
+  return r;
+}
+
+function rodar(ctx, perfil) {
+  // "cd <pasta da task> &&" antes e "2>&1 | tail -20" depois não mudam o que é executado.
+  let cmd = String(ctx.comando || '').trim().replace(/\s*(2>&1)?\s*(\|\s*(tail|head)\s+(-n\s*)?-?\d+)?\s*$/, '');
+  const cd = cmd.match(/^cd\s+(?:\/d\s+)?("[^"]+"|'[^']+'|\S+)\s*(?:&&|;)\s*/);
+  if (cd) {
+    const destino = cd[1].replace(/^["']|["']$/g, '').replace(/^\/([a-z])\//i, '$1:/');
+    if (mesmo(path.resolve(destino), path.resolve(ctx.worktree || ctx.cfg.raiz))) cmd = cmd.slice(cd[0].length);
+  }
+  const lista = Object.values(comandosDe(perfil, ctx));
+  if (lista.some((c) => cmd === c || (cmd.startsWith(`${c} `) && !META.test(cmd.slice(c.length))))) return null;
+  return `${perfil.base} só roda, um por vez e sem juntar com outro: ${lista.join(' | ') || 'nada (nenhum comando em .kit/config.json)'}. Para ler arquivo use a ferramenta de leitura`;
+}
+
+const BLOQUEADAS = {
+  web: 'pesquisa na internet é só do orquestrador. Devolva: FALTA: <o que precisa saber>',
+  delegar: 'subagente não chama outro agente. Devolva ao orquestrador',
+  mcp: 'ferramenta externa é só do orquestrador. Devolva: FALTA: <o que precisa>',
+};
+
+// ctx: { cfg, agente, task, liberados, worktree, dir, linhasLidas, cli, acao, caminho, faixa, comando }
+export function decidir(ctx) {
+  const perfil = perfilDe(ctx.agente);
+  if (BLOQUEADAS[ctx.acao]) return BLOQUEADAS[ctx.acao];
+  if (ctx.acao === 'ler' || ctx.acao === 'buscar') return ler(ctx, perfil);
+  if (ctx.acao === 'listar') {
+    const { rel, fora } = localizar(ctx, ctx.caminho || '.');
+    return rel === null ? fora : null;
+  }
+  if (ctx.acao === 'editar' || ctx.acao === 'criar') return escrever(ctx, perfil);
+  if (ctx.acao === 'shell') return rodar(ctx, perfil);
+  return null;
+}

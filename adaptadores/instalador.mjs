@@ -1,0 +1,173 @@
+// Copia o núcleo para ~/.kit-agentes e gera agentes, comandos e hooks nas pastas globais de cada IA.
+// Tudo que é sobrescrito vai antes para ~/.kit-agentes/backup/<data>/. --remover desfaz só o que o kit criou.
+import fs from 'node:fs';
+import path from 'node:path';
+import { barras } from '../nucleo/caminhos.mjs';
+import { CASA, INSTALADO, lerConfig, lerJson } from '../nucleo/config.mjs';
+import { doProjeto, globais, MARCA, PAPEL_AGENTE, PASTA_PROJETO } from './gerar.mjs';
+
+const FONTE = path.join(import.meta.dirname, '..');
+const PARTES = ['cli.mjs', 'package.json', 'nucleo', 'textos', 'adaptadores'];
+export const IAS = {
+  claude: { nome: 'Claude Code', dir: () => process.env.CLAUDE_CONFIG_DIR || path.join(CASA(), '.claude') },
+  opencode: { nome: 'OpenCode', dir: () => path.join(process.env.XDG_CONFIG_HOME || path.join(CASA(), '.config'), 'opencode') },
+  antigravity: { nome: 'Antigravity', dir: () => path.join(process.env.ANTIGRAVITY_CONFIG_DIR || path.join(CASA(), '.gemini', 'config'), 'plugins', 'kit-agentes') },
+};
+const EVENTOS = { PreToolUse: 30, PostToolUse: 90, SubagentStop: 30, SessionStart: 30, UserPromptSubmit: 15, Stop: 600 };
+const registro = () => path.join(INSTALADO(), 'instalado.json');
+const doKit = (h) => /\.kit-agentes[\\/]/.test(JSON.stringify(h));
+
+// Troca só as entradas do kit; o resto do settings.json fica como está.
+export function ajustarSettings(s, instalar) {
+  const hooks = {};
+  for (const [evento, grupos] of Object.entries(s.hooks || {})) {
+    const resto = grupos.map((g) => ({ ...g, hooks: (g.hooks || []).filter((h) => !doKit(h)) })).filter((g) => g.hooks.length);
+    if (resto.length) hooks[evento] = resto;
+  }
+  if (instalar) {
+    const command = `node "${barras(path.join(INSTALADO(), 'adaptadores', 'claude', 'hook.mjs'))}"`;
+    for (const [evento, timeout] of Object.entries(EVENTOS)) (hooks[evento] ||= []).push({ hooks: [{ type: 'command', command, timeout }] });
+  }
+  const r = { ...s, hooks };
+  if (!Object.keys(hooks).length) delete r.hooks;
+  return r;
+}
+
+// Não use fs.cpSync recursivo: no Windows ele grava na pasta errada quando o caminho tem acento (usuário "João", por exemplo).
+function copiar(de, para) {
+  const pasta = fs.statSync(de).isDirectory();
+  fs.mkdirSync(pasta ? para : path.dirname(para), { recursive: true });
+  if (!pasta) return fs.copyFileSync(de, para);
+  for (const f of fs.readdirSync(de)) copiar(path.join(de, f), path.join(para, f));
+}
+
+function operador(simular) {
+  const passos = [];
+  const pasta = path.join(INSTALADO(), 'backup', new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19));
+  const faz = (txt, f) => { passos.push(txt); if (!simular) f(); };
+  return {
+    passos,
+    guardar(f) {
+      if (!fs.existsSync(f)) return;
+      const destino = path.join(pasta, barras(path.relative(path.parse(f).root, f)));
+      faz(`backup ${f}`, () => copiar(f, destino));
+    },
+    escrever(f, texto) {
+      if (fs.existsSync(f) && fs.readFileSync(f, 'utf8') === texto) return;
+      if (fs.existsSync(f) && !fs.readFileSync(f, 'utf8').slice(0, 3000).includes(MARCA)) this.guardar(f);
+      faz(`${fs.existsSync(f) ? 'atualiza' : 'cria'} ${f}`, () => { fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, texto); });
+    },
+    apagar(f) { if (fs.existsSync(f)) faz(`remove ${f}`, () => fs.rmSync(f, { recursive: true, force: true })); },
+    faz,
+  };
+}
+
+const limparVazias = (f, ate) => {
+  for (let d = path.dirname(f); d !== ate && d.startsWith(ate); d = path.dirname(d)) {
+    if (!fs.existsSync(d)) continue;
+    if (fs.readdirSync(d).length) return;
+    fs.rmdirSync(d);
+  }
+};
+
+export function instalar({ ias = Object.keys(IAS), simular = false } = {}) {
+  const op = operador(simular);
+  const antes = lerJson(registro()).valor || { arquivos: [], ias: [] };
+  if (path.resolve(FONTE) !== path.resolve(INSTALADO())) {
+    op.faz(`copia o núcleo para ${INSTALADO()}`, () => {
+      for (const p of PARTES) {
+        fs.rmSync(path.join(INSTALADO(), p), { recursive: true, force: true });
+        copiar(path.join(FONTE, p), path.join(INSTALADO(), p));
+      }
+    });
+  }
+  const padrao = lerJson(path.join(INSTALADO(), 'padrao.json')).valor || {};
+  const arquivos = [];
+  for (const ia of ias) {
+    const dir = IAS[ia].dir();
+    for (const [rel, texto] of Object.entries(globais(ia, padrao.ias))) {
+      const f = path.join(dir, rel);
+      op.escrever(f, texto);
+      arquivos.push(f);
+    }
+    if (ia === 'claude') {
+      const f = path.join(dir, 'settings.json');
+      const s = lerJson(f);
+      if (s.erro) throw new Error(`settings.json ilegível, nada foi alterado nele: ${s.erro}`);
+      const novo = `${JSON.stringify(ajustarSettings(s.valor || {}, true), null, 2)}\n`;
+      if (!fs.existsSync(f) || fs.readFileSync(f, 'utf8') !== novo) {
+        op.guardar(f);
+        op.faz(`hooks em ${f}`, () => { fs.mkdirSync(dir, { recursive: true }); fs.writeFileSync(f, novo); });
+      }
+    }
+  }
+  // O que uma versão anterior criou e esta não cria mais. IA não citada agora continua instalada.
+  const deOutra = (f) => antes.ias.some((ia) => !ias.includes(ia) && f.startsWith(IAS[ia].dir() + path.sep));
+  for (const f of antes.arquivos) {
+    if (arquivos.includes(f) || deOutra(f)) continue;
+    op.apagar(f);
+    const ia = antes.ias.find((x) => IAS[x] && f.startsWith(IAS[x].dir() + path.sep));
+    if (!simular && ia) limparVazias(f, ia === 'antigravity' ? path.dirname(IAS[ia].dir()) : IAS[ia].dir());
+  }
+  const todos = [...arquivos, ...antes.arquivos.filter(deOutra)];
+  op.faz(`registro em ${registro()}`, () => fs.writeFileSync(registro(), JSON.stringify({ quando: new Date().toISOString(), ias: [...new Set([...antes.ias, ...ias])], arquivos: todos }, null, 2)));
+  return op.passos;
+}
+
+export function remover({ simular = false } = {}) {
+  const op = operador(simular);
+  const reg = lerJson(registro()).valor;
+  if (!reg) throw new Error('o kit não está instalado');
+  for (const f of reg.arquivos) {
+    op.apagar(f);
+    const ia = reg.ias.find((x) => IAS[x] && f.startsWith(IAS[x].dir() + path.sep));
+    if (!simular && ia) limparVazias(f, ia === 'antigravity' ? path.dirname(IAS[ia].dir()) : IAS[ia].dir());
+  }
+  if (reg.ias.includes('claude')) {
+    const f = path.join(IAS.claude.dir(), 'settings.json');
+    const s = lerJson(f);
+    if (s.valor) { op.guardar(f); op.faz(`tira os hooks de ${f}`, () => fs.writeFileSync(f, `${JSON.stringify(ajustarSettings(s.valor, false), null, 2)}\n`)); }
+  }
+  // padrao.json e backup são do usuário: ficam.
+  for (const p of [...PARTES, 'instalado.json']) op.apagar(path.join(INSTALADO(), p));
+  return op.passos;
+}
+
+// Aplica modelo, esforço e especialidades do .kit/config.json nas pastas do projeto.
+export function sincronizar(raiz, { simular = false } = {}) {
+  const cfg = lerConfig(raiz);
+  if (!cfg.ativo) throw new Error('projeto sem .kit/config.json; rode /iniciar');
+  const op = operador(simular);
+  const iasProjeto = lerJson(path.join(cfg.raiz, '.kit', 'config.json')).valor?.ias || {};
+  for (const ia of Object.keys(IAS)) {
+    const pasta = path.join(cfg.raiz, PASTA_PROJETO[ia]);
+    const arquivos = doProjeto(cfg, ia, iasProjeto);
+    for (const [rel, texto] of Object.entries(arquivos)) op.escrever(path.join(cfg.raiz, rel), texto);
+    const ag = path.join(pasta, 'agents');
+    for (const f of fs.existsSync(ag) ? fs.readdirSync(ag) : []) {
+      const abs = path.join(ag, f);
+      if (f.endsWith('.md') && !arquivos[`${path.basename(pasta)}/agents/${f}`] && fs.readFileSync(abs, 'utf8').includes(`<!-- ${MARCA} -->`)) op.apagar(abs);
+    }
+  }
+  sincronizarOpencode(cfg, iasProjeto.opencode || {}, op);
+  return op.passos;
+}
+
+// No OpenCode o modelo vai em agents.<id>.model do .opencode/opencode.json; o resto do arquivo é do usuário.
+function sincronizarOpencode(cfg, ias, op) {
+  const f = path.join(cfg.raiz, '.opencode', 'opencode.json');
+  const lido = lerJson(f);
+  if (lido.erro) throw new Error(`não dá para ajustar o modelo sem estragar o arquivo (tem comentário?): ${lido.erro}`);
+  const novo = structuredClone(lido.valor || {});
+  for (const [papel, nome] of Object.entries(PAPEL_AGENTE)) {
+    if (papel === 'programar.forte') continue;
+    if (ias[papel]) ((novo.agents ||= {})[nome] ||= {}).model = ias[papel];
+    else if (novo.agents?.[nome]) {
+      delete novo.agents[nome].model;
+      if (!Object.keys(novo.agents[nome]).length) delete novo.agents[nome];
+    }
+  }
+  if (novo.agents && !Object.keys(novo.agents).length) delete novo.agents;
+  if (JSON.stringify(novo) === JSON.stringify(lido.valor || {})) return;
+  op.faz(`modelos em ${f}`, () => { fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, `${JSON.stringify(novo, null, 2)}\n`); });
+}

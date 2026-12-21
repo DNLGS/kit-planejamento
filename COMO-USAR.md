@@ -1,0 +1,72 @@
+# Como usar os comandos
+
+Funciona igual no Claude Code e no OpenCode. Abra a IA na pasta do projeto e digite o comando.
+
+## O caminho normal
+
+```
+/planejar o que você quer   →   /executar
+```
+
+Voltou no dia seguinte e não lembra onde parou? `/andamento`.
+
+## Uma vez por projeto
+
+**`/iniciar`**: prepara o projeto. Acha os comandos de teste e build e cria a configuração.
+Pule se o projeto já tem a pasta `.kit`.
+
+**`/configurar`**: escolhe qual IA faz cada serviço. Sem nada, aplica uma sugestão e mostra a tabela; ajuste o que quiser depois.
+
+```
+/configurar
+/configurar programar sonnet#medium
+```
+
+Depois, feche e reabra a IA.
+
+## No dia a dia
+
+**`/planejar`**: explique o que quer, com suas palavras. Ele escolhe o tamanho do trabalho e cria as tasks. Só pergunta se a decisão for crítica; o que assumiu aparece no fim. Não escreve código.
+
+```
+/planejar corrigir o frete de MG, deve ser 18,00 e está saindo 25,00
+/planejar tela de relatório de vendas por período, com filtro por cliente
+```
+
+**`/executar`**: faz as tasks. Escreve o teste, programa, revisa, confere, aprova aprendizados, arquiva o plano pronto e faz o commit local assim que terminar. Não pede OK antes do commit: mostra no fim o que fez. Nunca faz push sem você pedir.
+
+```
+/executar            as próximas que estão prontas
+/executar T-012      só essa task
+/executar S-1        uma sprint inteira
+```
+
+**`/revisar`**: procura problema no que mudou. Não corrige nada.
+
+```
+/revisar             tudo que mudou
+/revisar T-012       só essa task
+```
+
+**`/andamento`**: mostra o que foi feito, o que falta e o próximo passo.
+
+## Qual usar?
+
+| Quero... | Comando |
+|---|---|
+| Corrigir um bug | `/planejar` e depois `/executar` |
+| Criar algo novo | `/planejar` e depois `/executar` |
+| Só conferir o que mudou | `/revisar` |
+| Saber onde parei | `/andamento` |
+| Trocar a IA de um serviço | `/configurar` |
+
+## Bom saber
+
+- O `/executar` faz commit local automaticamente assim que pronto (com duas ou mais tasks independentes, trabalha em paralelo e faz um commit por task). Não quer commits? Escreva `sem commits` junto do comando.
+- Dá para começar numa IA e continuar na outra: o progresso fica salvo no projeto.
+- Apareceu uma mensagem com `[kit]`? É uma trava avisando o motivo. Em geral a IA resolve sozinha; se ela parar, responda o que ela perguntar.
+- Algo estranho? Na pasta do projeto, rode no terminal:
+
+```powershell
+node "$HOME\.kit-agentes\cli.mjs" doutor
+```

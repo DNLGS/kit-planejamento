@@ -1,0 +1,167 @@
+// Antigravity: um único hook para todos os eventos. Traduz o payload camelCase, chama o núcleo e devolve o contrato protojson.
+import fs from 'node:fs';
+import path from 'node:path';
+import { lerConfig } from '../../nucleo/config.mjs';
+import { encerrar, preparar, vincular } from '../../nucleo/despacho.mjs';
+import { garantirPasta, lerEstado } from '../../nucleo/estado.mjs';
+import { antes, aoIniciar, aoPedir, depoisDeEditar, motivoFalha, precisaTestar } from '../../nucleo/eventos.mjs';
+import { rodarSuite } from '../../nucleo/testes.mjs';
+import { comandoCli } from '../gerar.mjs';
+
+const ACAO = {
+  read_file: 'ler', view_file: 'ler', view_file_outline: 'ler', view_code_item: 'ler',
+  grep_search: 'buscar', ripgrep: 'buscar',
+  find_by_name: 'listar', list_dir: 'listar', glob: 'listar',
+  edit_file: 'editar', replace_file_content: 'editar', multi_replace_file_content: 'editar',
+  write_file: 'criar', write_to_file: 'criar',
+  run_command: 'shell',
+  search_web: 'web', read_url_content: 'web',
+  invoke_subagent: 'delegar',
+};
+const acaoDe = (t) => ACAO[t] || (String(t || '').startsWith('mcp_') ? 'mcp' : 'outra');
+const ehEdicao = (t) => ['editar', 'criar'].includes(acaoDe(t));
+const MARCA = /\[kit:[0-9a-f]{8}\]/;
+
+function lerTextoInicio(arquivo) {
+  if (!arquivo) return '';
+  try { return fs.readFileSync(arquivo, 'utf8').slice(0, 200000); } catch { return ''; }
+}
+
+function ultimaRespostaDe(arquivo) {
+  if (!arquivo) return '';
+  try {
+    const linhas = fs.readFileSync(arquivo, 'utf8').trim().split(/\r?\n/).slice(-40).reverse();
+    for (const l of linhas) {
+      try {
+        const j = JSON.parse(l);
+        const txt = j?.text || j?.content || j?.message?.content || j?.response || j?.plannerResponse?.response;
+        if (typeof txt === 'string' && txt.trim()) return txt;
+        if (Array.isArray(txt)) {
+          const s = txt.map((c) => (typeof c === 'string' ? c : c?.text || '')).join('\n').trim();
+          if (s) return s;
+        }
+      } catch { /* linha não-JSON */ }
+    }
+    return '';
+  } catch { return ''; }
+}
+
+function acharSub(cfg, e) {
+  const id = e.conversationId;
+  if (!id || !cfg.ativo) return null;
+  const existente = lerEstado(cfg.principal).agentes[id];
+  if (existente) return existente;
+  const entrada = String(e.lastUserInput || '');
+  if (MARCA.test(entrada)) return vincular(cfg, id, null, entrada);
+  const tr = lerTextoInicio(e.transcriptPath);
+  if (MARCA.test(tr)) return vincular(cfg, id, null, tr);
+  return null;
+}
+
+function extrairCaminho(args) {
+  return args.Path || args.TargetFile || args.AbsolutePath || args.SearchPath || args.SearchDirectory || args.DirectoryPath || args.File || args.path;
+}
+
+function extrairFaixa(args) {
+  const ini = Number(args.StartLine) || 0;
+  const fim = Number(args.EndLine) || 0;
+  if (!ini && !fim) return undefined;
+  return { ini: ini || 1, qtd: fim ? Math.max(1, fim - (ini || 1) + 1) : undefined };
+}
+
+const injetar = (texto) => ({ injectSteps: [{ systemMessage: { systemMessage: texto } }] });
+
+export function tratar(e) {
+  const evento = e.hookEventName;
+  const dirBase = e.cwd || e.workspacePaths?.[0] || process.cwd();
+  const cfg = lerConfig(dirBase);
+  const call = e.toolCall || {};
+  const args = call.args || {};
+
+  if (evento === 'PreToolUse') {
+    const acao = acaoDe(call.name);
+    const v = acharSub(cfg, e);
+    const sub = Boolean(v);
+    const negar = (m) => ({ decision: 'deny', reason: `[kit] ${m}` });
+
+    if (!sub && acao === 'delegar' && cfg.ativo) {
+      const agente = args.TypeName || args.Role || 'self';
+      const prompt = String(args.Prompt || '');
+      const r = preparar({ cfg, agente, prompt, ia: 'antigravity', cli: comandoCli() });
+      if (r.negar) return negar(r.negar);
+      return r.prompt === prompt ? {} : { decision: 'allow', overwrite: { Prompt: r.prompt } };
+    }
+
+    const caminho = extrairCaminho(args);
+    const faixa = extrairFaixa(args);
+    const m = antes({
+      cfg, ia: 'antigravity', agenteId: e.conversationId, agente: v?.agente, sub, acao, faixa,
+      comando: args.CommandLine || args.command, dir: dirBase, cli: comandoCli(),
+      caminho: caminho ? path.resolve(dirBase, caminho) : undefined,
+    });
+    if (m) return negar(m);
+    return {};
+  }
+
+  if (evento === 'PostToolUse') {
+    const f = extrairCaminho(args);
+    if (ehEdicao(call.name) && f && !e.error) depoisDeEditar(path.resolve(dirBase, f));
+    return {};
+  }
+
+  if (!cfg.ativo) return evento === 'Stop' ? { decision: 'allow' } : {};
+
+  if (evento === 'SessionStart') {
+    if (acharSub(cfg, e)) return {};
+    const txt = aoIniciar(cfg);
+    return txt ? injetar(txt) : {};
+  }
+
+  if (evento === 'PreInvocation') {
+    if (acharSub(cfg, e)) return {};
+    if (Number(e.invocationNum || 0) !== 0) return {};
+    const c = aoPedir(cfg, String(e.lastUserInput || ''));
+    return c ? injetar(c) : {};
+  }
+
+  if (evento === 'Stop') {
+    const v = acharSub(cfg, e);
+    if (v) {
+      encerrar(cfg, e.conversationId, ultimaRespostaDe(e.transcriptPath));
+      return { decision: 'allow' };
+    }
+    if (e.continuationActive || e.fullyIdle === false) return { decision: 'allow' };
+    if (e.terminationReason && e.terminationReason !== 'NO_TOOL_CALL') return { decision: 'allow' };
+    const estado = lerEstado(cfg.principal);
+    const vivos = Object.values(estado.agentes).some((a) => !a.fim && Date.now() - a.inicio < 2 * 3600e3);
+    if (vivos || !precisaTestar(cfg)) return { decision: 'allow' };
+    const r = rodarSuite(cfg);
+    return r.status === 'FALHOU' ? { decision: 'continue', reason: `[kit] ${motivoFalha(r.texto)}` } : { decision: 'allow' };
+  }
+
+  return {};
+}
+
+if (process.argv[1] && path.resolve(process.argv[1]) === import.meta.filename) {
+  let e = {};
+  try {
+    const bruto = fs.readFileSync(0, 'utf8').trim();
+    if (bruto) e = JSON.parse(bruto);
+    const r = tratar(e);
+    process.stdout.write(JSON.stringify(r ?? {}));
+  } catch (erro) {
+    try {
+      const c = lerConfig(e.cwd || e.workspacePaths?.[0]);
+      if (c.ativo) fs.appendFileSync(path.join(garantirPasta(c.principal), 'erros.log'), `${new Date().toISOString()} antigravity ${e.hookEventName || ''} ${e.toolCall?.name || ''} ${erro.stack}\n`);
+    } catch { /* sem onde registrar */ }
+    if (e.hookEventName === 'PreToolUse') {
+      const c = lerConfig(e.cwd || e.workspacePaths?.[0]);
+      const ehSub = c.ativo && Boolean(lerEstado(c.principal).agentes[e.conversationId]);
+      if (ehSub) {
+        process.stdout.write(JSON.stringify({ decision: 'deny', reason: `[kit] erro interno: ${erro.message}. Devolva ao orquestrador` }));
+        process.exit(0);
+      }
+    }
+    process.stdout.write(JSON.stringify(e.hookEventName === 'Stop' ? { decision: 'allow' } : {}));
+  }
+}

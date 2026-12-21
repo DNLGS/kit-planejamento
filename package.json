@@ -1,0 +1,11 @@
+{
+  "name": "kit-agentes",
+  "version": "2.1.0",
+  "description": "Orquestração de agentes de código com escopo fechado, para OpenCode, Claude Code e Antigravity",
+  "type": "module",
+  "bin": { "kit": "cli.mjs" },
+  "files": ["cli.mjs", "nucleo", "textos", "adaptadores"],
+  "engines": { "node": ">=22" },
+  "scripts": { "test": "node --test \"testes/*.test.mjs\"" },
+  "private": true
+}

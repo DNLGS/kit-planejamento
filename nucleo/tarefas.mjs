@@ -1,0 +1,188 @@
+// Lê, confere e marca tasks em markdown. Aceita o formato telegráfico e os rótulos do kit antigo.
+import { execFileSync } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+import { casa, contarLinhas, ehManifesto, lerLista } from './caminhos.mjs';
+
+const APELIDOS = {
+  'depende de': 'DEP', 'módulo/agent': 'MODULO', 'arquivos (escopo)': 'ARQ', arquivos: 'ARQ', 'referências': 'REF',
+  objetivo: 'OBJ', input: 'LER', output: 'SAIDA', passos: 'FAZER', 'testes tdd': 'TESTES', 'pronto quando': 'PRONTO',
+  'fora do escopo': 'FORA', 'notas para a ia': 'NOTAS', tipo: 'TIPO', contrato: 'CONTRATO', 'padrão': 'PADRAO', 'saída': 'SAIDA',
+};
+const CAMPOS = ['TIPO', 'DEP', 'RISCO', 'OBJ', 'LIB', 'ARQ', 'LER', 'REF', 'CONTRATO', 'PADRAO', 'ESQUELETO', 'FAZER',
+  'TESTES', 'NUNCA', 'PRONTO', 'FORA', 'SAIDA', 'NOTAS', 'MODULO'];
+const OBRIGATORIOS = ['TIPO', 'OBJ', 'ARQ', 'FAZER', 'TESTES', 'PRONTO'];
+const RISCO_ALTO = /fiscal|dinheiro|dados|seguran[cç]a/i;
+const TASK = /^###\s+(T-\d+[a-z]?)\b[\s:—–-]*(.*)$/;
+
+function nomeCampo(cru) {
+  const n = cru.replace(/\*/g, '').trim();
+  const semNota = n.replace(/\s*\(escrever.*$|\s*\(opcional\)$/i, '').toLowerCase();
+  if (APELIDOS[semNota]) return APELIDOS[semNota];
+  const alto = n.normalize('NFD').replace(/[̀-ͯ]/g, '');
+  return CAMPOS.includes(alto) ? alto : null;
+}
+
+function lerCampos(linhas) {
+  const campos = {};
+  let atual = null;
+  for (const l of linhas) {
+    const m = l.match(/^- (\*\*)?([^:*]+?)\s*:(?:\*\*)?\s*(.*)$/);
+    const nome = m && nomeCampo(m[2]);
+    if (nome) {
+      atual = nome;
+      // "- TIPO: api · DEP: T-011 · RISCO: fiscal": vários campos curtos na mesma linha.
+      const [valor, ...outros] = m[3].split(/\s+·\s+(?=[A-Z]{3,}:)/);
+      campos[nome] = valor.trim();
+      for (const o of outros) {
+        const i = o.indexOf(':');
+        const k = nomeCampo(o.slice(0, i));
+        if (k) campos[k] = o.slice(i + 1).trim();
+      }
+    } else if (atual && /^\s+\S|^```/.test(l)) {
+      campos[atual] += `\n${l.replace(/^ {2}/, '')}`;
+    } else if (/^- /.test(l)) {
+      atual = null;
+    }
+  }
+  return campos;
+}
+
+export function lerTasks(md, arquivo = '') {
+  const linhas = md.split(/\r?\n/);
+  const tasks = [];
+  let grupo = '';
+  for (let i = 0; i < linhas.length; i++) {
+    if (/^##\s/.test(linhas[i])) grupo = linhas[i].replace(/^##\s*/, '');
+    const m = linhas[i].match(TASK);
+    if (!m) continue;
+    let fim = i + 1;
+    let cerca = false;
+    while (fim < linhas.length && (cerca || !/^#{1,3}\s/.test(linhas[fim]))) {
+      if (/^\s*```/.test(linhas[fim])) cerca = !cerca;
+      fim++;
+    }
+    const corpo = linhas.slice(i + 1, fim);
+    const campos = lerCampos(corpo);
+    const caixa = corpo.find((l) => /^\s*- \[[ xX]\]/.test(l)) || '';
+    tasks.push({
+      id: m[1], titulo: m[2].trim(), grupo, arquivo, linha: i + 1,
+      antiga: corpo.some((l) => /^- \*{0,2}(Arquivos \(escopo\)|Testes TDD|Pronto quando)/i.test(l)),
+      feita: /\[[xX]\]/.test(caixa),
+      dep: (campos.DEP || '').match(/T-\d+[a-z]?/g) || [],
+      escrita: lerLista(campos.ARQ),
+      leitura: [...lerLista(campos.LER), ...lerLista(campos.PADRAO).filter((a) => !/[*?]/.test(a.caminho)).map((a) => ({ ...a, opcional: true }))],
+      campos,
+      texto: linhas.slice(i, fim).join('\n').trim(),
+    });
+    i = fim - 1;
+  }
+  return tasks;
+}
+
+const mds = (dir) => (fs.existsSync(dir)
+  ? fs.readdirSync(dir, { recursive: true }).map(String).filter((f) => f.endsWith('.md'))
+    .sort((a, b) => a.localeCompare(b, undefined, { numeric: true })).map((f) => path.join(dir, f)) : []);
+
+export function arquivosDeTasks(cfg, { arquivadas = false } = {}) {
+  const d = path.join(cfg.raiz, cfg.docsDir);
+  const principal = path.join(d, 'TASKS.md');
+  return [...(fs.existsSync(principal) ? [principal] : []), ...mds(path.join(d, 'tasks')), ...mds(path.join(d, 'planos')),
+    ...(arquivadas ? mds(path.join(d, 'arquivo')) : [])];
+}
+
+export const listarTasks = (cfg, op) => arquivosDeTasks(cfg, op).flatMap((f) => lerTasks(fs.readFileSync(f, 'utf8'), f));
+export const acharTask = (cfg, id) => listarTasks(cfg).find((t) => t.id === id) || null;
+
+// IDs nunca se repetem, nem com os do arquivo morto.
+export function proximoId(cfg) {
+  const n = Math.max(0, ...listarTasks(cfg, { arquivadas: true }).map((t) => Number(t.id.match(/\d+/)[0])));
+  return `T-${String(n + 1).padStart(3, '0')}`;
+}
+
+export function marcarFeitas(md, ids) {
+  const linhas = md.split('\n');
+  const marcadas = [];
+  for (const id of ids) {
+    const ini = linhas.findIndex((l) => l.match(TASK)?.[1] === id);
+    if (ini < 0) continue;
+    for (let i = ini + 1; i < linhas.length && !/^#{1,3}\s/.test(linhas[i]); i++) {
+      if (/^\s*- \[ \]/.test(linhas[i])) {
+        linhas[i] = linhas[i].replace('- [ ]', '- [x]');
+        marcadas.push(id);
+        break;
+      }
+    }
+  }
+  return { md: linhas.join('\n'), marcadas };
+}
+
+export const sobrepoe = (a, b) => a.escrita.some((x) => b.escrita.some((y) => casa(x.caminho, y.caminho) || casa(y.caminho, x.caminho)));
+
+// Próximas executáveis: dependências prontas e sem arquivo em comum entre elas.
+export function prontas(cfg) {
+  const todas = listarTasks(cfg, { arquivadas: true });
+  const feitas = new Set(todas.filter((t) => t.feita).map((t) => t.id));
+  const lote = [];
+  for (const t of todas) {
+    if (t.feita || !t.dep.every((d) => feitas.has(d))) continue;
+    if (lote.length < cfg.limites.paralelo && !lote.some((o) => sobrepoe(o, t))) lote.push(t);
+  }
+  return lote;
+}
+
+// Texto dos manifestos de dependência do projeto, para conferir se a lib da task existe mesmo.
+function manifestos(raiz) {
+  let arquivos;
+  try {
+    arquivos = execFileSync('git', ['-C', raiz, 'ls-files', '--cached', '--others', '--exclude-standard'], { encoding: 'utf8', maxBuffer: 50e6, stdio: ['ignore', 'pipe', 'ignore'] }).split('\n');
+  } catch {
+    arquivos = fs.readdirSync(raiz);
+  }
+  return arquivos.filter((f) => ehManifesto(f) && !/\.dproj$/i.test(f))
+    .map((f) => { try { return fs.readFileSync(path.join(raiz, f), 'utf8'); } catch { return ''; } }).join('\n').toLowerCase();
+}
+
+// Confere sem IA se a task está pronta para executar. Devolve a lista de problemas; os que começam com "aviso:" não impedem.
+export function validar(cfg, t) {
+  const p = [];
+  for (const c of OBRIGATORIOS) if (!(t.campos[c] || '').trim()) p.push(`falta ${c}`);
+  if (/<[^>\n]{2,60}>|\bTODO\b|a definir/i.test(`${t.campos.CONTRATO || ''} ${t.campos.PRONTO || ''} ${t.campos.LIB || ''}`)) p.push('CONTRATO, LIB ou PRONTO ainda com lacuna');
+  if (t.campos.ARQ && !t.escrita.length) p.push('ARQ sem caminho de arquivo');
+
+  const criadoAntes = (caminho) => t.dep.some((d) => acharTask(cfg, d)?.escrita.some((e) => casa(e.caminho, caminho)));
+  for (const a of t.escrita) {
+    const existe = fs.existsSync(path.join(cfg.raiz, a.caminho));
+    if (/[*?]/.test(a.caminho)) p.push(`ARQ ${a.caminho}: liste os arquivos, sem curinga`);
+    else if (!existe && !a.novo && !criadoAntes(a.caminho)) p.push(`ARQ ${a.caminho}: não existe; marque (novo) ou corrija`);
+  }
+  for (const l of t.leitura) {
+    if (/[*?]/.test(l.caminho)) { p.push(`LER ${l.caminho}: liste os arquivos, sem curinga`); continue; }
+    const abs = path.join(cfg.raiz, l.caminho);
+    if (!fs.existsSync(abs)) { if (!l.opcional && !criadoAntes(l.caminho)) p.push(`LER ${l.caminho}: não existe`); continue; }
+    if (fs.statSync(abs).isDirectory()) { p.push(`LER ${l.caminho}: é pasta; liste os arquivos`); continue; }
+    const n = contarLinhas(abs);
+    if (l.faixa && l.faixa[1] > n) p.push(`LER ${l.caminho}:${l.faixa.join('-')}: arquivo tem ${n} linhas`);
+    if (!l.faixa && n > cfg.limites.linhasPorLeitura) p.push(`LER ${l.caminho}: ${n} linhas; informe a faixa (arquivo:ini-fim)`);
+  }
+
+  if (t.escrita.length && t.escrita.every((a) => a.teste) && !/teste/i.test(t.campos.TIPO || '')) p.push('ARQ só tem teste: junte com a task do código (ou TIPO: teste, se é só cobertura)');
+
+  const ids = new Set(listarTasks(cfg, { arquivadas: true }).map((x) => x.id));
+  for (const d of t.dep) if (!ids.has(d)) p.push(`DEP ${d}: não existe`);
+
+  const testes = (t.campos.TESTES || '').split(/\s+·\s+|\n/).filter((x) => /\w/.test(x)).length;
+  if (RISCO_ALTO.test(t.campos.RISCO || '') && testes < 3) p.push(`RISCO ${t.campos.RISCO}: pede 3+ casos em TESTES (sucesso, erro e borda), há ${testes}`);
+  if (t.campos.TESTES && !/^\s*(manual|nenhum)/i.test(t.campos.TESTES) && !t.escrita.some((a) => a.teste)) p.push('TESTES definidos, mas ARQ não tem arquivo de teste');
+
+  const pronto = t.campos.PRONTO || '';
+  if (pronto && !/`[^`]+`|manual/i.test(pronto) && !Object.values(cfg.comandos).some((c) => c && pronto.includes(c))) p.push('aviso: PRONTO sem comando que prove (ou "manual: ...")');
+
+  const libs = (t.campos.LIB || '').split(/\s*;\s*/).filter((l) => l && !/instalar|nenhuma|nativ|padr[aã]o/i.test(l)).map((l) => l.replace(/`/g, '').match(/^@?[^\s@(·]+/)?.[0]).filter(Boolean);
+  const m = libs.length ? manifestos(cfg.raiz) : '';
+  // Sem manifesto conhecido (Delphi, por exemplo) não há como conferir.
+  if (m) for (const l of libs) if (!m.includes(l.toLowerCase())) p.push(`LIB ${l}: não está no manifesto; marque (instalar) ou corrija`);
+  // Task do kit antigo não tinha faixa, lib nem contrato: só a falta de escopo impede.
+  return t.antiga ? p.map((x) => (/^(falta ARQ|ARQ sem|aviso:)/.test(x) ? x : `aviso: ${x}`)) : p;
+}
+export const impeditivos = (problemas) => problemas.filter((p) => !p.startsWith('aviso:'));

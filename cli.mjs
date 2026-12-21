@@ -1,0 +1,250 @@
+#!/usr/bin/env node
+// Linha de comando do kit. Usada pelos comandos das IAs e por você no terminal.
+import { execFileSync } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+import { comandoCli, especialidades } from './adaptadores/gerar.mjs';
+import { IAS, instalar, remover, sincronizar } from './adaptadores/instalador.mjs';
+import { conferirModelo, doOpencode } from './adaptadores/modelos.mjs';
+import { concluir, resumo } from './nucleo/andamento.mjs';
+import { lerFila, lerPendentes, resolverPendentes } from './nucleo/aprendizados.mjs';
+import { arquivar, candidatos } from './nucleo/arquivo.mjs';
+import { barras } from './nucleo/caminhos.mjs';
+import { gravarConfig, INSTALADO, lerConfig, lerJson, normalizar, PADRAO, PAPEIS } from './nucleo/config.mjs';
+import { conferir, doKit } from './nucleo/despacho.mjs';
+import { atualizar, garantirPasta } from './nucleo/estado.mjs';
+import { criar, descartar, integrar, ver } from './nucleo/paralelo.mjs';
+import { acharTask, impeditivos, listarTasks, prontas, validar } from './nucleo/tarefas.mjs';
+import { rodarSuite } from './nucleo/testes.mjs';
+
+const [cmd = 'ajuda', ...resto] = process.argv.slice(2);
+const op = (nome) => resto.includes(`--${nome}`);
+const valorDe = (nome) => { const i = resto.indexOf(`--${nome}`); return i < 0 ? '' : resto[i + 1] || ''; };
+const args = resto.filter((a, i) => !a.startsWith('--') && !['--forcar', '--ia'].includes(resto[i - 1]));
+const dizer = (t) => process.stdout.write(`${t}\n`);
+const listar = (passos, simular) => dizer(`${simular ? 'SIMULAÇÃO, nada foi alterado\n' : ''}${passos.length ? passos.join('\n') : 'nada a mudar'}`);
+
+function projeto() {
+  const c = lerConfig(process.cwd());
+  if (!c.ativo) throw new Error('este projeto ainda não usa o kit. Rode /kit-iniciar');
+  return c;
+}
+const id = (v) => { const m = String(v || '').match(/^T-\d+[a-z]?$/); if (!m) throw new Error('informe a task, por exemplo T-012'); return m[0]; };
+
+const COMANDOS = {
+  andamento() {
+    const c = lerConfig(process.cwd());
+    dizer(c.ativo ? resumo(c) : `Projeto sem kit em ${c.raiz}. Para começar: /kit-iniciar`);
+  },
+
+  proximas() {
+    const c = projeto();
+    const lote = prontas(c);
+    if (!lote.length) return dizer('Nenhuma task pronta para executar.');
+    for (const t of lote) {
+      const p = impeditivos(validar(c, t));
+      dizer(`${t.id} ${t.titulo} · ${t.campos.TIPO || '?'} · risco ${t.campos.RISCO || '?'} · ${barras(path.relative(c.raiz, t.arquivo))}:${t.linha}${p.length ? `\n  INVÁLIDA: ${p.join('; ')}` : ''}`);
+    }
+    if (lote.length > 1) dizer('Sem arquivo em comum: podem rodar em paralelo.');
+  },
+
+  validar() {
+    const c = projeto();
+    const alvo = args.length ? args.map((a) => acharTask(c, id(a)) || { id: a, sumiu: true }) : listarTasks(c).filter((t) => !t.feita);
+    let ruins = 0;
+    for (const t of alvo) {
+      const p = t.sumiu ? ['não existe'] : validar(c, t);
+      if (impeditivos(p).length) ruins++;
+      dizer(`${t.id}: ${p.length ? `\n  - ${p.join('\n  - ')}` : 'ok'}`);
+    }
+    dizer(`${alvo.length - ruins}/${alvo.length} prontas para executar`);
+    if (ruins) process.exitCode = 1;
+  },
+
+  testar() {
+    const r = rodarSuite(projeto());
+    dizer(r.texto);
+    if (!['PASSOU', 'INCOMPLETO'].includes(r.status)) process.exitCode = 1;
+  },
+
+  concluir: () => dizer(concluir(projeto(), id(args[0]), { forcar: valorDe('forcar') })),
+
+  rodadas() {
+    const c = projeto();
+    const t = id(args[0]);
+    if (op('zerar')) atualizar(c.principal, (e) => { delete e.rodadas[t]; });
+    dizer(op('zerar') ? `${t}: rodadas zeradas` : 'use --zerar');
+  },
+
+  worktree() {
+    const c = projeto();
+    const f = { criar, ver, integrar, descartar }[args[0]];
+    if (!f) throw new Error('use: worktree criar|ver|integrar|descartar T-012');
+    if (args[0] === 'descartar' && !op('sim')) throw new Error('descartar apaga o trabalho da worktree. Com OK do usuário, repita com --sim');
+    dizer(f(c, id(args[1])));
+  },
+
+  aprendizados() {
+    const c = projeto();
+    const [acao, quais] = args;
+    if (acao) {
+      if (!['aprovar', 'descartar'].includes(acao) || !quais) throw new Error('use: aprendizados aprovar|descartar 1,3 (ou todos)');
+      const n = resolverPendentes(c, quais === 'todos' ? 'todos' : quais.split(',').map(Number), { descartar: acao === 'descartar' });
+      dizer(`${n} ${acao === 'aprovar' ? 'aprovado(s): passam a ser usados' : 'descartado(s)'}`);
+    }
+    const p = lerPendentes(c);
+    dizer(`Fila: ${lerFila(c.principal).length} · Pendentes: ${p.length}${p.map((s, i) => `\n\n[${i + 1}] ${s.replace(/^## /, '')}`).join('')}`);
+  },
+
+  arquivar() {
+    const c = projeto();
+    if (args.length) for (const n of args) dizer(`${n} → ${arquivar(c, n)}`);
+    else dizer(candidatos(c).map((x) => `${x.nome}: ${x.pendentes.length ? `pendente ${x.pendentes.join(', ')}` : 'pronto para arquivar'}`).join('\n') || 'nenhum plano');
+  },
+
+  modelos() {
+    dizer('CLAUDE CODE: haiku · sonnet · opus · fable (ou id claude-...) · esforço low, medium, high, xhigh, max');
+    dizer('ANTIGRAVITY: inherit · flash_lite · flash · pro (ou rode "agy models" para nomes completos)');
+    try {
+      const f = (args[0] || '').toLowerCase();
+      dizer('OPENCODE (US$ por milhão: entrada/saída · esforços)');
+      for (const m of doOpencode().filter((x) => x.id.toLowerCase().includes(f))) dizer(`${m.id} · ${m.entrada ?? '?'}/${m.saida ?? '?'} · ${m.esforcos.join(',') || 'sem esforço'}`);
+    } catch {
+      dizer('OpenCode não respondeu: instalado e com login?');
+    }
+  },
+
+  configurar() {
+    const c = projeto();
+    const [ia, papel, valor] = args;
+    const arquivo = path.join(c.raiz, '.kit', 'config.json');
+    if (ia) {
+      if (!IAS[ia] || !PAPEIS.includes(papel) || !valor) throw new Error(`use: configurar <${Object.keys(IAS).join('|')}> <${PAPEIS.join('|')}> <modelo#esforço ou ->`);
+      const lido = lerJson(arquivo);
+      if (!lido.valor) throw new Error(lido.erro || 'projeto com config antiga: rode migrar antes');
+      const bruto = lido.valor;
+      const alvo = ((bruto.ias ||= {})[ia] ||= {});
+      if (valor === '-') delete alvo[papel];
+      else {
+        const r = conferirModelo(ia, papel, valor, alvo);
+        if (r.erro) throw new Error(r.erro);
+        alvo[papel] = valor;
+        for (const a of r.avisos) dizer(`AVISO: ${a}`);
+      }
+      gravarConfig(c.raiz, bruto);
+      listar(sincronizar(c.raiz));
+    }
+    const atual = lerConfig(c.raiz).ias;
+    dizer(`\npapel · ${Object.keys(IAS).join(' · ')}`);
+    for (const p of PAPEIS) dizer(`${p} · ${Object.keys(IAS).map((x) => atual[x]?.[p] || (p === 'programar.forte' ? 'não usa' : 'modelo da sessão')).join(' · ')}`);
+    const e = especialidades(c);
+    if (e.length) dizer(`especialidades: ${e.map((x) => x.nome).join(', ')}`);
+  },
+
+  especialidade() {
+    const c = projeto();
+    const [area, quando] = args;
+    if (!/^[a-z][a-z0-9-]*$/.test(area || '') || !quando) throw new Error('use: especialidade tributos "quando a task mexer em ICMS, IBS ou CBS"');
+    const f = path.join(c.raiz, c.docsDir, 'agentes', `programador-${area}.md`);
+    if (!fs.existsSync(f)) {
+      fs.mkdirSync(path.dirname(f), { recursive: true });
+      fs.writeFileSync(f, `---\ndescription: Programador de ${area}. Use ${quando}.\n---\nREGRAS DA AREA\n- \n\nARMADILHAS\n- \n`);
+    }
+    dizer(`preencha ${f} e rode: ${comandoCli()} sincronizar`);
+    listar(sincronizar(c.raiz));
+  },
+
+  sincronizar: () => listar(sincronizar(process.cwd(), { simular: op('simular') }), op('simular')),
+
+  iniciar() {
+    const raiz = normalizar(process.cwd());
+    const f = path.join(raiz, '.kit', 'config.json');
+    if (fs.existsSync(path.join(raiz, '.claude', 'sdd.json')) && !fs.existsSync(f)) throw new Error('projeto do kit antigo: use migrar');
+    if (fs.existsSync(f)) dizer('config já existe, mantida');
+    else {
+      gravarConfig(raiz, { docsDir: args[0] || 'docs', comandos: PADRAO.comandos, coberturaMinima: PADRAO.coberturaMinima, ias: PADRAO.ias });
+      dizer(`criado ${f}`);
+    }
+    garantirPasta(raiz);
+  },
+
+  // Só cria .kit/config.json a partir do sdd.json. Documentos ficam onde estão; nada é apagado.
+  migrar() {
+    const c = projeto();
+    if (!c.legado) return dizer('já está no formato novo');
+    const novo = { docsDir: c.docsDir, comandos: c.comandos, coberturaMinima: c.coberturaMinima, ias: PADRAO.ias };
+    dizer(JSON.stringify(novo, null, 2));
+    const t = listarTasks(c);
+    dizer(`tasks lidas: ${t.length} (${t.filter((x) => !x.feita).length} abertas)`);
+    const ag = path.join(c.raiz, '.claude', 'agents');
+    const proprios = fs.existsSync(ag) ? fs.readdirSync(ag).filter((f) => f.endsWith('.md') && !doKit(f.slice(0, -3))) : [];
+    if (proprios.length) dizer(`agentes do projeto continuam valendo, com as travas de programador: ${proprios.join(', ')}. Tire deles a linha de hook hooks/sdd, se houver`);
+    const velhos = ['sdd-state.json', 'rag-state.json', 'sdd.json'].map((x) => path.join(c.raiz, '.claude', x)).filter((x) => fs.existsSync(x));
+    if (op('simular')) return dizer(`SIMULAÇÃO, nada foi alterado. Ficam sem uso: ${velhos.join(', ')}`);
+    gravarConfig(c.raiz, novo);
+    garantirPasta(c.raiz);
+    dizer(`migrado. Sem uso a partir de agora, pode apagar: ${velhos.join(', ')}`);
+  },
+
+  instalar() {
+    if (op('remover')) return listar(remover({ simular: op('simular') }), op('simular'));
+    const ias = valorDe('ia') ? valorDe('ia').split(',') : Object.keys(IAS);
+    if (ias.some((x) => !IAS[x])) throw new Error(`--ia aceita: ${Object.keys(IAS).join(', ')}`);
+    listar(instalar({ ias, simular: op('simular') }), op('simular'));
+  },
+
+  // Prova que está tudo ligado, em vez de supor.
+  doutor() {
+    let ruim = 0;
+    const ver = (ok, texto, comoResolver) => { if (!ok) ruim++; dizer(`${ok ? 'OK   ' : 'FALHA'} ${texto}${ok || !comoResolver ? '' : ` → ${comoResolver}`}`); };
+    const reg = lerJson(path.join(INSTALADO(), 'instalado.json')).valor;
+    ver(reg, `núcleo em ${INSTALADO()}`, 'node cli.mjs instalar');
+    for (const ia of reg?.ias || []) {
+      const dir = IAS[ia].dir();
+      const faltam = reg.arquivos.filter((f) => f.startsWith(dir + path.sep) && !fs.existsSync(f));
+      ver(!faltam.length, `${IAS[ia].nome}: agentes e comandos${faltam.length ? `, faltam ${faltam.length}` : ''}`, 'instalar de novo');
+      if (ia === 'claude') {
+        const s = fs.existsSync(path.join(dir, 'settings.json')) ? fs.readFileSync(path.join(dir, 'settings.json'), 'utf8') : '';
+        ver(s.includes('.kit-agentes'), 'Claude Code: hooks no settings.json', 'instalar de novo');
+        const hook = path.join(INSTALADO(), 'adaptadores', 'claude', 'hook.mjs');
+        const testar = (entrada) => { try { return execFileSync(process.execPath, [hook], { input: JSON.stringify(entrada), encoding: 'utf8' }); } catch (e) { return e.message; } };
+        ver(/deny/.test(testar({ hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command: 'rm -rf x' }, cwd: process.cwd() })), 'Claude Code: hook bloqueia comando perigoso');
+        ver(s && !/hooks[\\/]+sdd/.test(s), 'Claude Code: sem hooks do kit antigo', 'remova as entradas hooks/sdd do settings.json');
+      }
+      if (ia === 'opencode') ver(!fs.existsSync(path.join(dir, 'plugins', 'sdd-kit')), 'OpenCode: sem plugin do kit antigo', 'remova plugins/sdd-kit');
+      if (ia === 'antigravity') {
+        ver(fs.existsSync(path.join(dir, 'plugin.json')) && fs.existsSync(path.join(dir, 'hooks.json')), 'Antigravity: plugin.json e hooks.json', 'instalar de novo');
+        const hook = path.join(INSTALADO(), 'adaptadores', 'antigravity', 'hook.mjs');
+        const testar = (entrada) => { try { return execFileSync(process.execPath, [hook], { input: JSON.stringify(entrada), encoding: 'utf8' }); } catch (e) { return e.message; } };
+        ver(/deny/.test(testar({ hookEventName: 'PreToolUse', toolCall: { name: 'run_command', args: { CommandLine: 'rm -rf x' } }, cwd: process.cwd() })), 'Antigravity: hook bloqueia comando perigoso');
+      }
+    }
+    const c = lerConfig(process.cwd());
+    if (!c.ativo) dizer(`--    projeto sem kit em ${c.raiz}`);
+    else {
+      ver(!c.erro, `config do projeto${c.erro ? `: ${c.erro}` : ` (docsDir ${c.docsDir}${c.legado ? ', formato antigo' : ''})`}`);
+      ver(c.comandos.test, 'comando de teste configurado', 'preencha comandos.test');
+      // Simula um subagente sem tocar no projeto: precisa ser barrado fora do escopo.
+      const nega = conferir({ cfg: c, agenteId: 'doutor-inexistente', agente: 'programador', acao: 'ler', caminho: 'x' });
+      ver(/sem pacote/.test(nega || ''), 'subagente sem pacote é barrado');
+      const abertas = listarTasks(c).filter((t) => !t.feita);
+      const ruins = abertas.filter((t) => impeditivos(validar(c, t)).length);
+      ver(!ruins.length, `tasks abertas válidas: ${abertas.length - ruins.length}/${abertas.length}`, 'validar');
+      const passos = sincronizar(c.raiz, { simular: true });
+      ver(!passos.length, 'modelos e agentes do projeto em dia', 'sincronizar');
+      const log = path.join(c.principal, '.kit', 'erros.log');
+      ver(!fs.existsSync(log), 'sem erro interno registrado', `veja ${log} e apague depois`);
+    }
+    if (ruim) process.exitCode = 1;
+  },
+
+  ajuda: () => dizer(`comandos: ${Object.keys(COMANDOS).filter((x) => x !== 'ajuda').join(' · ')}`),
+};
+
+try {
+  if (!Object.hasOwn(COMANDOS, cmd)) throw new Error(`comando desconhecido: ${cmd}`);
+  COMANDOS[cmd]();
+} catch (e) {
+  process.stderr.write(`ERRO: ${e.message}\n`);
+  process.exitCode = 1;
+}

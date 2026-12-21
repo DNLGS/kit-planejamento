@@ -1,0 +1,433 @@
+import assert from 'node:assert/strict';
+import { execFileSync, spawn } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+import test from 'node:test';
+import { pathToFileURL } from 'node:url';
+import { concluir, resumo } from '../nucleo/andamento.mjs';
+import { buscar, carregar, colher, concluirFila, enfileirar, lerFila, lerPendentes, pegarFila, resolverPendentes, termos } from '../nucleo/aprendizados.mjs';
+import { arquivar, candidatos } from '../nucleo/arquivo.mjs';
+import { ehTeste, lerLista } from '../nucleo/caminhos.mjs';
+import { lerConfig, lerModelo } from '../nucleo/config.mjs';
+import { conferir, encerrar, preparar, registrarEdicao, vincular } from '../nucleo/despacho.mjs';
+import { decidir, perfilDe } from '../nucleo/escopo.mjs';
+import { atualizar, lerEstado } from '../nucleo/estado.mjs';
+import { mapa } from '../nucleo/mapa.mjs';
+import { montar } from '../nucleo/pacote.mjs';
+import { comandoTocaSegredo, ehSegredo, perigo } from '../nucleo/seguranca.mjs';
+import { criar, integrar, ver } from '../nucleo/paralelo.mjs';
+import { acharTask, impeditivos, lerTasks, prontas, proximoId, validar } from '../nucleo/tarefas.mjs';
+import { lerJUnit, rodarSuite } from '../nucleo/testes.mjs';
+import { projeto, TASK } from './apoio.mjs';
+
+const usar = (t, op) => { const p = projeto(op); t.after(p.fim); return p; };
+
+// ---------- os 7 defeitos do kit antigo ----------
+
+test('defeito 1: docsDir fora do padrão vale em tudo, também no config antigo', (t) => {
+  const p = usar(t, { arquivos: { '.kit/config.json': null, 'docs/planos/cfop.md': null, '.claude/sdd.json': '{"docsDir":"sdd","test":"npm test","coverageMin":70}', 'sdd/TASKS.md': `## S-1\n${TASK}` } });
+  assert.equal(p.cfg.ativo, true);
+  assert.equal(p.cfg.legado, true);
+  assert.equal(p.cfg.docsDir, 'sdd');
+  assert.equal(p.cfg.comandos.test, 'npm test');
+  assert.equal(p.cfg.coberturaMinima, 70);
+  assert.equal(acharTask(p.cfg, 'T-012').titulo, 'Validar CFOP na emissão');
+});
+
+test('defeito 2: a busca não apaga números', () => {
+  assert.deepEqual(termos('rejeição 539 no CT-e'), ['rejeic', '539', 'ct']);
+});
+
+test('defeito 3: reconhece teste em .NET e Delphi sem confundir código', () => {
+  for (const f of ['Api.Tests/CupomTests.cs', 'Testes/TestCupom.pas', 'src/a.test.ts', 'tests/x.py', 'pkg/foo_test.go', 'src/test/java/FooTest.java']) assert.equal(ehTeste(f), true, f);
+  for (const f of ['src/contest.ts', 'src/latest/a.ts', 'src/uAtestado.pas', 'src/protesto.pas', 'src/testador.ts']) assert.equal(ehTeste(f), false, f);
+});
+
+test('defeito 4: comando encadeado configurado passa; redirecionar, encadear e quebrar linha não', (t) => {
+  const p = usar(t, { config: { comandos: { test: 'cd api && npm test' } } });
+  const roda = (comando) => decidir({ cfg: p.cfg, agente: 'testador', acao: 'shell', comando });
+  assert.equal(roda('cd api && npm test'), null);
+  assert.equal(roda('cd api && npm test tests/a.test.ts'), null);
+  assert.equal(roda(`cd "${p.raiz}" && cd api && npm test 2>&1 | tail -40`), null);
+  for (const c of ['cd /outro && cd api && npm test', 'cd api && npm test | tail -5 src/a.ts', 'cd api && npm test x > src/a.ts', 'cd api && npm test\nrm -rf src', 'cd api && npm test; rm x', 'cat src/a.ts', 'cd api && npm test $(cat x)', 'node -e "1"', 'git status']) assert.ok(roda(c), c);
+});
+
+test('defeito 5: só aprendizado revisado é encontrado', (t) => {
+  const corpo = '## Rejeição 539 CT-e duplicado\nAconteceu ao reenviar; consultar antes de reenviar.\n';
+  const p = usar(t, { arquivos: {
+    'docs/aprendizados/PENDENTES.md': corpo, 'docs/knowledge/2026-12-01-1000-sessao-abcd.md': corpo,
+    'docs/aprendizados/2026-11.md': '## Schema do CT-e rejeição 539\nConsultar a chave antes de reenviar o CT-e duplicado.\n',
+  } });
+  const r = buscar('rejeição 539 duplicado', carregar(p.cfg));
+  assert.deepEqual(r.map((x) => x.arquivo), ['2026-11.md']);
+});
+
+test('defeito 6: gravações simultâneas no estado não se perdem', async (t) => {
+  const p = usar(t);
+  const url = pathToFileURL(path.resolve('nucleo/estado.mjs')).href;
+  const codigo = (n) => `import(${JSON.stringify(url)}).then(({atualizar})=>{for(let i=0;i<20;i++)atualizar(${JSON.stringify(p.raiz)},(e)=>{e.sujo['${n}-'+i]=1})})`;
+  await Promise.all([1, 2, 3, 4].map((n) => new Promise((ok, erro) => spawn(process.execPath, ['-e', codigo(n)], { stdio: 'inherit' }).on('exit', (c) => (c ? erro(new Error(`saída ${c}`)) : ok())))));
+  assert.equal(Object.keys(lerEstado(p.raiz).sujo).length, 80);
+});
+
+test('defeito 7: programador de qualquer especialidade pode editar o que está na task', (t) => {
+  const p = usar(t);
+  const task = acharTask(p.cfg, 'T-012');
+  assert.equal(decidir({ cfg: p.cfg, agente: 'programador-parser', task, acao: 'editar', caminho: 'src/cfop.mjs' }), null);
+  assert.equal(perfilDe('ciot-agent').base, 'programador');
+});
+
+// ---------- config ----------
+
+test('config: quebrada vale o padrão e avisa; sem projeto fica inativa; modelo com esforço', (t) => {
+  const p = usar(t, { arquivos: { '.kit/config.json': '{ruim' } });
+  assert.equal(p.cfg.ativo, true);
+  assert.match(p.cfg.erro, /config\.json/);
+  assert.equal(p.cfg.limites.linhasPorLeitura, 300);
+  assert.deepEqual(lerModelo('opencode-go/glm-5.4#high'), { modelo: 'opencode-go/glm-5.4', esforco: 'high' });
+  assert.equal(lerModelo(''), null);
+  fs.rmSync(path.join(p.raiz, '.kit'), { recursive: true });
+  assert.equal(lerConfig(p.raiz).ativo, false);
+});
+
+test('config: worktree usa a config e o estado do checkout principal', (t) => {
+  const p = usar(t, { git: true });
+  const wt = `${p.raiz}-T-012`;
+  execFileSync('git', ['-C', p.raiz, 'worktree', 'add', '-q', wt, '-b', 'kit/T-012'], { stdio: 'ignore' });
+  t.after(() => fs.rmSync(wt, { recursive: true, force: true, maxRetries: 3 }));
+  fs.rmSync(path.join(wt, '.kit'), { recursive: true });
+  const c = lerConfig(path.join(wt, 'src'));
+  assert.equal(c.ativo, true);
+  assert.equal(c.raiz, wt);
+  assert.equal(c.principal, p.raiz);
+  assert.equal(c.comandos.build, 'npm run build');
+});
+
+// ---------- tarefas ----------
+
+test('tarefas: lê o formato telegráfico', () => {
+  const [t] = lerTasks(TASK);
+  assert.deepEqual(t.escrita.map((a) => [a.caminho, a.novo, a.teste]), [['src/cfop.mjs', true, false], ['tests/cfop.test.mjs', true, true]]);
+  assert.deepEqual(t.leitura.map((a) => [a.caminho, a.faixa]), [['src/grande.mjs', [400, 480]], ['src/cte.mjs', null], ['src/cte.mjs', null]]);
+  assert.equal(t.campos.RISCO, 'fiscal');
+  assert.match(t.campos.CONTRATO, /validarCfop/);
+  assert.equal(t.feita, false);
+});
+
+test('tarefas: lê os rótulos do kit antigo', () => {
+  const [t] = lerTasks('### T-001: Antiga\n- [x] Concluída\n- **Tipo:** api\n- **Depende de:** nenhuma\n- **Arquivos (escopo):** `src/a.ts`, `tests/a.test.ts`\n- **Objetivo:** fazer\n- **Testes TDD (escrever ANTES):**\n  - caso 1\n- **Pronto quando:** npm test passa\n');
+  assert.equal(t.feita, true);
+  assert.deepEqual(t.escrita.map((a) => a.caminho), ['src/a.ts', 'tests/a.test.ts']);
+  assert.match(t.campos.TESTES, /caso 1/);
+  assert.equal(t.campos.PRONTO, 'npm test passa');
+});
+
+test('tarefas: na task antiga só a falta de escopo impede', (t) => {
+  const p = usar(t, { arquivos: { 'docs/TASKS.md': '### T-001: A\n- **Arquivos (escopo):** `src/nova.ts`\n- **Pronto quando:** ok\n### T-002: B\n- **Arquivos (escopo):** as telas\n- **Pronto quando:** ok\n' } });
+  assert.deepEqual(impeditivos(validar(p.cfg, acharTask(p.cfg, 'T-001'))), []);
+  assert.deepEqual(impeditivos(validar(p.cfg, acharTask(p.cfg, 'T-002'))), ['ARQ sem caminho de arquivo']);
+});
+
+test('tarefas: listas com faixa, crase, vírgula e url', () => {
+  const l = lerLista('`src/u CTe.pas`:10-40 (estilo), src/b.ts:5 · https://x.com/a.html · zod@4.6 · node:assert/strict · Dockerfile · uCTe.dfm (novo).');
+  assert.deepEqual(l.map((x) => [x.caminho, x.faixa]), [['src/u CTe.pas', [10, 40]], ['src/b.ts', [5, 5]], ['uCTe.dfm', null]]);
+});
+
+test('tarefas: validar aprova a boa e aponta cada problema da ruim', (t) => {
+  const ruim = TASK.replace('T-012', 'T-013').replace('src/cfop.mjs (novo)', 'src/cfop.mjs').replace('src/grande.mjs:400-480', 'src/grande.mjs').replace('DEP: nenhuma', 'DEP: T-099')
+    .replace('· 5353 SP RJ erro · vazio erro', '').replace(/- FAZER.*\n/, '').replace('LIB: nenhuma', 'LIB: zod 4 (já no projeto)').replace('`npm test` verde', 'funciona');
+  const p = usar(t, { arquivos: { 'docs/planos/ruim.md': ruim, 'package.json': '{"dependencies":{"yup":"1"}}' } });
+  assert.deepEqual(validar(p.cfg, acharTask(p.cfg, 'T-012')), []);
+  const r = validar(p.cfg, acharTask(p.cfg, 'T-013')).join('\n');
+  for (const e of [/falta FAZER/, /src\/cfop\.mjs: não existe/, /grande\.mjs: 900 linhas/, /DEP T-099/, /3\+ casos/, /LIB zod/, /aviso: PRONTO/]) assert.match(r, e);
+  assert.equal(impeditivos(validar(p.cfg, acharTask(p.cfg, 'T-013'))).some((x) => x.startsWith('aviso')), false);
+});
+
+test('tarefas: aceita arquivo criado pela dependência e recusa task só de teste', (t) => {
+  const depois = TASK.replace('T-012', 'T-013').replace('DEP: nenhuma', 'DEP: T-012').replace('src/cfop.mjs (novo)', 'src/cfop.mjs').replace('(novo, teste)', '(teste)');
+  const so = TASK.replace('T-012', 'T-014').replace('src/cfop.mjs (novo) · ', '');
+  const p = usar(t, { arquivos: { 'docs/planos/b.md': depois + so + so.replace('T-014', 'T-015').replace('TIPO: api', 'TIPO: teste') } });
+  assert.deepEqual(validar(p.cfg, acharTask(p.cfg, 'T-013')), []);
+  assert.match(validar(p.cfg, acharTask(p.cfg, 'T-014')).join(), /só tem teste/);
+  assert.deepEqual(validar(p.cfg, acharTask(p.cfg, 'T-015')), []);
+});
+
+test('tarefas: próximas respeitam dependência e sobreposição; id não repete o arquivado', (t) => {
+  const mk = (id, dep, arq, feita = ' ') => `### ${id}: x\n- [${feita}] Concluída\n- TIPO: api · DEP: ${dep}\n- ARQ: ${arq}\n`;
+  const p = usar(t, { arquivos: {
+    'docs/planos/cfop.md': null, 'docs/arquivo/2026-01-velho.md': mk('T-001', 'nenhuma', 'a.ts', 'x') + mk('T-040', 'nenhuma', 'a.ts', 'x'),
+    'docs/planos/n.md': mk('T-041', 'T-001', 'src/a.ts') + mk('T-042', 'nenhuma', 'src/a.ts') + mk('T-043', 'nenhuma', 'src/b.ts') + mk('T-044', 'T-041', 'src/c.ts'),
+  } });
+  assert.deepEqual(prontas(p.cfg).map((x) => x.id), ['T-041', 'T-043']);
+  assert.equal(proximoId(p.cfg), 'T-045');
+});
+
+// ---------- escopo ----------
+
+test('escopo: programador e testador só no que a task lista', (t) => {
+  const p = usar(t);
+  const task = acharTask(p.cfg, 'T-012');
+  const d = (agente, acao, caminho, extra) => decidir({ cfg: p.cfg, agente, task, acao, caminho, ...extra });
+  assert.equal(d('programador', 'ler', 'src/cte.mjs'), null);
+  assert.equal(d('programador', 'ler', 'src/grande.mjs', { faixa: { ini: 395, qtd: 90 } }), null);
+  assert.match(d('programador', 'ler', 'src/grande.mjs', { faixa: { ini: 1, qtd: 100 } }), /leia só 400-480/);
+  assert.match(d('programador', 'ler', 'src/grande.mjs'), /400-480/);
+  assert.match(d('programador', 'ler', 'src/outro.mjs'), /fora do escopo da task T-012.*FALTA/s);
+  assert.match(d('programador', 'buscar', '.'), /fora do escopo/);
+  assert.equal(d('programador', 'ler', 'package.json'), null);
+  assert.equal(d('testador', 'ler', 'tests/vizinho.test.mjs'), null);
+  assert.match(d('programador', 'ler', 'tests/vizinho.test.mjs'), /fora do escopo/);
+  assert.match(d('programador', 'ler', '.env'), /segredo/);
+  assert.match(d('programador', 'ler', '../x.txt'), /fora de/);
+  assert.match(d('programador', 'ler', 'src/cte.mjs', { linhasLidas: 1499 }), /teto/);
+  assert.equal(d('programador', 'criar', 'src/cfop.mjs'), null);
+  assert.match(d('programador', 'criar', 'tests/cfop.test.mjs'), /não altera teste/);
+  assert.match(d('programador', 'editar', 'src/cte.mjs'), /fora de ARQ/);
+  assert.equal(d('testador', 'criar', 'tests/cfop.test.mjs'), null);
+  assert.match(d('testador', 'criar', 'src/cfop.mjs'), /só escreve teste/);
+  fs.writeFileSync(path.join(p.raiz, 'src/cfop.mjs'), 'x');
+  assert.match(d('programador', 'criar', 'src/cfop.mjs'), /altere com Edit/);
+  assert.equal(d('programador', 'editar', 'src/cfop.mjs'), null);
+  for (const a of ['web', 'mcp', 'delegar']) assert.ok(d('programador', a), a);
+});
+
+test('escopo: leitor, planejador, escriba, revisor e verificador', (t) => {
+  const p = usar(t, { arquivos: { 'docs/arquivo/velho.md': 'x', 'README.md': 'x' } });
+  const d = (agente, acao, caminho, extra) => decidir({ cfg: p.cfg, agente, acao, caminho, ...extra });
+  assert.equal(d('leitor', 'buscar', '.'), null);
+  assert.equal(d('leitor', 'ler', 'src/outro.mjs'), null);
+  assert.match(d('leitor', 'ler', 'src/grande.mjs'), /900 linhas/);
+  assert.match(d('leitor', 'ler', 'README.md'), /documento/);
+  assert.match(d('leitor', 'editar', 'src/outro.mjs'), /não altera/);
+  assert.equal(d('planejador', 'criar', 'docs/planos/novo.md'), null);
+  assert.match(d('planejador', 'criar', 'src/a.mjs'), /só escreve em docs/);
+  assert.match(d('planejador', 'ler', 'src/cte.mjs'), /só lê docs/);
+  assert.equal(d('planejador', 'ler', 'src/cte.mjs', { liberados: [{ caminho: 'src/cte.mjs', faixa: null }] }), null);
+  assert.match(d('escriba', 'ler', 'docs/arquivo/velho.md'), /arquivo morto/);
+  assert.match(d('revisor', 'shell', null, { comando: 'npm test' }), /outro: nada/);
+  assert.match(d('verificador', 'shell', null, { comando: 'npm test', cli: 'kit' }), /kit testar/);
+  const task = { id: 'T-1', escrita: [], leitura: [], campos: { PRONTO: '`npm test` e `node --check src/a.js` sem erro; `rm -rf x` · `type a > b`' } };
+  assert.equal(d('programador', 'shell', null, { task, comando: 'node --check src/a.js' }), null);
+  assert.ok(d('programador', 'shell', null, { task, comando: 'rm -rf x' }));
+  assert.ok(d('programador', 'shell', null, { task, comando: 'type a > b' }));
+  assert.equal(d('verificador', 'shell', null, { comando: 'npm run build' }), null);
+  assert.equal(d('verificador', 'shell', null, { comando: 'node "C:/k/cli.mjs" testar', cli: 'node "C:/k/cli.mjs"' }), null);
+});
+
+// ---------- segurança, mapa, fila ----------
+
+test('segurança: segredos e comandos destrutivos', () => {
+  for (const s of ['.env', 'a/.env.local', 'C:\\x\\cert.pfx', 'id_rsa']) assert.equal(ehSegredo(s), true, s);
+  for (const s of ['.env.example', 'src/environment.ts', 'chave.ts']) assert.equal(ehSegredo(s), false, s);
+  assert.equal(comandoTocaSegredo('type .env'), true);
+  for (const c of ['rm -rf src', 'git push --force', 'git add -A', 'git add .', 'git reset --hard HEAD', 'Remove-Item x -Recurse -Force', 'DROP TABLE x']) assert.ok(perigo(c), c);
+  for (const c of ['rm a.txt', 'git push --force-with-lease', 'git add src/a.ts', 'npm run format', 'git add .gitignore']) assert.equal(perigo(c), null, c);
+});
+
+test('mapa: declarações Delphi (Windows-1252) e TypeScript com número de linha', (t) => {
+  const p = usar(t);
+  const f = path.join(p.raiz, 'u.pas');
+  fs.writeFileSync(f, Buffer.from('unit u;\ninterface\n// Emiss\xe3o\ntype\n  TCTe = class\n    procedure Emitir(const A: string);\n  end;\nimplementation\nprocedure TCTe.Emitir(const A: string);\nbegin\nend;\nend.', 'latin1'));
+  const m = mapa(f);
+  assert.deepEqual(m.itens.map((x) => x.n), [1, 2, 5, 6, 8, 9]);
+  assert.deepEqual(mapa(path.join(p.raiz, 'src/grande.mjs'), { faixa: [400, 480] }).itens.map((x) => x.n), [410, 460]);
+});
+
+test('aprendizados: colhe, deduplica, mascara, processa e só vale depois de aprovado', (t) => {
+  const p = usar(t);
+  const itens = colher('FEITO: x\nANOTAR: bug: CFOP 5353 exige UF igual, senha=abc123\n- **ANOTAR:** decisão: usar tabela em memória\nANOTAR: nada\n');
+  assert.equal(itens.length, 2);
+  assert.deepEqual(itens.map((x) => x.tipo), ['bug', 'decisao']);
+  assert.doesNotMatch(itens[0].texto, /abc123/);
+  assert.equal(enfileirar(p.raiz, [...itens, itens[0]], { task: 'T-012' }), 2);
+  assert.equal(enfileirar(p.raiz, itens, { task: 'T-012' }), 0);
+  assert.equal(pegarFila(p.raiz).length, 2);
+  enfileirar(p.raiz, [{ tipo: 'bug', texto: 'chegou durante o escriba' }], {});
+  concluirFila(p.raiz);
+  assert.deepEqual(lerFila(p.raiz).map((x) => x.texto), ['chegou durante o escriba']);
+
+  fs.mkdirSync(path.join(p.raiz, 'docs/aprendizados'), { recursive: true });
+  fs.writeFileSync(path.join(p.raiz, 'docs/aprendizados/PENDENTES.md'), '# Pendentes\n\n## CFOP 5353 exige UF igual\nOrigem e destino na mesma UF para CFOP 5353.\n\n## Outro assunto\nTexto longo o bastante para entrar na busca de aprendizados.\n');
+  assert.equal(carregar(p.cfg).length, 0);
+  assert.equal(resolverPendentes(p.cfg, [1]), 1);
+  assert.equal(lerPendentes(p.cfg).length, 1);
+  assert.equal(buscar('CFOP 5353 UF', carregar(p.cfg)).length, 1);
+  fs.appendFileSync(path.join(p.raiz, 'docs/aprendizados/PENDENTES.md'), '\n## CFOP 5353 exige UF igual\nRepetido pelo escriba; não pode entrar duas vezes.\n');
+  assert.equal(resolverPendentes(p.cfg, [2]), 1);
+  assert.equal(carregar(p.cfg).length, 1);
+  assert.equal(resolverPendentes(p.cfg, 'todos', { descartar: true }), 1);
+  assert.equal(carregar(p.cfg).length, 1);
+});
+
+// ---------- pacote e despacho ----------
+
+test('pacote: leva task, regra citada, aprendizado, mapa e comandos, dentro do teto', (t) => {
+  const p = usar(t, { arquivos: { 'docs/aprendizados/2026-11.md': '## CFOP e UF na emissão\nCFOP 5xxx só dentro do estado; validar antes do envio do CT-e.\n' } });
+  const task = acharTask(p.cfg, 'T-012');
+  const s = montar({ cfg: p.cfg, agente: 'programador', task });
+  for (const e of [/### T-012/, /AR-01: emitir não muda/, /CFOP 5xxx só dentro/, /src\/grande\.mjs:400-480 \(900 linhas\)/, /410: export function f409/, /1: export function emitir/, /test: npm test/]) assert.match(s, e);
+  assert.doesNotMatch(s, /SE-02/);
+  const curto = montar({ cfg: { ...p.cfg, limites: { ...p.cfg.limites, pacote: 500 } }, agente: 'programador', task });
+  assert.ok(curto.length < 600);
+});
+
+test('pacote: revisor recebe o diff só dos arquivos da task', (t) => {
+  const p = usar(t, { git: true });
+  fs.writeFileSync(path.join(p.raiz, 'src/cfop.mjs'), 'export const novo = 1;\n');
+  fs.writeFileSync(path.join(p.raiz, 'src/outro.mjs'), 'export const x = 2;\n');
+  const s = montar({ cfg: p.cfg, agente: 'revisor', task: acharTask(p.cfg, 'T-012') });
+  assert.match(s, /novo = 1/);
+  assert.doesNotMatch(s, /x = 2/);
+});
+
+const pedir = (p, agente, prompt, ia = 'claude') => preparar({ cfg: p.cfg, agente, prompt, ia, cli: 'kit' });
+
+test('despacho: recusa agente de fora, sem task, task inexistente e task inválida', (t) => {
+  const p = usar(t, { arquivos: { 'docs/planos/ruim.md': '### T-050: x\n- [ ] Concluída\n- TIPO: api\n' } });
+  assert.match(pedir(p, 'Explore', 'x').negar, /não é do kit/);
+  fs.mkdirSync(path.join(p.raiz, '.claude/agents'), { recursive: true });
+  fs.writeFileSync(path.join(p.raiz, '.claude/agents/ciot-agent.md'), 'x');
+  assert.match(pedir(p, 'ciot-agent', 'x').negar, /programador só trabalha com task/);
+  assert.match(pedir(p, '../ciot-agent', 'x').negar, /não é do kit/);
+  assert.equal(pedir(p, 'web-fetch', 'x').prompt, 'x');
+  assert.match(pedir(p, 'programador', 'faz aí').negar, /TASK: T-xxx/);
+  assert.match(pedir(p, 'programador', 'TASK: T-999').negar, /não existe/);
+  assert.match(pedir(p, 'testador', 'TASK: T-050').negar, /não está pronta[\s\S]*falta ARQ/);
+});
+
+test('despacho: ciclo completo com vínculo pela marca, leitura contada, ANOTAR e rodadas', (t) => {
+  const p = usar(t);
+  const r = pedir(p, 'programador', 'TASK: T-012\nLER: src/outro.mjs\nFaça.');
+  assert.match(r.prompt, /\[kit:[0-9a-f]{8}\]/);
+  assert.match(conferir({ cfg: p.cfg, agenteId: 'a1', agente: 'programador', acao: 'ler', caminho: 'src/cte.mjs' }), /sem pacote/);
+  assert.equal(vincular(p.cfg, 'a1', 'programador', r.prompt).task, 'T-012');
+  const c = (acao, caminho) => conferir({ cfg: p.cfg, agenteId: 'a1', agente: 'programador', acao, caminho });
+  assert.equal(c('ler', 'src/outro.mjs'), null);
+  assert.equal(c('ler', 'src/cte.mjs'), null);
+  assert.equal(lerEstado(p.raiz).agentes.a1.linhas, 4);
+  assert.match(pedir(p, 'programador', 'TASK: T-012').prompt, /kit:/);
+  assert.equal(encerrar(p.cfg, 'a1', 'FEITO: ok\nANOTAR: padrão: validar antes de montar o XML').anotados, 1);
+  assert.equal(lerFila(p.raiz)[0].task, 'T-012');
+
+  for (let i = 1; i <= 3; i++) {
+    const rev = pedir(p, 'revisor', 'TASK: T-012');
+    vincular(p.cfg, `r${i}`, 'revisor', rev.prompt);
+    assert.equal(encerrar(p.cfg, `r${i}`, 'ACHADOS: x\nVEREDITO: REPROVADO').veredito, 'REPROVADO');
+    encerrar(p.cfg, `r${i}`, 'VEREDITO: REPROVADO'); // evento repetido não conta de novo
+    assert.equal(lerEstado(p.raiz).rodadas['T-012'], i);
+    if (i === 2) {
+      p.cfg.ias.claude['programar.forte'] = 'opus#high';
+      assert.match(pedir(p, 'programador', 'TASK: T-012').negar, /programador-forte/);
+      assert.ok(pedir(p, 'programador-forte', 'TASK: T-012').prompt);
+    }
+  }
+  assert.match(pedir(p, 'programador-forte', 'TASK: T-012').negar, /3 rodadas/);
+});
+
+test('despacho: sem marca, só vincula quando não há dúvida', (t) => {
+  const p = usar(t);
+  pedir(p, 'revisor', 'TASK: T-012');
+  pedir(p, 'revisor', 'TASK: T-012');
+  assert.equal(vincular(p.cfg, 'x', 'revisor', ''), null);
+  pedir(p, 'leitor', 'ache emitir');
+  assert.equal(vincular(p.cfg, 'y', 'leitor', '').agente, 'leitor');
+});
+
+test('despacho: segunda task no mesmo checkout pede worktree, e a worktree isola', (t) => {
+  const p = usar(t, { git: true, arquivos: { 'docs/planos/b.md': TASK.replace('T-012', 'T-013').replaceAll('cfop.', 'uf.') } });
+  const wt = `${p.raiz}-T-013`;
+  execFileSync('git', ['-C', p.raiz, 'worktree', 'add', '-q', wt, '-b', 'kit/T-013'], { stdio: 'ignore' });
+  t.after(() => fs.rmSync(wt, { recursive: true, force: true, maxRetries: 3 }));
+  vincular(p.cfg, 'a', 'programador', pedir(p, 'programador', 'TASK: T-012').prompt);
+  assert.match(pedir(p, 'programador', 'TASK: T-013').negar, /worktree/);
+  assert.match(pedir(p, 'programador', 'TASK: T-013\nPASTA: C:/Windows').negar, /não é worktree/);
+  const r = pedir(p, 'programador', `TASK: T-013\nPASTA: ${wt}`);
+  assert.ok(r.prompt.includes(`PASTA: ${wt}`));
+  vincular(p.cfg, 'b', 'programador', r.prompt);
+  const c = (acao, caminho, comando) => conferir({ cfg: p.cfg, agenteId: 'b', agente: 'programador', acao, caminho, comando });
+  assert.equal(c('ler', path.join(wt, 'src/cte.mjs')), null);
+  assert.match(c('ler', path.join(p.raiz, 'src/cte.mjs')), /fora de/);
+  assert.equal(c('criar', path.join(wt, 'src/uf.mjs')), null);
+  assert.equal(c('shell', null, `cd "${wt}" && npm test`), null);
+  assert.ok(c('shell', null, 'cd .. && npm test'));
+});
+
+// ---------- testes, conclusão, arquivo morto ----------
+
+test('testes: lê JUnit e separa passou, falhou e pulado', () => {
+  const t = lerJUnit('<testsuite><testcase name="a" time="0.1"/><testcase classname="C" name="b"><failure message="x &lt; y">det</failure></testcase><testcase name="c"><skipped/></testcase></testsuite>');
+  assert.deepEqual(t.map((x) => x.status), ['passou', 'falhou', 'pulado']);
+  assert.equal(t[1].mensagem, 'x < y');
+});
+
+test('concluir: exige suíte verde depois da última edição e revisão aprovada', (t) => {
+  const p = usar(t, { arquivos: { 'ok.js': 'process.exit(require("fs").existsSync("quebra") ? 1 : 0)' }, config: { comandos: { test: 'node ok.js' } } });
+  assert.throws(() => concluir(p.cfg, 'T-012'), /não rodou.*sem revisão/);
+  fs.writeFileSync(path.join(p.raiz, 'quebra'), '');
+  assert.equal(rodarSuite(p.cfg).status, 'FALHOU');
+  fs.rmSync(path.join(p.raiz, 'quebra'));
+  registrarEdicao(p.cfg, path.join(p.raiz, 'src/cfop.mjs'));
+  atualizar(p.raiz, (e) => { for (const k in e.sujo) e.sujo[k] -= 1000; });
+  assert.equal(rodarSuite(p.cfg).status, 'PASSOU');
+  assert.deepEqual(lerEstado(p.raiz).sujo, {});
+  atualizar(p.raiz, (e) => { e.vereditos['T-012'] = { revisor: { veredito: 'REPROVADO' } }; });
+  assert.throws(() => concluir(p.cfg, 'T-012'), /revisor reprovou/);
+  atualizar(p.raiz, (e) => { e.vereditos['T-012'].revisor.veredito = 'APROVADO'; e.sujo.x = Date.now() + 1000; });
+  assert.throws(() => concluir(p.cfg, 'T-012'), /edição depois/);
+  atualizar(p.raiz, (e) => { e.sujo = {}; });
+  assert.equal(concluir(p.cfg, 'T-012'), 'T-012 concluída');
+  assert.equal(acharTask(p.cfg, 'T-012').feita, true);
+  assert.match(resumo(p.cfg), /1\/1 concluídas[\s\S]*Prontos para arquivar: cfop/);
+});
+
+test('arquivar: move plano concluído e sprint fechada; recusa pendente', (t) => {
+  const p = usar(t, { git: true, arquivos: { 'docs/TASKS.md': `# Tasks\n\n## S-1 Base\n\n${TASK.replace('[ ]', '[x]').replace('T-012', 'T-001')}\n## S-2 Resto\n\n${TASK.replace('T-012', 'T-002')}` } });
+  assert.throws(() => arquivar(p.cfg, 'cfop'), /pendente: T-012/);
+  assert.throws(() => arquivar(p.cfg, 's-2-resto'), /pendente/);
+  const d = arquivar(p.cfg, 's-1-base');
+  assert.match(fs.readFileSync(path.join(p.raiz, d), 'utf8'), /T-001/);
+  const resto = fs.readFileSync(path.join(p.raiz, 'docs/TASKS.md'), 'utf8');
+  assert.doesNotMatch(resto, /T-001/);
+  assert.match(resto, /^# Tasks[\s\S]*## S-2 Resto[\s\S]*T-002/);
+  fs.writeFileSync(path.join(p.raiz, 'docs/planos/cfop.md'), TASK.replace('[ ]', '[x]'));
+  arquivar(p.cfg, 'cfop');
+  assert.equal(fs.existsSync(path.join(p.raiz, 'docs/planos/cfop.md')), false);
+  assert.match(fs.readFileSync(path.join(p.raiz, 'docs/arquivo/INDICE.md'), 'utf8'), /s-1-base[\s\S]*cfop/);
+  assert.equal(candidatos(p.cfg).length, 1);
+});
+
+test('paralelo: cria, reserva, integra num commit e limpa sem tocar no node_modules', (t) => {
+  const p = usar(t, { git: true, arquivos: { '.gitignore': 'node_modules/\n.env\n', 'node_modules/x/i.js': '1' } });
+  const g = (...a) => execFileSync('git', ['-C', p.raiz, ...a], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
+  g('config', 'user.name', 't'); g('config', 'user.email', 't@t');
+  assert.throws(() => criar(p.cfg, 'T-012'), /sem commit \(\.gitignore\)/);
+  g('add', '.gitignore'); g('commit', '-qm', 'ig');
+  const wt = criar(p.cfg, 'T-012');
+  t.after(() => fs.rmSync(wt, { recursive: true, force: true, maxRetries: 3 }));
+  assert.ok(fs.existsSync(path.join(wt, 'node_modules/x/i.js')));
+  assert.throws(() => criar(p.cfg, 'T-012'), /reservada/);
+  fs.writeFileSync(path.join(wt, 'src/cfop.mjs'), 'export const a = 1;\n');
+  assert.throws(() => integrar(p.cfg, 'T-012'), /falta revisão/);
+  atualizar(p.raiz, (e) => { e.vereditos['T-012'] = { revisor: { veredito: 'APROVADO' } }; });
+  fs.writeFileSync(path.join(wt, 'solto.txt'), 'x');
+  assert.throws(() => integrar(p.cfg, 'T-012'), /fora de ARQ: solto\.txt/);
+  fs.rmSync(path.join(wt, 'solto.txt'));
+  assert.match(ver(p.cfg, 'T-012'), /src\/cfop\.mjs[\s\S]*\+export const a = 1/);
+  assert.match(integrar(p.cfg, 'T-012'), /integrada em/);
+  assert.equal(fs.readFileSync(path.join(p.raiz, 'src/cfop.mjs'), 'utf8').trim(), 'export const a = 1;');
+  assert.match(g('log', '-1', '--format=%s'), /T-012: Validar CFOP/);
+  assert.equal(fs.existsSync(wt), false);
+  assert.ok(fs.existsSync(path.join(p.raiz, 'node_modules/x/i.js')));
+  assert.equal(g('branch', '--list', 'kit/*').trim(), '');
+});
+
+test('pacote: testador recebe o começo do teste vizinho', (t) => {
+  const p = usar(t, { arquivos: { 'tests/outro.test.mjs': "import test from 'node:test'; // estilo da casa\n" } });
+  assert.match(montar({ cfg: p.cfg, agente: 'testador', task: acharTask(p.cfg, 'T-012') }), /TESTE VIZINHO.*tests\/outro\.test\.mjs\n.*estilo da casa/);
+});
+
+test('planejador recebe modelo do nível, próximo ID e comandos', (t) => {
+  const p = usar(t);
+  const r = pedir(p, 'planejador', 'NIVEL: ENXUTO\nLER: src/cte.mjs\nDOSSIE\n...').prompt;
+  for (const e of [/MODELO ENXUTO/, /PRÓXIMO ID: T-013/, /test: npm test/, /1: export function emitir/]) assert.match(r, e);
+});

@@ -1,0 +1,138 @@
+// Ciclo de vida de um subagente: preparar o pedido, vincular, conferir cada ação e encerrar.
+// Os adaptadores só traduzem os eventos de cada IA para estas funções.
+import { execFileSync } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import { colher, enfileirar, lerPendentes, concluirFila } from './aprendizados.mjs';
+import { barras, lerLista, mesmo } from './caminhos.mjs';
+import { raizPrincipal } from './config.mjs';
+import { decidir, PERFIS, perfilDe } from './escopo.mjs';
+import { atualizar, lerEstado } from './estado.mjs';
+import { montar } from './pacote.mjs';
+import { acharTask, impeditivos, validar } from './tarefas.mjs';
+
+const DIA = 24 * 3600e3;
+const MARCA = /\[kit:([0-9a-f]{8})\]/;
+const campo = (texto, nome) => texto.match(new RegExp(`^\\s*${nome}:[ \\t]*(.+)$`, 'm'))?.[1].trim();
+
+export const doKit = (agente) => Object.keys(PERFIS).some((p) => agente === p || String(agente).startsWith(`${p}-`));
+
+// Agente que o projeto já tinha (ciot-agent.md): vale como programador, com as mesmas travas.
+const proprio = (cfg, agente) => /^[\w-]+$/.test(agente)
+  && ['.claude', '.opencode', '.agents'].some((d) => fs.existsSync(path.join(cfg.principal, d, 'agents', `${agente}.md`)));
+
+function alterados(raiz) {
+  try {
+    const git = (...a) => execFileSync('git', ['-C', raiz, ...a], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).split('\n').filter(Boolean);
+    const locais = [...git('diff', '--name-only', '--relative', 'HEAD'), ...git('ls-files', '--others', '--exclude-standard')];
+    return (locais.length ? locais : git('show', '--name-only', '--relative', '--format=', 'HEAD')).map((caminho) => ({ caminho, faixa: null }));
+  } catch {
+    return [];
+  }
+}
+
+// Valida e completa o pedido feito a um subagente. Devolve { prompt } ou { negar: motivo }.
+export function preparar({ cfg, agente, prompt, ia, cli }) {
+  const texto = String(prompt || '');
+  if (!doKit(agente) && !proprio(cfg, agente)) {
+    return cfg.agentesLiberados.includes(agente) ? { prompt: texto }
+      : { negar: `agente "${agente}" não é do kit. Use: ${Object.keys(PERFIS).join(', ')}. Para achar ou resumir código: leitor` };
+  }
+  const perfil = perfilDe(agente);
+  const id = campo(texto, 'TASK')?.match(/T-\d+[a-z]?/)?.[0];
+  const task = id ? acharTask(cfg, id) : null;
+  if (id && !task) return { negar: `${id} não existe em ${cfg.docsDir}/` };
+  if (!task && ['teste', 'codigo'].includes(perfil.escreve)) return { negar: `${perfil.base} só trabalha com task. Comece o pedido com "TASK: T-xxx" (crie a task antes, mesmo em correção pequena)` };
+
+  const estado = lerEstado(cfg.principal);
+  if (task && ['teste', 'codigo'].includes(perfil.escreve)) {
+    const p = impeditivos(validar(cfg, task));
+    if (p.length) return { negar: `${id} não está pronta para executar:\n- ${p.join('\n- ')}\nCorrija a task e tente de novo` };
+    const n = estado.rodadas[id] || 0;
+    if (n >= cfg.limites.rodadas) return { negar: `${id}: ${n} rodadas reprovadas. Pare e mostre ao usuário o que falhou. Com o OK dele: ${cli} rodadas ${id} --zerar` };
+    if (n >= 2 && agente === 'programador' && cfg.ias[ia]?.['programar.forte']) return { negar: `${id}: ${n} rodadas reprovadas. Use o agente programador-forte` };
+  }
+
+  let worktree = campo(texto, 'PASTA')?.replace(/^["'`]|["'`]$/g, '');
+  if (worktree) {
+    worktree = path.resolve(cfg.raiz, worktree);
+    if (mesmo(worktree, cfg.raiz)) worktree = null;
+    else if (!fs.existsSync(worktree) || !mesmo(raizPrincipal(worktree), cfg.principal)) return { negar: `PASTA ${worktree}: não é worktree deste projeto` };
+  }
+  if (task && !worktree && ['teste', 'codigo'].includes(perfil.escreve)) {
+    const outro = Object.values(estado.agentes).find((a) => !a.fim && !a.worktree && a.task && a.task !== id && a.escreve && Date.now() - a.inicio < 2 * 3600e3);
+    if (outro) return { negar: `${outro.task} ainda está em andamento neste checkout. Para rodar em paralelo crie uma worktree e informe "PASTA: <caminho>"` };
+  }
+
+  let liberados = lerLista(campo(texto, 'LER'));
+  if (perfil.base === 'revisor' && !task && !liberados.length) liberados = alterados(worktree || cfg.raiz);
+  const despacho = {
+    id: randomBytes(4).toString('hex'), agente, ia, task: id || null, worktree: worktree || null, liberados,
+    escreve: ['teste', 'codigo'].includes(perfil.escreve), quando: Date.now(),
+  };
+  const pacote = montar({ cfg, agente, task, worktree, liberados, cli, nivel: campo(texto, 'NIVEL') });
+  atualizar(cfg.principal, (e) => { e.despachos = [...e.despachos.filter((d) => Date.now() - d.quando < DIA), despacho]; });
+  return { prompt: `${texto}\n\n[kit:${despacho.id}]\n${pacote}` };
+}
+
+// Liga a sessão/ID do subagente ao despacho. O texto traz a marca; sem ela, só vale se houver um único despacho pendente do agente.
+export function vincular(cfg, agenteId, agente, texto) {
+  return atualizar(cfg.principal, (e) => {
+    const marca = String(texto || '').match(MARCA)?.[1];
+    if (e.agentes[agenteId] && (!marca || e.agentes[agenteId].id === marca)) return e.agentes[agenteId];
+    const candidatos = marca ? e.despachos.filter((d) => d.id === marca) : e.despachos.filter((d) => d.agente === agente);
+    if (candidatos.length !== 1) return e.agentes[agenteId] || null;
+    e.despachos = e.despachos.filter((d) => d !== candidatos[0]);
+    for (const [k, a] of Object.entries(e.agentes)) if (Date.now() - a.inicio > DIA) delete e.agentes[k];
+    e.agentes[agenteId] = { ...candidatos[0], inicio: Date.now(), linhas: 0 };
+    return e.agentes[agenteId];
+  });
+}
+
+// acao: ler | buscar | listar | editar | criar | shell | web | mcp | delegar | outra. Devolve null ou o motivo do bloqueio.
+export function conferir({ cfg, agenteId, agente, acao, caminho, faixa, comando, dir, cli }) {
+  if (!doKit(agente) && cfg.agentesLiberados.includes(agente)) return null;
+  const v = lerEstado(cfg.principal).agentes[agenteId];
+  if (!v) return 'subagente sem pacote do kit. Devolva ao orquestrador: FALTA: refazer a delegação com TASK: T-xxx';
+  const ctx = {
+    cfg, agente: v.agente, task: v.task ? acharTask(cfg, v.task) : null, liberados: v.liberados, worktree: v.worktree,
+    dir, linhasLidas: v.linhas, cli, acao, caminho, faixa, comando,
+  };
+  const motivo = decidir(ctx);
+  // "fim" preenchido e ainda agindo: o orquestrador retomou o mesmo agente.
+  if ((!motivo && ctx.linhas) || v.fim) {
+    atualizar(cfg.principal, (e) => {
+      const a = e.agentes[agenteId];
+      if (!a) return;
+      delete a.fim;
+      if (!motivo) a.linhas += ctx.linhas || 0;
+    });
+  }
+  return motivo;
+}
+
+// Fim do subagente: guarda ANOTAR na fila e conta as rodadas reprovadas.
+export function encerrar(cfg, agenteId, resposta) {
+  const texto = String(resposta || '');
+  const v = lerEstado(cfg.principal).agentes[agenteId];
+  if (!v) return null;
+  const base = perfilDe(v.agente).base;
+  const itens = base === 'escriba' ? [] : colher(texto);
+  if (itens.length) enfileirar(cfg.principal, itens, { task: v.task, agente: v.agente, data: new Date().toISOString().slice(0, 10) });
+  // O escriba só esvazia a fila se gravou pendentes ou disse que descartou todos.
+  if (base === 'escriba' && /^\W*VEREDITO\W+(APROVADO|OK)/im.test(texto) && (lerPendentes(cfg).length || /^\W*PENDENTES\W+0\b/m.test(texto))) concluirFila(cfg.principal);
+  const veredito = ['revisor', 'verificador'].includes(base) ? texto.match(/^\W*VEREDITO\W+(APROVADO|REPROVADO)/im)?.[1].toUpperCase() : null;
+  atualizar(cfg.principal, (e) => {
+    const a = e.agentes[agenteId];
+    if (!a) return;
+    const reprovadoAgora = veredito === 'REPROVADO' && !a.fim;
+    a.fim = Date.now();
+    if (!v.task || !veredito) return;
+    (e.vereditos[v.task] ||= {})[base] = { veredito, quando: Date.now() };
+    if (reprovadoAgora) e.rodadas[v.task] = (e.rodadas[v.task] || 0) + 1;
+  });
+  return { anotados: itens.length, veredito };
+}
+
+export const registrarEdicao = (cfg, caminho) => atualizar(cfg.principal, (e) => { e.sujo[barras(caminho)] = Date.now(); });

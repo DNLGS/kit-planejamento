@@ -1,0 +1,76 @@
+// O que acontece em cada evento, igual para todas as IAs. O adaptador só traduz nomes e formato de resposta.
+import { execSync } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+import { resumo } from './andamento.mjs';
+import { buscar, carregar, formatar } from './aprendizados.mjs';
+import { contarLinhas, ehDocumento, relativo } from './caminhos.mjs';
+import { lerConfig } from './config.mjs';
+import { conferir, registrarEdicao } from './despacho.mjs';
+import { lerEstado } from './estado.mjs';
+import { comandoTocaSegredo, ehSegredo, perigo } from './seguranca.mjs';
+
+const GRANDE = 30 * 1024; // ~8 mil tokens
+const MD_MAX = 400;
+const BINARIO = /\.(png|jpe?g|gif|webp|bmp|ico|pdf|ipynb)$/i;
+
+// Arquivo grande inteiro vai para o leitor, não para o contexto principal. Vale em qualquer projeto.
+function leituraGrande(caminho, faixa) {
+  if (!caminho || BINARIO.test(caminho) || (faixa?.qtd && faixa.qtd <= 1500)) return null;
+  let kb;
+  try { kb = Math.round(fs.statSync(caminho).size / 1024); } catch { return null; }
+  if (kb * 1024 <= GRANDE) return null;
+  return `${path.basename(caminho)}: ${kb} KB. Não leia inteiro aqui. Entender ou extrair → agente leitor, com "LER: ${caminho}" e o que procurar. Editar → ache com busca e leia só a faixa (até 1500 linhas)`;
+}
+
+// a: { cfg, ia, agenteId, agente, sub, acao, caminho, faixa, comando, dir, cli }. Devolve null ou o motivo do bloqueio.
+export function antes(a) {
+  if (a.acao === 'shell') {
+    const p = perigo(a.comando);
+    if (p) return `comando perigoso (${p}). Explique ao usuário e peça que ele execute, se concordar`;
+  }
+  if (a.sub && a.cfg.ativo) return conferir(a);
+  if (a.sub || a.cfg.segredos[a.ia]) {
+    if (a.acao === 'shell' && comandoTocaSegredo(a.comando)) return 'comando toca arquivo de segredo. Peça o valor ao usuário ou use variável de ambiente';
+    if (a.caminho && ehSegredo(a.caminho)) return `${path.basename(a.caminho)}: arquivo de segredo. Use o .env.example`;
+  }
+  return a.acao === 'ler' && !a.sub ? leituraGrande(a.caminho, a.faixa) : null;
+}
+
+// Depois de editar: marca que falta testar e formata. Devolve um aviso para o agente, se houver.
+export function depoisDeEditar(caminho) {
+  const cfg = lerConfig(path.dirname(caminho));
+  const rel = cfg.ativo ? relativo(cfg.raiz, caminho) : null;
+  if (rel === null || /^\.(kit|claude|opencode|agents)\//.test(rel)) return null;
+  if (ehDocumento(rel, cfg.docsDir)) {
+    const n = /\.md$/i.test(rel) ? contarLinhas(caminho) : 0;
+    return n > MD_MAX ? `${rel} tem ${n} linhas (máximo ${MD_MAX}). Divida: índice curto neste arquivo e partes em subpasta de mesmo nome. Sem perder conteúdo` : null;
+  }
+  registrarEdicao(cfg, caminho);
+  const { format } = cfg.comandos;
+  if (!format) return null;
+  const alvo = `"${rel}"`;
+  try {
+    execSync(/\{(file|arquivo)\}/.test(format) ? format.replace(/\{(file|arquivo)\}/g, alvo) : `${format} ${alvo}`, { cwd: cfg.raiz, stdio: 'pipe', timeout: 60000, windowsHide: true });
+    return null;
+  } catch (e) {
+    return `formatador falhou em ${rel}: ${String(e.stderr || e.message).slice(0, 300)}`;
+  }
+}
+
+export const aoIniciar = (cfg) => (cfg.ativo ? `# KIT (projeto ativo)\n${resumo(cfg, { curto: true })}\nCódigo é delegado por task: /kit-planejar cria, /kit-executar roda. Você orquestra.` : '');
+
+export function aoPedir(cfg, texto) {
+  if (!cfg.ativo || /^\s*(<|$)/.test(texto)) return '';
+  const a = buscar(texto, carregar(cfg), 2);
+  return a.length ? `# APRENDIZADOS DO PROJETO (não repita o que está em falha)\n${formatar(a)}` : '';
+}
+
+// Há código editado neste checkout depois da última suíte?
+export function precisaTestar(cfg) {
+  if (!cfg.ativo || !cfg.testarAoEncerrar || !(cfg.comandos.test || cfg.comandos.testReport)) return false;
+  const e = lerEstado(cfg.principal);
+  return Object.entries(e.sujo).some(([f, q]) => q >= (e.testes?.inicio || 0) && relativo(cfg.raiz, f) !== null);
+}
+
+export const motivoFalha = (texto) => `A suíte falhou depois das últimas edições. Corrija a causa (não altere o teste para passar) ou explique ao usuário por que fica assim.\n\n${texto.slice(0, 4000)}`;

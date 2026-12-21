@@ -1,0 +1,58 @@
+// Onde o projeto parou: usado no início da sessão, em /andamento e ao concluir task.
+import fs from 'node:fs';
+import { lerFila, lerPendentes } from './aprendizados.mjs';
+import { candidatos } from './arquivo.mjs';
+import { mesmo, relativo } from './caminhos.mjs';
+import { atualizar, lerEstado } from './estado.mjs';
+import { acharTask, listarTasks, marcarFeitas, prontas } from './tarefas.mjs';
+
+export function resumo(cfg, { curto = false } = {}) {
+  const t = listarTasks(cfg);
+  const e = lerEstado(cfg.principal);
+  const abertas = t.filter((x) => !x.feita);
+  const l = [];
+  if (cfg.erro) l.push(`CONFIG COM ERRO (valendo o padrão): ${cfg.erro}`);
+  if (cfg.legado) l.push('Config do kit antigo (.claude/sdd.json). Para migrar: kit migrar');
+  if (!cfg.comandos.test) l.push('Sem comando de teste no config: rode /iniciar');
+  l.push(`Tasks: ${t.length - abertas.length}/${t.length} concluídas`);
+  const prox = prontas(cfg);
+  if (prox.length) l.push(`Próximas: ${prox.map((x) => `${x.id} ${x.titulo}`).join(' · ')}`);
+  const rod = Object.entries(e.rodadas).filter(([id]) => abertas.some((x) => x.id === id));
+  if (rod.length) l.push(`Rodadas reprovadas: ${rod.map(([id, n]) => `${id}=${n}`).join(' · ')}`);
+  const vivos = Object.values(e.agentes).filter((a) => !a.fim && Date.now() - a.inicio < 2 * 3600e3);
+  if (vivos.length) l.push(`Em andamento: ${vivos.map((a) => `${a.agente}${a.task ? ` ${a.task}` : ''} (${a.ia})`).join(' · ')}`);
+  const fila = lerFila(cfg.principal).length;
+  const pend = lerPendentes(cfg).length;
+  if (fila >= cfg.limites.fila) l.push(`Fila de aprendizados: ${fila}. Acione o escriba`);
+  else if (fila && !curto) l.push(`Fila de aprendizados: ${fila}`);
+  if (pend) l.push(`Aprendizados esperando aprovação: ${pend} (kit aprendizados)`);
+  if (!curto) {
+    if (e.testes) l.push(`Última suíte: ${e.testes.status} em ${new Date(e.testes.inicio).toLocaleString('pt-BR')}${Object.entries(e.sujo).some(([f, q]) => q >= e.testes.inicio && relativo(cfg.raiz, f) !== null) ? ' (há edição depois dela)' : ''}`);
+    const arq = candidatos(cfg).filter((c) => !c.pendentes.length);
+    if (arq.length) l.push(`Prontos para arquivar: ${arq.map((c) => c.nome).join(', ')}`);
+  }
+  return l.join('\n');
+}
+
+// Só marca a task se a suíte passou depois da última edição e ninguém reprovou por último.
+export function concluir(cfg, id, { forcar = '' } = {}) {
+  const t = acharTask(cfg, id);
+  if (!t) throw new Error(`${id} não existe`);
+  if (t.feita) return `${id} já estava concluída`;
+  const e = lerEstado(cfg.principal);
+  const faltas = [];
+  if (cfg.comandos.test) {
+    if (!['PASSOU', 'INCOMPLETO'].includes(e.testes?.status)) faltas.push(`suíte não está verde (${e.testes?.status || 'não rodou'})`);
+    else if (!mesmo(e.testes.raiz, cfg.raiz)) faltas.push(`suíte verde foi em ${e.testes.raiz}; rode aqui, já com tudo integrado`);
+    else if (Object.entries(e.sujo).some(([f, q]) => q >= e.testes.inicio && relativo(cfg.raiz, f) !== null)) faltas.push('houve edição depois da última suíte');
+  }
+  const ruim = Object.entries(e.vereditos[id] || {}).find(([, v]) => v.veredito === 'REPROVADO');
+  if (ruim) faltas.push(`${ruim[0]} reprovou`);
+  if (!e.vereditos[id]?.revisor) faltas.push('sem revisão');
+  if (faltas.length && !forcar) throw new Error(`${id} não concluída: ${faltas.join('; ')}. Com OK do usuário: --forcar "<motivo>"`);
+  const { md, marcadas } = marcarFeitas(fs.readFileSync(t.arquivo, 'utf8'), [id]);
+  if (!marcadas.length) throw new Error(`${id}: falta a linha "- [ ] Concluída" na task`);
+  fs.writeFileSync(t.arquivo, md);
+  atualizar(cfg.principal, (x) => { delete x.rodadas[id]; delete x.vereditos[id]; });
+  return `${id} concluída${faltas.length ? ` (forçada: ${forcar}; pendências: ${faltas.join('; ')})` : ''}`;
+}

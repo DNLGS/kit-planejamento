@@ -1,0 +1,104 @@
+// Configuração por projeto (.kit/config.json) sobre o padrão da máquina (~/.kit-agentes/padrao.json).
+// Projeto do kit antigo (.claude/sdd.json) continua valendo até ser migrado.
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+
+export const CASA = () => process.env.KIT_CASA || os.homedir();
+export const INSTALADO = () => path.join(CASA(), '.kit-agentes');
+
+export const PAPEIS = ['orquestrar', 'planejar', 'ler', 'testar', 'programar', 'programar.forte', 'revisar', 'verificar', 'anotar'];
+
+export const PADRAO = {
+  docsDir: 'docs',
+  comandos: { test: '', testReport: '', lint: '', build: '', format: '', coverage: '', run: '' },
+  coberturaMinima: 60,
+  ias: { opencode: {}, claude: {}, antigravity: {} },
+  limites: { linhasPorLeitura: 300, linhasPorTask: 1500, linhasLeitor: 6000, pacote: 8000, rodadas: 3, paralelo: 4, fila: 10 },
+  // Segredos: bloqueados para o orquestrador no Claude e Antigravity; no OpenCode ficam a critério do usuário. Subagente nunca lê segredo.
+  segredos: { claude: true, opencode: false, antigravity: true },
+  testarAoEncerrar: true,
+  // Agentes de fora do kit que o orquestrador pode chamar.
+  agentesLiberados: ['web-fetch', 'claude-code-guide', 'image-generator'],
+};
+
+// Vitest 4 no Windows carrega tudo em dobro quando a letra da unidade vem minúscula.
+export const normalizar = (p) => path.resolve(p).replace(/^[a-z]:/, (d) => d.toUpperCase());
+
+export function lerJson(arquivo) {
+  try {
+    return { valor: JSON.parse(fs.readFileSync(arquivo, 'utf8').replace(/^﻿/, '')) };
+  } catch (e) {
+    return e.code === 'ENOENT' ? { ausente: true } : { erro: `${arquivo}: ${e.message}` };
+  }
+}
+
+const novo = (d) => path.join(d, '.kit', 'config.json');
+const antigo = (d) => path.join(d, '.claude', 'sdd.json');
+const temConfig = (d) => fs.existsSync(novo(d)) || fs.existsSync(antigo(d));
+
+// Sobe da pasta atual até achar um projeto com kit. Para na casa do usuário.
+export function acharRaiz(dir) {
+  let d = normalizar(dir || process.cwd());
+  const limite = normalizar(CASA());
+  for (;;) {
+    // Worktree criada antes de a config ser commitada: vale a do checkout principal.
+    if (temConfig(d) || temConfig(raizPrincipal(d))) return d;
+    const pai = path.dirname(d);
+    if (pai === d || d === limite) return null;
+    d = pai;
+  }
+}
+
+// Numa worktree, .git é um arquivo que aponta para o checkout principal: estado e fila ficam só lá.
+export function raizPrincipal(raiz) {
+  try {
+    const m = fs.readFileSync(path.join(raiz, '.git'), 'utf8').match(/^gitdir:\s*(.+?)[\\/]\.git[\\/]worktrees[\\/]/m);
+    if (m) return normalizar(path.resolve(raiz, m[1]));
+  } catch { /* .git é pasta ou não existe: já é o principal */ }
+  return raiz;
+}
+
+function mesclar(base, extra) {
+  const r = { ...base };
+  for (const [k, v] of Object.entries(extra || {})) {
+    r[k] = v && typeof v === 'object' && !Array.isArray(v) && base[k] && typeof base[k] === 'object' ? mesclar(base[k], v) : v;
+  }
+  return r;
+}
+
+function converterAntigo(a) {
+  const c = { comandos: {} };
+  if (typeof a.docsDir === 'string' && a.docsDir.trim()) c.docsDir = a.docsDir.trim();
+  for (const k of Object.keys(PADRAO.comandos)) if (typeof a[k] === 'string') c.comandos[k] = a[k];
+  if (Number.isFinite(a.coverageMin)) c.coberturaMinima = a.coverageMin;
+  return c;
+}
+
+// Config quebrada não desliga o kit: vale o padrão e o erro aparece no doutor e no início da sessão.
+export function lerConfig(dir) {
+  const raiz = acharRaiz(dir);
+  const maquina = lerJson(path.join(INSTALADO(), 'padrao.json'));
+  let cfg = mesclar(PADRAO, maquina.valor);
+  if (!raiz) return { ...cfg, ativo: false, raiz: normalizar(dir || process.cwd()) };
+  const principal = raizPrincipal(raiz);
+  const origem = temConfig(raiz) ? raiz : principal;
+  const n = lerJson(novo(origem));
+  const legado = Boolean(n.ausente);
+  const lido = legado ? lerJson(antigo(origem)) : n;
+  if (lido.valor) cfg = mesclar(cfg, legado ? converterAntigo(lido.valor) : lido.valor);
+  cfg.docsDir = String(cfg.docsDir || 'docs').replace(/\\/g, '/').replace(/^\.\/|\/+$/g, '');
+  return { ...cfg, ativo: true, raiz, principal, legado, erro: lido.erro || maquina.erro };
+}
+
+export function gravarConfig(raiz, valor) {
+  fs.mkdirSync(path.join(raiz, '.kit'), { recursive: true });
+  fs.writeFileSync(novo(raiz), `${JSON.stringify(valor, null, 2)}\n`);
+}
+
+// "modelo#esforço" → { modelo, esforco }
+export function lerModelo(texto) {
+  if (!texto || typeof texto !== 'string') return null;
+  const i = texto.lastIndexOf('#');
+  return i < 0 ? { modelo: texto, esforco: '' } : { modelo: texto.slice(0, i), esforco: texto.slice(i + 1) };
+}
