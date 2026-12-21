@@ -6,6 +6,7 @@ Um núcleo de regras, um adaptador fino por IA. Cada agente faz um serviço, só
 
 | Comando | Faz |
 |---|---|
+| `/kit-novo` | guia entrevista para projeto do zero, cria base do kit, docs e 1ª sprint |
 | `/kit-iniciar` | detecta stack e comandos, cria `.kit/config.json` e `AGENTS.md` |
 | `/kit-configurar` | IA e esforço por tipo de tarefa, neste projeto |
 | `/kit-planejar` | escolhe o tamanho (direto, enxuto, completo), pesquisa e gera as tasks |

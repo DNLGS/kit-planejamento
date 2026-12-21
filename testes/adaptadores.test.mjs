@@ -57,9 +57,12 @@ test('instalar: simula sem escrever, preserva o que é do usuário, é repetíve
   assert.equal(s.hooks.PreToolUse[0].hooks[0].command, 'rtk hook claude');
   assert.equal(Object.keys(s.hooks).length, 6);
   assert.equal(arvore(c.p('.kit-agentes/backup')).filter((f) => f.endsWith('leitor.md')).length, 1);
-  assert.equal(arvore(c.p('.claude/skills')).length, 6);
-  assert.equal(arvore(c.p('.config/opencode/commands')).length, 6);
-  assert.equal(arvore(c.p('.gemini/config/plugins/kit-agentes/skills')).length, 6);
+  assert.equal(arvore(c.p('.claude/skills')).length, 7);
+  assert.equal(arvore(c.p('.config/opencode/commands')).length, 7);
+  assert.equal(arvore(c.p('.gemini/config/plugins/kit-agentes/skills')).length, 7);
+  assert.equal(fs.existsSync(c.p('.claude/skills/kit-novo/SKILL.md')), true);
+  assert.equal(fs.existsSync(c.p('.config/opencode/commands/kit-novo.md')), true);
+  assert.equal(fs.existsSync(c.p('.gemini/config/plugins/kit-agentes/skills/kit-novo/SKILL.md')), true);
   assert.equal(fs.existsSync(c.p('.claude/skills/kit-entregar/SKILL.md')), false);
   assert.equal(fs.existsSync(c.p('.config/opencode/commands/kit-entregar.md')), false);
   assert.equal(fs.existsSync(c.p('.gemini/config/plugins/kit-agentes/skills/kit-entregar/SKILL.md')), false);
@@ -69,9 +72,12 @@ test('instalar: simula sem escrever, preserva o que é do usuário, é repetíve
   assert.ok(fs.existsSync(c.p('.gemini/config/plugins/kit-agentes/hooks.json')));
   assert.doesNotMatch(
     ler(c.p('.claude/skills/kit-planejar/SKILL.md'))
+      + ler(c.p('.claude/skills/kit-novo/SKILL.md'))
       + ler(c.p('.config/opencode/plugins/kit/index.ts'))
       + ler(c.p('.config/opencode/commands/kit-andamento.md'))
-      + ler(c.p('.gemini/config/plugins/kit-agentes/skills/kit-planejar/SKILL.md')),
+      + ler(c.p('.config/opencode/commands/kit-novo.md'))
+      + ler(c.p('.gemini/config/plugins/kit-agentes/skills/kit-planejar/SKILL.md'))
+      + ler(c.p('.gemini/config/plugins/kit-agentes/skills/kit-novo/SKILL.md')),
     /\{\{\w+\}\}/,
   );
 

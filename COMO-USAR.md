@@ -12,7 +12,14 @@ Voltou no dia seguinte e não lembra onde parou? `/andamento`.
 
 ## Uma vez por projeto
 
-**`/iniciar`**: prepara o projeto. Acha os comandos de teste e build e cria a configuração.
+**`/novo`**: cria um projeto do zero. O agente conduz uma entrevista em rodadas curtas (problema, MVP, regras, stack, arquitetura e testes), confirma o resumo com você e gera a base do kit, os documentos e as tasks da 1ª sprint prontas para `/executar`.
+
+```
+/novo
+/novo api para controle de entregas com painel web
+```
+
+**`/iniciar`**: prepara um projeto existente. Acha os comandos de teste e build e cria a configuração.
 Pule se o projeto já tem a pasta `.kit`.
 
 **`/configurar`**: escolhe qual IA faz cada serviço. Sem nada, aplica uma sugestão e mostra a tabela; ajuste o que quiser depois.
@@ -54,6 +61,7 @@ Depois, feche e reabra a IA.
 
 | Quero... | Comando |
 |---|---|
+| Criar um projeto do zero | `/novo` e depois `/executar` |
 | Corrigir um bug | `/planejar` e depois `/executar` |
 | Criar algo novo | `/planejar` e depois `/executar` |
 | Só conferir o que mudou | `/revisar` |
