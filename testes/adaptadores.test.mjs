@@ -155,6 +155,48 @@ test('hook do Antigravity: delega com pacote, fecha o escopo, colhe anotação e
   assert.deepEqual(c.hookAgy({ ...base, conversationId: 'conv-sub-1', transcriptPath: tr, hookEventName: 'Stop', terminationReason: 'NO_TOOL_CALL' }), { decision: 'allow' });
   assert.match(ler(path.join(p.raiz, '.kit/fila/aprendizados.jsonl')), /CFOP vazio/);
 
+  // Revisor assíncrono: reporta VEREDITO via send_message (PostToolUse grava antes do Stop; Stop com resumo não apaga).
+  const dRev1 = pre('invoke_subagent', { TypeName: 'revisor', Role: 'Code Reviewer', Prompt: 'TASK: T-012' });
+  assert.equal(dRev1.decision, 'allow');
+  const rev1Extra = { conversationId: 'conv-rev-1', lastUserInput: dRev1.overwrite.Prompt };
+  assert.deepEqual(pre('read_file', { Path: path.join(p.raiz, 'src/cte.mjs') }, rev1Extra), {});
+  c.hookAgy({
+    ...base, ...rev1Extra, hookEventName: 'PostToolUse',
+    toolCall: { name: 'send_message', args: { Recipient: 'conv-main', Message: 'Conferido.\nANOTAR: padrao: validar UF\nVEREDITO: APROVADO' } },
+  });
+  let estado = JSON.parse(ler(path.join(p.raiz, '.kit/estado.json')));
+  assert.equal(estado.vereditos['T-012']?.revisor?.veredito, 'APROVADO');
+  assert.match(ler(path.join(p.raiz, '.kit/fila/aprendizados.jsonl')), /validar UF/);
+  const trRev1 = c.p('rev1/transcript.jsonl');
+  fs.mkdirSync(path.dirname(trRev1), { recursive: true });
+  fs.writeFileSync(trRev1, `${JSON.stringify({ step_index: 2, type: 'PLANNER_RESPONSE', content: 'Revisão enviada ao caller via send_message.' })}\n`);
+  assert.deepEqual(c.hookAgy({ ...base, conversationId: 'conv-rev-1', transcriptPath: trRev1, hookEventName: 'Stop', terminationReason: 'NO_TOOL_CALL' }), { decision: 'allow' });
+  estado = JSON.parse(ler(path.join(p.raiz, '.kit/estado.json')));
+  assert.equal(estado.vereditos['T-012']?.revisor?.veredito, 'APROVADO');
+
+  // Fallback pelo Stop lendo transcript_full.jsonl quando transcript.jsonl truncou send_message, sem contar rodada duplicada.
+  const dRev2 = pre('invoke_subagent', { TypeName: 'revisor', Role: 'Code Reviewer', Prompt: 'TASK: T-012' });
+  const rev2Extra = { conversationId: 'conv-rev-2', lastUserInput: dRev2.overwrite.Prompt };
+  assert.deepEqual(pre('read_file', { Path: path.join(p.raiz, 'src/cte.mjs') }, rev2Extra), {});
+  const trRev2 = c.p('rev2/transcript.jsonl');
+  const trRev2Full = c.p('rev2/transcript_full.jsonl');
+  fs.mkdirSync(path.dirname(trRev2), { recursive: true });
+  fs.writeFileSync(trRev2, [
+    JSON.stringify({ step_index: 1, type: 'PLANNER_RESPONSE', tool_calls: [{ name: 'send_message', args: { Message: '"BLOQUEANTE: x\\nVEREDITO: \n<truncated 9 bytes>"' } }] }),
+    JSON.stringify({ step_index: 2, type: 'GENERIC', content: 'Message sent to "conv-main".' }),
+    JSON.stringify({ step_index: 3, type: 'PLANNER_RESPONSE', content: 'Revisão enviada ao caller.' }),
+  ].join('\n'));
+  fs.writeFileSync(trRev2Full, [
+    JSON.stringify({ step_index: 1, type: 'PLANNER_RESPONSE', tool_calls: [{ name: 'send_message', args: { Message: 'BLOQUEANTE: x\nVEREDITO: REPROVADO' } }] }),
+    JSON.stringify({ step_index: 2, type: 'GENERIC', content: 'Message sent to "conv-main".' }),
+    JSON.stringify({ step_index: 3, type: 'PLANNER_RESPONSE', content: 'Revisão enviada ao caller.' }),
+  ].join('\n'));
+  assert.deepEqual(c.hookAgy({ ...base, conversationId: 'conv-rev-2', transcriptPath: trRev2, hookEventName: 'Stop', terminationReason: 'NO_TOOL_CALL' }), { decision: 'allow' });
+  assert.deepEqual(c.hookAgy({ ...base, conversationId: 'conv-rev-2', transcriptPath: trRev2, hookEventName: 'Stop', terminationReason: 'NO_TOOL_CALL' }), { decision: 'allow' });
+  estado = JSON.parse(ler(path.join(p.raiz, '.kit/estado.json')));
+  assert.equal(estado.vereditos['T-012']?.revisor?.veredito, 'REPROVADO');
+  assert.equal(estado.rodadas['T-012'], 1);
+
   assert.deepEqual(c.hookAgy({ ...base, hookEventName: 'Stop', terminationReason: 'NO_TOOL_CALL', fullyIdle: true, continuationActive: false }), { decision: 'allow' });
   c.hookAgy({ ...base, hookEventName: 'PostToolUse', toolCall: { name: 'edit_file', args: { Path: path.join(p.raiz, 'src/cte.mjs') } } });
   const stopFail = c.hookAgy({ ...base, hookEventName: 'Stop', terminationReason: 'NO_TOOL_CALL', fullyIdle: true, continuationActive: false });

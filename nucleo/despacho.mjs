@@ -101,11 +101,11 @@ export function conferir({ cfg, agenteId, agente, acao, caminho, faixa, comando,
   };
   const motivo = decidir(ctx);
   // "fim" preenchido e ainda agindo: o orquestrador retomou o mesmo agente.
-  if ((!motivo && ctx.linhas) || v.fim) {
+  if ((!motivo && ctx.linhas) || (v.fim && acao !== 'outra')) {
     atualizar(cfg.principal, (e) => {
       const a = e.agentes[agenteId];
       if (!a) return;
-      delete a.fim;
+      if (acao !== 'outra') { delete a.fim; delete a.contado; }
       if (!motivo) a.linhas += ctx.linhas || 0;
     });
   }
@@ -126,11 +126,14 @@ export function encerrar(cfg, agenteId, resposta) {
   atualizar(cfg.principal, (e) => {
     const a = e.agentes[agenteId];
     if (!a) return;
-    const reprovadoAgora = veredito === 'REPROVADO' && !a.fim;
+    const reprovadoAgora = veredito === 'REPROVADO' && !a.contado;
     a.fim = Date.now();
     if (!v.task || !veredito) return;
     (e.vereditos[v.task] ||= {})[base] = { veredito, quando: Date.now() };
-    if (reprovadoAgora) e.rodadas[v.task] = (e.rodadas[v.task] || 0) + 1;
+    if (reprovadoAgora) {
+      e.rodadas[v.task] = (e.rodadas[v.task] || 0) + 1;
+      a.contado = true;
+    }
   });
   return { anotados: itens.length, veredito };
 }

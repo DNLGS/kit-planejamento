@@ -81,7 +81,7 @@ const COMANDOS = {
     const f = { criar, ver, integrar, descartar }[args[0]];
     if (!f) throw new Error('use: worktree criar|ver|integrar|descartar T-012');
     if (args[0] === 'descartar' && !op('sim')) throw new Error('descartar apaga o trabalho da worktree. Com OK do usuário, repita com --sim');
-    dizer(f(c, id(args[1])));
+    dizer(args[0] === 'integrar' ? integrar(c, id(args[1]), { forcar: valorDe('forcar') }) : f(c, id(args[1])));
   },
 
   aprendizados() {

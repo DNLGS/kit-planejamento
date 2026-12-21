@@ -14,15 +14,42 @@ export function garantirPasta(raiz) {
   return pasta(raiz);
 }
 
+const dormir = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+
 export function lerEstado(raiz) {
-  try {
-    return { ...structuredClone(VAZIO), ...JSON.parse(fs.readFileSync(path.join(pasta(raiz), 'estado.json'), 'utf8')) };
-  } catch {
-    return structuredClone(VAZIO);
+  const f = path.join(pasta(raiz), 'estado.json');
+  for (let i = 0; i < 5; i++) {
+    try {
+      return { ...structuredClone(VAZIO), ...JSON.parse(fs.readFileSync(f, 'utf8')) };
+    } catch (e) {
+      if (e.code === 'ENOENT' || i === 4) return structuredClone(VAZIO);
+      dormir(15);
+    }
   }
+  return structuredClone(VAZIO);
 }
 
-const dormir = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+// No Windows, renameSync sobre arquivo recém-lido por outra sessão pode falhar com EPERM/EACCES/EBUSY.
+function gravarAtomico(dir, alvo, conteudo) {
+  const tmp = path.join(dir, `estado.${process.pid}.${Date.now()}.tmp`);
+  fs.writeFileSync(tmp, conteudo);
+  try {
+    for (let i = 0; i < 20; i++) {
+      try {
+        fs.renameSync(tmp, alvo);
+        return;
+      } catch (e) {
+        if (!['EPERM', 'EACCES', 'EBUSY'].includes(e.code) || i === 19) throw e;
+        dormir(25);
+      }
+    }
+  } catch (e) {
+    if (!['EPERM', 'EACCES', 'EBUSY'].includes(e.code)) throw e;
+    fs.writeFileSync(alvo, conteudo);
+  } finally {
+    try { fs.rmSync(tmp, { force: true }); } catch { /* já renomeado */ }
+  }
+}
 
 // Trava por arquivo exclusivo. Trava velha é de processo morto.
 export function travar(arquivo, { espera = 5000, velha = 10000 } = {}) {
@@ -50,9 +77,7 @@ export function atualizar(raiz, mudar) {
   try {
     const e = lerEstado(raiz);
     const r = mudar(e);
-    const tmp = path.join(dir, `estado.${process.pid}.tmp`);
-    fs.writeFileSync(tmp, JSON.stringify(e, null, 2));
-    fs.renameSync(tmp, path.join(dir, 'estado.json'));
+    gravarAtomico(dir, path.join(dir, 'estado.json'), JSON.stringify(e, null, 2));
     return r;
   } finally {
     soltar();

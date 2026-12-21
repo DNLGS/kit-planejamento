@@ -22,27 +22,65 @@ const acaoDe = (t) => ACAO[t] || (String(t || '').startsWith('mcp_') ? 'mcp' : '
 const ehEdicao = (t) => ['editar', 'criar'].includes(acaoDe(t));
 const MARCA = /\[kit:[0-9a-f]{8}\]/;
 
-function lerTextoInicio(arquivo) {
+function caminhoTranscript(arquivo) {
   if (!arquivo) return '';
-  try { return fs.readFileSync(arquivo, 'utf8').slice(0, 200000); } catch { return ''; }
+  if (/transcript\.jsonl$/i.test(arquivo)) {
+    const cheio = arquivo.replace(/transcript\.jsonl$/i, 'transcript_full.jsonl');
+    if (fs.existsSync(cheio)) return cheio;
+  }
+  return arquivo;
 }
 
+function lerTextoInicio(arquivo) {
+  const alvo = caminhoTranscript(arquivo);
+  if (!alvo) return '';
+  try { return fs.readFileSync(alvo, 'utf8').slice(0, 200000); } catch { return ''; }
+}
+
+function extrairTexto(valor) {
+  if (typeof valor === 'string') return valor.trim();
+  if (Array.isArray(valor)) return valor.map((c) => (typeof c === 'string' ? c : c?.text || '')).join('\n').trim();
+  return '';
+}
+
+function desembrulhar(s) {
+  const t = String(s || '').trim();
+  if (t.startsWith('"') && t.endsWith('"')) {
+    try { const v = JSON.parse(t); if (typeof v === 'string') return v.trim(); } catch { /* texto normal entre aspas */ }
+  }
+  return t;
+}
+
+// Em subagentes assíncronos, o relatório com VEREDITO/ANOTAR vai em send_message e o PLANNER_RESPONSE final é só um resumo.
 function ultimaRespostaDe(arquivo) {
-  if (!arquivo) return '';
+  const alvo = caminhoTranscript(arquivo);
+  if (!alvo) return '';
   try {
-    const linhas = fs.readFileSync(arquivo, 'utf8').trim().split(/\r?\n/).slice(-40).reverse();
+    const linhas = fs.readFileSync(alvo, 'utf8').trim().split(/\r?\n/).slice(-60).reverse();
+    let msg = '';
+    let texto = '';
     for (const l of linhas) {
-      try {
-        const j = JSON.parse(l);
-        const txt = j?.text || j?.content || j?.message?.content || j?.response || j?.plannerResponse?.response;
-        if (typeof txt === 'string' && txt.trim()) return txt;
-        if (Array.isArray(txt)) {
-          const s = txt.map((c) => (typeof c === 'string' ? c : c?.text || '')).join('\n').trim();
-          if (s) return s;
+      let j;
+      try { j = JSON.parse(l); } catch { continue; }
+      if (j?.source === 'USER' || j?.type === 'USER_INPUT') {
+        if (msg || texto) break;
+        continue;
+      }
+      if (!msg && Array.isArray(j?.tool_calls)) {
+        for (const tc of [...j.tool_calls].reverse()) {
+          if (tc?.name === 'send_message') {
+            const m = desembrulhar(tc.args?.Message || tc.args?.message);
+            if (m) { msg = m; break; }
+          }
         }
-      } catch { /* linha não-JSON */ }
+      }
+      if (!texto && j?.type !== 'GENERIC') {
+        const t = extrairTexto(j?.text || j?.content || j?.message?.content || j?.response || j?.plannerResponse?.response);
+        if (t) texto = t;
+      }
+      if (msg && texto) break;
     }
-    return '';
+    return [msg, texto].filter(Boolean).join('\n');
   } catch { return ''; }
 }
 
@@ -74,7 +112,8 @@ const injetar = (texto) => ({ injectSteps: [{ systemMessage: { systemMessage: te
 export function tratar(e) {
   const evento = e.hookEventName;
   const dirBase = e.cwd || e.workspacePaths?.[0] || process.cwd();
-  const cfg = lerConfig(dirBase);
+  let cfg = lerConfig(dirBase);
+  if (!cfg.ativo && e.workspacePaths?.[0]) cfg = lerConfig(e.workspacePaths[0]);
   const call = e.toolCall || {};
   const args = call.args || {};
 
@@ -104,6 +143,12 @@ export function tratar(e) {
   }
 
   if (evento === 'PostToolUse') {
+    if (call.name === 'send_message' && !e.error && cfg.ativo) {
+      const v = acharSub(cfg, e);
+      const msg = String(args.Message || args.message || '');
+      if (v && msg) encerrar(cfg, e.conversationId, msg);
+      return {};
+    }
     const f = extrairCaminho(args);
     if (ehEdicao(call.name) && f && !e.error) depoisDeEditar(path.resolve(dirBase, f));
     return {};

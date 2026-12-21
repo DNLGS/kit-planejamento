@@ -421,6 +421,21 @@ test('paralelo: cria, reserva, integra num commit e limpa sem tocar no node_modu
   assert.equal(g('branch', '--list', 'kit/*').trim(), '');
 });
 
+test('paralelo: integrar com --forcar libera só a falta de revisão, mantendo a trava de ARQ', (t) => {
+  const p = usar(t, { git: true, arquivos: { '.gitignore': '.env\n' } });
+  const g = (...a) => execFileSync('git', ['-C', p.raiz, ...a], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
+  g('config', 'user.name', 't'); g('config', 'user.email', 't@t');
+  g('add', '.gitignore'); g('commit', '-qm', 'ig');
+  const wt = criar(p.cfg, 'T-012');
+  t.after(() => fs.rmSync(wt, { recursive: true, force: true, maxRetries: 3 }));
+  fs.writeFileSync(path.join(wt, 'src/cfop.mjs'), 'export const a = 1;\n');
+  fs.writeFileSync(path.join(wt, 'solto.txt'), 'x');
+  assert.throws(() => integrar(p.cfg, 'T-012'), /falta revisão/);
+  assert.throws(() => integrar(p.cfg, 'T-012', { forcar: 'revisor aprovou no chat' }), /fora de ARQ: solto\.txt/);
+  fs.rmSync(path.join(wt, 'solto.txt'));
+  assert.match(integrar(p.cfg, 'T-012', { forcar: 'revisor aprovou no chat' }), /integrada em .*forçada: revisor aprovou no chat/);
+});
+
 test('pacote: testador recebe o começo do teste vizinho', (t) => {
   const p = usar(t, { arquivos: { 'tests/outro.test.mjs': "import test from 'node:test'; // estilo da casa\n" } });
   assert.match(montar({ cfg: p.cfg, agente: 'testador', task: acharTask(p.cfg, 'T-012') }), /TESTE VIZINHO.*tests\/outro\.test\.mjs\n.*estilo da casa/);

@@ -43,11 +43,12 @@ function remover(cfg, id, forcar) {
 }
 
 // Commit único da task no checkout principal. Só entra o que está em ARQ.
-export function integrar(cfg, id) {
+export function integrar(cfg, id, { forcar = '' } = {}) {
   const t = acharTask(cfg, id);
   const destino = pastaDe(cfg, id);
   if (!t || !fs.existsSync(destino)) throw new Error(`${id}: worktree não encontrada em ${destino}`);
-  if (lerEstado(cfg.principal).vereditos[id]?.revisor?.veredito !== 'APROVADO') throw new Error(`${id}: falta revisão aprovada`);
+  const semRevisao = lerEstado(cfg.principal).vereditos[id]?.revisor?.veredito !== 'APROVADO';
+  if (semRevisao && !forcar) throw new Error(`${id}: falta revisão aprovada. Se o revisor já aprovou e o veredito não foi gravado, use --forcar "<motivo>"`);
   const todas = mudancas(destino).filter((f) => f !== 'node_modules');
   const fora = todas.filter((f) => !t.escrita.some((a) => casa(a.caminho, f)));
   if (fora.length) throw new Error(`${id}: arquivo fora de ARQ: ${fora.join(', ')}. Corrija ARQ ou remova o arquivo`);
@@ -66,7 +67,7 @@ export function integrar(cfg, id) {
   // O código mudou no checkout principal sem passar pelas ferramentas de edição: falta testar tudo junto.
   for (const f of git(cfg.principal, 'diff', '--name-only', `HEAD~${commits.length}`, 'HEAD').split('\n').filter(Boolean)) registrarEdicao(cfg, path.join(cfg.principal, f));
   remover(cfg, id, true);
-  return `${id} integrada em ${git(cfg.principal, 'rev-parse', '--short', 'HEAD')}. Falta rodar a suíte com tudo junto`;
+  return `${id} integrada em ${git(cfg.principal, 'rev-parse', '--short', 'HEAD')}${semRevisao ? ` (forçada: ${forcar})` : ''}. Falta rodar a suíte com tudo junto`;
 }
 
 // O que mudou na worktree, para o orquestrador conferir sem sair da pasta dele.

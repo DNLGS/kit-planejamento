@@ -85,7 +85,7 @@ function hooksAntigravity() {
       SessionStart: [{ type: 'command', command, timeout: 30 }],
       PreInvocation: [{ type: 'command', command, timeout: 15 }],
       PreToolUse: [{ matcher: '*', hooks: [{ type: 'command', command, timeout: 30 }] }],
-      PostToolUse: [{ matcher: 'edit_file|write_file|replace_file_content|multi_replace_file_content|write_to_file', hooks: [{ type: 'command', command, timeout: 90 }] }],
+      PostToolUse: [{ matcher: 'edit_file|write_file|replace_file_content|multi_replace_file_content|write_to_file|send_message', hooks: [{ type: 'command', command, timeout: 90 }] }],
       Stop: [{ type: 'command', command, timeout: 600 }],
     },
   }, null, 2)}\n`;
