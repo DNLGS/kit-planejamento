@@ -1,9 +1,10 @@
 // Onde o projeto parou: usado no início da sessão, em /andamento e ao concluir task.
 import fs from 'node:fs';
-import { lerFila, lerPendentes } from './aprendizados.mjs';
+import { lerFila, lerPendentes, porMigrar } from './aprendizados.mjs';
 import { candidatos } from './arquivo.mjs';
 import { mesmo, relativo } from './caminhos.mjs';
 import { atualizar, lerEstado } from './estado.mjs';
+import { vault } from './obsidian.mjs';
 import { lerPendencias } from './rodar.mjs';
 import { acharTask, listarTasks, marcarFeitas, prontas } from './tarefas.mjs';
 
@@ -27,6 +28,13 @@ export function resumo(cfg, { curto = false } = {}) {
   if (fila >= cfg.limites.fila) l.push(`Fila de aprendizados: ${fila}. Acione o escriba`);
   else if (fila && !curto) l.push(`Fila de aprendizados: ${fila}`);
   if (pend) l.push(`Aprendizados esperando aprovação: ${pend} (kit aprendizados)`);
+  const v = vault(cfg);
+  if (v.erro) l.push(`Conhecimento sem onde salvar: ${v.erro}`);
+  else if (!curto) {
+    const m = porMigrar(cfg);
+    const n = m.aprovados.length + m.pendentes.length;
+    if (n) l.push(`Aprendizados fora do Obsidian: ${n} (kit conhecimento migrar)`);
+  }
   const crit = lerPendencias(cfg.principal);
   if (crit.length) l.push(`Decisões críticas pendentes: ${crit.map((x) => x.id).join(', ')} (kit pendencias)`);
   if (!curto) {

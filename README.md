@@ -9,6 +9,7 @@ Um núcleo de regras, um adaptador fino por IA. Cada agente faz um serviço, só
 | `/kit-novo` | guia entrevista para projeto do zero, cria base do kit, docs e 1ª sprint |
 | `/kit-iniciar` | detecta stack e comandos, cria `.kit/config.json` e `AGENTS.md` |
 | `/kit-configurar` | IA e esforço por tipo de tarefa, neste projeto |
+| `/kit-conhecimento` | lê uma documentação e guarda no Obsidian o que é necessário |
 | `/kit-planejar` | escolhe o tamanho (direto, enxuto, completo), pesquisa e gera as tasks |
 | `/kit-executar` | teste → código → revisão → verificação → fechamento e commit local, em paralelo quando dá |
 | `/kit-rodar` | executa todas as tasks em sequência automática com sessão nova por lote e resumo só de decisões críticas |
@@ -45,6 +46,38 @@ Desinstalar:
 node "$HOME\.kit-agentes\cli.mjs" instalar --remover
 ```
 
+## Conhecimento no Obsidian
+
+Todo conhecimento fica no vault do Obsidian, e a IA procura lá primeiro. O kit grava direto nos arquivos: não precisa do Obsidian aberto nem de plugin.
+
+```
+<vault>/Kit/Geral/                 vale para todos os projetos
+<vault>/Kit/Projetos/<projeto>/    Documentos/ · Aprendizados/ · PENDENTES.md
+```
+
+- Um só vault na máquina: é achado sozinho. Mais de um: `node ~/.kit-agentes/cli.mjs conhecimento vault "<pasta>"` (vale para todos os projetos).
+- O kit só lê e grava dentro de `Kit/`. Nota sua colocada ali também entra na busca. O trecho achado vai para a IA junto com o pedido.
+- Opções em `"obsidian"` no `.kit/config.json`: `vault`, `pasta` (padrão `Kit`) e `projeto` (padrão: nome da pasta; mude se dois projetos têm pasta com o mesmo nome).
+- Sem vault, nada se perde: as anotações esperam na fila `.kit/fila/`.
+- Aprendizados antigos em `docs/aprendizados` ainda são lidos, depois do Obsidian. Para copiar: `conhecimento migrar`.
+- SPEC, planos e tasks continuam no projeto.
+
+### PDF, Word e Excel
+
+`/kit-conhecimento` converte para `.md` com o [MarkItDown](https://github.com/microsoft/markitdown), da Microsoft: pdf, docx, pptx, xlsx, xls, msg, epub e html. Roda na sua máquina, sem enviar o documento a um serviço de conversão. Instale uma vez:
+
+```powershell
+winget install --id astral-sh.uv -e
+```
+
+Reabra o terminal e rode:
+
+```powershell
+uv tool install --python 3.12 "markitdown[pdf,docx,pptx,xlsx,xls,outlook]"
+```
+
+Sem ele o resto funciona igual. PDF digitalizado (só imagem) não tem texto para converter: a IA é avisada para ler as páginas. `.doc`, `.ppt` e `.odt`: salve antes no formato novo.
+
 ## O que muda na sua máquina
 
 - Agentes e comandos na pasta global da IA (`~/.claude` ou `~/.config/opencode`) e, no Claude Code, hooks no `settings.json`. O resto do `settings.json` fica como está.
@@ -59,6 +92,7 @@ node "$HOME\.kit-agentes\cli.mjs" instalar --remover
 
 - `rodar [alvo] [--ia antigravity|claude|opencode]`: executa todos os lotes em sessões novas (contexto limpo), pulando decisões críticas e resumindo só elas no fim
 - `pendencias [resolver T-012|todas]`: lista ou marca como resolvidas as decisões críticas registradas no modo autônomo
+- `conhecimento buscar "<termos>" [--todos]`, `listar`, `ler`, `converter`, `salvar`, `limpar`, `migrar`, `vault`: notas do kit no Obsidian
 - `doutor`: prova que os hooks e a config estão ativos
 - `validar [T-012]`: confere as tasks sem usar IA
 - `modelos [filtro]`: modelos reais, preço e esforços aceitos

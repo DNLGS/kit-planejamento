@@ -5,14 +5,16 @@ import path from 'node:path';
 import test from 'node:test';
 import { pathToFileURL } from 'node:url';
 import { concluir, resumo } from '../nucleo/andamento.mjs';
-import { buscar, carregar, colher, concluirFila, enfileirar, lerFila, lerPendentes, pegarFila, resolverPendentes, termos } from '../nucleo/aprendizados.mjs';
+import { buscar, carregar, colher, concluirFila, enfileirar, lerFila, lerPendentes, migrar, pegarFila, resolverPendentes, termos } from '../nucleo/aprendizados.mjs';
 import { arquivar, candidatos } from '../nucleo/arquivo.mjs';
 import { ehTeste, lerLista } from '../nucleo/caminhos.mjs';
 import { lerConfig, lerModelo } from '../nucleo/config.mjs';
+import { acharMarkitdown, converter, limparConvertidos } from '../nucleo/converter.mjs';
 import { conferir, encerrar, preparar, registrarEdicao, vincular } from '../nucleo/despacho.mjs';
 import { decidir, perfilDe } from '../nucleo/escopo.mjs';
 import { atualizar, lerEstado } from '../nucleo/estado.mjs';
 import { mapa } from '../nucleo/mapa.mjs';
+import { vault } from '../nucleo/obsidian.mjs';
 import { montar } from '../nucleo/pacote.mjs';
 import { comandoTocaSegredo, ehSegredo, perigo } from '../nucleo/seguranca.mjs';
 import { criar, integrar, ver } from '../nucleo/paralelo.mjs';
@@ -247,17 +249,96 @@ test('aprendizados: colhe, deduplica, mascara, processa e só vale depois de apr
   concluirFila(p.raiz);
   assert.deepEqual(lerFila(p.raiz).map((x) => x.texto), ['chegou durante o escriba']);
 
-  fs.mkdirSync(path.join(p.raiz, 'docs/aprendizados'), { recursive: true });
-  fs.writeFileSync(path.join(p.raiz, 'docs/aprendizados/PENDENTES.md'), '# Pendentes\n\n## CFOP 5353 exige UF igual\nOrigem e destino na mesma UF para CFOP 5353.\n\n## Outro assunto\nTexto longo o bastante para entrar na busca de aprendizados.\n');
+  const PEND = 'Kit/Projetos/Loja/PENDENTES.md';
+  p.nota(PEND, '# Pendentes\n\n## CFOP 5353 exige UF igual\nOrigem e destino na mesma UF para CFOP 5353.\n\n## Outro assunto\nTexto longo o bastante para entrar na busca de aprendizados.\nGERAL: sim\n');
   assert.equal(carregar(p.cfg).length, 0);
   assert.equal(resolverPendentes(p.cfg, [1]), 1);
   assert.equal(lerPendentes(p.cfg).length, 1);
   assert.equal(buscar('CFOP 5353 UF', carregar(p.cfg)).length, 1);
-  fs.appendFileSync(path.join(p.raiz, 'docs/aprendizados/PENDENTES.md'), '\n## CFOP 5353 exige UF igual\nRepetido pelo escriba; não pode entrar duas vezes.\n');
+  assert.ok(fs.existsSync(path.join(p.cofre, 'Kit/Projetos/Loja/Aprendizados/CFOP 5353 exige UF igual.md')));
+  fs.appendFileSync(path.join(p.cofre, PEND), '\n## CFOP 5353 exige UF igual\nRepetido pelo escriba; não pode entrar duas vezes.\n');
   assert.equal(resolverPendentes(p.cfg, [2]), 1);
   assert.equal(carregar(p.cfg).length, 1);
-  assert.equal(resolverPendentes(p.cfg, 'todos', { descartar: true }), 1);
-  assert.equal(carregar(p.cfg).length, 1);
+  assert.equal(resolverPendentes(p.cfg, 'todos'), 1);
+  assert.ok(fs.existsSync(path.join(p.cofre, 'Kit/Geral/Aprendizados/Outro assunto.md')));
+  assert.equal(fs.existsSync(path.join(p.cofre, PEND)), false);
+  assert.equal(fs.existsSync(path.join(p.raiz, 'docs/aprendizados')), false);
+});
+
+test('obsidian: vem antes dos docs antigos, não mistura projetos e migra sem apagar', (t) => {
+  const velho = '## Rejeição 539 CT-e duplicado\nConsultar a chave antes de reenviar.\n\n## Prazo de cancelamento\nCancelar o CT-e em até 7 dias corridos.\n';
+  const p = usar(t, { arquivos: { 'docs/aprendizados/2026-11.md': velho, 'docs/aprendizados/PENDENTES.md': '## Pendência velha\nAinda não aprovada por ninguém.\n' } });
+  p.nota('Kit/Projetos/Loja/Documentos/Manual.md', '---\ntipo: x\n---\n# Manual\n\n## Rejeição 539 CT-e duplicado\nVersão nova da regra, do manual.\n');
+  p.nota('Kit/Geral/Livre.md', 'Nota escrita à mão pela pessoa, sem nenhum subtítulo.');
+  p.nota('Kit/Projetos/Outro/Documentos/X.md', '## Segredo do outro projeto\nNão pode aparecer aqui de jeito nenhum.\n');
+  p.nota('Diario.md', '## Diário pessoal\nFora da pasta do kit, nunca é lido por ele.\n');
+  const titulos = (op) => carregar(p.cfg, op).map((b) => b.texto.split('\n')[0]);
+  assert.deepEqual(titulos(), ['## Rejeição 539 CT-e duplicado', '## Livre', '## Prazo de cancelamento']);
+  assert.match(carregar(p.cfg)[0].texto, /Versão nova/);
+  assert.ok(titulos({ todos: true }).includes('## Segredo do outro projeto'));
+  assert.ok(!titulos({ todos: true }).includes('## Diário pessoal'));
+  assert.match(resumo(p.cfg), /fora do Obsidian: 2/);
+  assert.deepEqual(migrar(p.cfg), { aprovados: 1, pendentes: 1 });
+  assert.deepEqual(migrar(p.cfg), { aprovados: 0, pendentes: 0 });
+  assert.equal(fs.readFileSync(path.join(p.raiz, 'docs/aprendizados/2026-11.md'), 'utf8'), velho);
+  assert.doesNotMatch(resumo(p.cfg), /fora do Obsidian/);
+});
+
+test('obsidian: acha o vault único do aplicativo; com vários ou nenhum, não adivinha', (t) => {
+  const p = usar(t, { config: { obsidian: {} } });
+  const f = path.join(process.env.KIT_CASA, 'obsidian/obsidian.json');
+  t.after(() => fs.rmSync(path.dirname(f), { recursive: true, force: true }));
+  assert.equal(vault(p.cfg).ausente, true);
+  assert.match(resumo(p.cfg), /sem onde salvar/);
+  fs.mkdirSync(path.dirname(f), { recursive: true });
+  const gravar = (...v) => fs.writeFileSync(f, JSON.stringify({ vaults: Object.fromEntries(v.map((x, i) => [i, { path: x }])) }));
+  gravar(p.cofre, path.join(p.cofre, 'apagado'));
+  assert.equal(vault(p.cfg).raiz, p.cofre);
+  gravar(p.cofre, p.raiz);
+  assert.match(vault(p.cfg).erro, /há 2 vaults/);
+  enfileirar(p.raiz, [{ tipo: 'bug', texto: 'não pode se perder' }], {});
+  assert.match(pedir(p, 'escriba', 'organize').negar, /há 2 vaults[\s\S]*fila fica guardada/);
+  assert.equal(lerFila(p.raiz).length, 1);
+});
+
+test('escriba: o kit grava no Obsidian o que ele devolve, uma vez só', (t) => {
+  const p = usar(t);
+  p.nota('Kit/Geral/NCM.md', '## NCM vazio na emissão\nPreencher NCM antes de emitir o CT-e, senão rejeita.\n');
+  enfileirar(p.raiz, [{ tipo: 'bug', texto: 'NCM vazio na emissão rejeita' }, { tipo: 'bug', texto: 'CFOP sem UF quebra' }], { task: 'T-012' });
+  const r = pedir(p, 'escriba', 'organize');
+  assert.match(r.prompt, /JÁ NO OBSIDIAN[\s\S]*Preencher NCM/);
+  vincular(p.cfg, 'e1', 'escriba', r.prompt);
+  encerrar(p.cfg, 'e1', 'PENDENTES: 1\nVEREDITO: OK'); // disse que tem, mas não mandou: a fila fica
+  assert.equal(lerFila(p.raiz).length, 2);
+  const resposta = 'PENDENTES: 1\nDESCARTADOS: 1\nVEREDITO: OK\n\n## CFOP sem UF quebra\n**TIPO:** bug\n- CAUSA: UF vazia\nSOLUÇÃO: validar UF\n  antes de emitir\nGERAL: nao\n\nResumo final do agente.';
+  encerrar(p.cfg, 'e1', resposta);
+  assert.deepEqual(lerPendentes(p.cfg), ['## CFOP sem UF quebra\nTIPO: bug\nCAUSA: UF vazia\nSOLUCAO: validar UF antes de emitir\nGERAL: nao']);
+  assert.equal(lerFila(p.raiz).length, 0);
+  resolverPendentes(p.cfg, 'todos', { descartar: true });
+  encerrar(p.cfg, 'e1', resposta); // evento repetido não ressuscita o descartado
+  assert.equal(lerPendentes(p.cfg).length, 0);
+});
+
+test('converter: documentos viram .md, erro em um não para os outros e o original fica', (t) => {
+  const p = usar(t, { arquivos: {
+    // Imita a linha de comando do MarkItDown: <arquivo> -o <saída>.
+    'falso.mjs': "import fs from 'node:fs'; const [a, , o] = process.argv.slice(2); if (a === '--version') process.exit(0); const s = fs.readFileSync(a, 'utf8'); if (s === 'ruim') { console.error('Traceback\\nPDF corrompido'); process.exit(1); } fs.writeFileSync(o, '# ' + s);",
+    'doc/Manual ação.pdf': 'regra '.repeat(50), 'doc/sub/tabela.xlsx': 'celula '.repeat(50), 'doc/ruim.pdf': 'ruim', 'doc/scan.pdf': 'x',
+    'doc/velho.doc': 'x', 'doc/~$aberto.docx': 'x', 'doc/leia.txt': 'x', 'doc/node_modules/x.html': 'x',
+  } });
+  const ferramenta = [process.execPath, path.join(p.raiz, 'falso.mjs')];
+  assert.deepEqual(acharMarkitdown([['comando-que-nao-existe'], ferramenta]), ferramenta);
+  assert.equal(acharMarkitdown([['comando-que-nao-existe']]), null);
+  const r = Object.fromEntries(converter(p.raiz, [path.join(p.raiz, 'doc')], { ferramenta }).map((x) => [path.basename(x.origem), x]));
+  assert.deepEqual(Object.keys(r).sort(), ['Manual ação.pdf', 'ruim.pdf', 'scan.pdf', 'tabela.xlsx', 'velho.doc']);
+  assert.match(fs.readFileSync(r['Manual ação.pdf'].saida, 'utf8'), /^# regra/);
+  assert.equal(path.basename(r['tabela.xlsx'].saida), 'sub - tabela.xlsx.md');
+  assert.equal(r['ruim.pdf'].erro, 'PDF corrompido');
+  assert.match(r['scan.pdf'].aviso, /digitalizado/);
+  assert.match(r['velho.doc'].erro, /docx/);
+  assert.throws(() => converter(p.raiz, ['https://x.test/a.pdf'], { ferramenta }), /não existe/);
+  assert.equal(limparConvertidos(p.raiz), true);
+  assert.ok(fs.existsSync(path.join(p.raiz, 'doc/Manual ação.pdf')));
 });
 
 // ---------- pacote e despacho ----------

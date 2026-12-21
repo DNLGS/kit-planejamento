@@ -7,12 +7,14 @@ import { comandoCli, especialidades } from './adaptadores/gerar.mjs';
 import { IAS, instalar, remover, sincronizar } from './adaptadores/instalador.mjs';
 import { conferirModelo, doOpencode } from './adaptadores/modelos.mjs';
 import { concluir, resumo } from './nucleo/andamento.mjs';
-import { lerFila, lerPendentes, resolverPendentes } from './nucleo/aprendizados.mjs';
+import { buscar, carregar, formatar, lerFila, lerPendentes, migrar as migrarAprendizados, resolverPendentes } from './nucleo/aprendizados.mjs';
 import { arquivar, candidatos } from './nucleo/arquivo.mjs';
-import { barras } from './nucleo/caminhos.mjs';
+import { barras, mesmo } from './nucleo/caminhos.mjs';
 import { gravarConfig, INSTALADO, lerConfig, lerJson, normalizar, PADRAO, PAPEIS } from './nucleo/config.mjs';
+import { acharMarkitdown, converter, limparConvertidos } from './nucleo/converter.mjs';
 import { conferir, doKit } from './nucleo/despacho.mjs';
 import { atualizar, garantirPasta } from './nucleo/estado.mjs';
+import { definirVault, gravarNota, listarNotas, pastas, semFrente, vault } from './nucleo/obsidian.mjs';
 import { criar, descartar, integrar, ver } from './nucleo/paralelo.mjs';
 import { lerPendencias, registrarPendencia, removerPendencia, rodarFila } from './nucleo/rodar.mjs';
 import { acharTask, impeditivos, listarTasks, prontas, validar } from './nucleo/tarefas.mjs';
@@ -21,7 +23,7 @@ import { rodarSuite } from './nucleo/testes.mjs';
 const [cmd = 'ajuda', ...resto] = process.argv.slice(2);
 const op = (nome) => resto.includes(`--${nome}`);
 const valorDe = (nome) => { const i = resto.indexOf(`--${nome}`); return i < 0 ? '' : resto[i + 1] || ''; };
-const args = resto.filter((a, i) => !a.startsWith('--') && !['--forcar', '--ia', '--modelo', '--limite'].includes(resto[i - 1]));
+const args = resto.filter((a, i) => !a.startsWith('--') && !['--forcar', '--ia', '--modelo', '--limite', '--fonte', '--projeto'].includes(resto[i - 1]));
 const dizer = (t) => process.stdout.write(`${t}\n`);
 const listar = (passos, simular) => dizer(`${simular ? 'SIMULAÇÃO, nada foi alterado\n' : ''}${passos.length ? passos.join('\n') : 'nada a mudar'}`);
 
@@ -30,6 +32,10 @@ function projeto() {
   if (!c.ativo) throw new Error('este projeto ainda não usa o kit. Rode /kit-iniciar');
   return c;
 }
+// Rascunho do kit em pasta que ainda não é projeto não deixa .kit/ vazia para trás.
+const tirarVazias = (raiz) => {
+  for (const d of [path.join(raiz, '.kit', 'fila'), path.join(raiz, '.kit')]) if (fs.existsSync(d) && !fs.readdirSync(d).length) fs.rmdirSync(d);
+};
 const id = (v) => { const m = String(v || '').match(/^T-\d+[a-z]?$/); if (!m) throw new Error('informe a task, por exemplo T-012'); return m[0]; };
 
 const COMANDOS = {
@@ -87,6 +93,8 @@ const COMANDOS = {
 
   aprendizados() {
     const c = projeto();
+    const v = vault(c);
+    if (v.erro) throw new Error(v.erro);
     const [acao, quais] = args;
     if (acao) {
       if (!['aprovar', 'descartar'].includes(acao) || !quais) throw new Error('use: aprendizados aprovar|descartar 1,3 (ou todos)');
@@ -95,6 +103,71 @@ const COMANDOS = {
     }
     const p = lerPendentes(c);
     dizer(`Fila: ${lerFila(c.principal).length} · Pendentes: ${p.length}${p.map((s, i) => `\n\n[${i + 1}] ${s.replace(/^## /, '')}`).join('')}`);
+  },
+
+  // Vale também em pasta sem kit: o conhecimento pode vir antes do projeto.
+  conhecimento() {
+    const c = lerConfig(process.cwd());
+    const [acao = 'listar', a, b] = args;
+    if (acao === 'vault') {
+      if (a) definirVault(a);
+      const v = vault(lerConfig(process.cwd()));
+      if (v.erro) throw new Error(v.erro);
+      return dizer(`vault: ${v.raiz}`);
+    }
+    if (acao === 'converter') {
+      if (!a) throw new Error('use: conhecimento converter "<arquivo ou pasta>" [outros...]');
+      const r = converter(c.raiz, args.slice(1));
+      if (!r.length) return dizer('nenhum documento para converter (pdf, docx, pptx, xlsx, xls, msg, epub, html)');
+      if (r.every((x) => x.erro)) process.exitCode = 1;
+      return dizer(r.map((x) => `${x.erro ? 'ERRO ' : 'OK   '}${barras(x.origem)}${x.saida ? ` → ${barras(path.relative(c.raiz, x.saida))} (${x.linhas} linhas)` : ''}${x.erro || x.aviso ? `: ${x.erro || x.aviso}` : ''}`).join('\n'));
+    }
+    if (acao === 'limpar') {
+      const havia = limparConvertidos(c.raiz);
+      tirarVazias(c.raiz);
+      return dizer(havia ? 'documentos convertidos apagados (os originais ficam)' : 'nada para limpar');
+    }
+    // listar abre o /conhecimento: sem vault precisa avisar sem falhar, senão a IA nem carrega o comando.
+    if (acao === 'listar' && vault(c).erro) return dizer(`SEM VAULT: ${vault(c).erro}`);
+    const p = pastas(c, valorDe('projeto'));
+    const curto = (f) => barras(path.relative(p.vault, f));
+    if (acao === 'listar') {
+      const notas = (op('todos') ? [p.base] : [p.projeto, p.geral]).flatMap(listarNotas);
+      return dizer(`Obsidian: ${p.vault} · projeto: ${path.basename(p.projeto)}\n${notas.map((f) => `- ${curto(f)}`).join('\n') || 'nenhuma nota ainda'}`);
+    }
+    if (acao === 'buscar') {
+      const consulta = args.slice(1).join(' ');
+      if (!consulta) throw new Error('use: conhecimento buscar "<termos>" [--todos]');
+      const r = buscar(consulta, carregar(c, { todos: op('todos'), projeto: valorDe('projeto') }), 6, { amplo: true });
+      return dizer(r.length ? formatar(r) : `Nada no Obsidian sobre isso${op('todos') ? '' : ' neste projeto nem em Geral (outros projetos: --todos)'}`);
+    }
+    if (acao === 'ler') {
+      if (!a) throw new Error('use: conhecimento ler "<caminho da nota, como em listar>"');
+      const f = path.resolve(p.vault, a);
+      if (!listarNotas(p.base).includes(f)) throw new Error(`nota não encontrada: ${a}`);
+      return dizer(semFrente(fs.readFileSync(f, 'utf8')));
+    }
+    if (acao === 'salvar') {
+      if (!a || !b) throw new Error('use: conhecimento salvar "<título>" <arquivo.md> [--fonte "<origem>"] [--geral] [--projeto <nome>] [--atualizar]');
+      const origem = path.resolve(b);
+      const corpo = semFrente(fs.readFileSync(origem, 'utf8'));
+      if (!corpo) throw new Error(`${b} está vazio`);
+      const f = gravarNota(path.join(op('geral') ? p.geral : p.projeto, 'Documentos'), a, corpo, {
+        atualizar: op('atualizar'), propriedades: { tipo: 'documento', projeto: op('geral') ? '' : path.basename(p.projeto), fonte: valorDe('fonte'), tags: ['kit/documento'] },
+      });
+      // Só apaga o rascunho do próprio kit; arquivo do usuário fica.
+      const rascunhos = path.join(c.raiz, '.kit', 'fila');
+      if (mesmo(path.dirname(origem), rascunhos)) {
+        fs.rmSync(origem);
+        tirarVazias(c.raiz);
+      }
+      return dizer(`salvo no Obsidian: ${curto(f)}`);
+    }
+    if (acao === 'migrar') {
+      const r = migrarAprendizados(projeto());
+      return dizer(`copiados para o Obsidian: ${r.aprovados} aprovado(s), ${r.pendentes} pendente(s). Os arquivos antigos em ${c.docsDir}/ não foram alterados`);
+    }
+    throw new Error('use: conhecimento listar | buscar | ler | converter | salvar | limpar | migrar | vault');
   },
 
   arquivar() {
@@ -261,6 +334,10 @@ const COMANDOS = {
       }
     }
     const c = lerConfig(process.cwd());
+    const v = vault(c);
+    if (v.ausente) dizer(`--    ${v.erro}`);
+    else ver(!v.erro, v.erro || `Obsidian: ${v.raiz}`);
+    dizer(acharMarkitdown() ? 'OK    MarkItDown: converte PDF, Word, Excel e outros para .md' : '--    MarkItDown não instalado: /kit-conhecimento não converte PDF, Word e Excel');
     if (!c.ativo) dizer(`--    projeto sem kit em ${c.raiz}`);
     else {
       ver(!c.erro, `config do projeto${c.erro ? `: ${c.erro}` : ` (docsDir ${c.docsDir}${c.legado ? ', formato antigo' : ''})`}`);

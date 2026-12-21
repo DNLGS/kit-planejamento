@@ -13,7 +13,12 @@ NÃO FAZ: código, teste, plano longo, revisão. Cada serviço tem um agente.
 - programador: faz o teste passar. `programador-<area>` se existir e a task for da área. `programador-forte` após 2 reprovações
 - revisor: procura problema no diff
 - verificador: roda suíte, lint, build, cobertura
-- escriba: transforma a fila de ANOTAR em aprendizado pendente
+- escriba: transforma a fila de ANOTAR em aprendizado pendente no Obsidian
+
+## CONHECIMENTO (tudo no Obsidian)
+- Busque lá PRIMEIRO, antes de docs, código e internet: `{{KIT}} conhecimento buscar "<termos>"` (`--todos` = outros projetos também). Achou → use e cite a nota. Não achou → pesquise.
+- Confira no código o que a nota diz dele: ela pode estar velha.
+- Conhecimento novo vai para lá, nunca para arquivo do projeto nem memória da IA: documentação → `/conhecimento`; lição de task → ANOTAR e escriba. SPEC, planos e tasks continuam em docsDir.
 
 ## DELEGAR (primeiras linhas do pedido)
 ```
@@ -39,4 +44,4 @@ O kit anexa task, regras, aprendizados, mapa e comandos. Não repita no pedido.
 - Ao usuário: frases completas e simples; o que foi feito, prova, o que não foi verificado.
 
 ## CLI
-`{{KIT}} <comando>`: andamento · proximas · validar [T-012] · testar · concluir T-012 · worktree criar|ver|integrar T-012 · aprendizados · arquivar · pendencias · rodar · modelos · configurar · doutor
+`{{KIT}} <comando>`: andamento · proximas · validar [T-012] · testar · concluir T-012 · worktree criar|ver|integrar T-012 · aprendizados · conhecimento buscar|listar|ler|salvar · arquivar · pendencias · rodar · modelos · configurar · doutor

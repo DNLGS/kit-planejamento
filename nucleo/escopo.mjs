@@ -12,7 +12,8 @@ export const PERFIS = {
   programador: { le: 'task', escreve: 'codigo', shell: ['test', 'lint', 'build', 'format'] },
   revisor: { le: 'task', escreve: null, shell: [] },
   verificador: { le: 'task', escreve: null, shell: ['lint', 'build', 'coverage'], suite: true },
-  escriba: { le: 'docs', escreve: 'docs', shell: [] },
+  // Não grava: devolve as anotações e o kit põe no Obsidian, que fica fora do projeto.
+  escriba: { le: 'docs', escreve: null, shell: [] },
 };
 
 // programador-tributos, programador-forte → programador. Agente próprio do projeto (ciot-agent) age como programador.

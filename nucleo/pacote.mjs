@@ -69,7 +69,7 @@ export function montar({ cfg, agente, task, worktree, liberados = [], cli, nivel
     if (c) partes.push(`# REGRAS CITADAS\n${c}`);
     if (!['verificador', 'escriba'].includes(perfil.base)) {
       const a = buscar(`${task.titulo} ${task.campos.OBJ || ''} ${task.campos.LIB || ''} ${task.escrita.map((x) => path.basename(x.caminho)).join(' ')}`, carregar(cfg));
-      if (a.length) partes.push(`# APRENDIZADOS (não repita o que está em falha)\n${formatar(a)}`);
+      if (a.length) partes.push(`# DO OBSIDIAN (já registrado; não repita o que está em falha)\n${formatar(a)}`);
     }
   }
 
@@ -100,6 +100,9 @@ export function montar({ cfg, agente, task, worktree, liberados = [], cli, nivel
   if (perfil.base === 'escriba') {
     const fila = pegarFila(cfg.principal || cfg.raiz);
     partes.push(`# FILA DE APRENDIZADOS (${fila.length})\n${fila.map((x) => `- ${x.tipo}: ${x.texto} [${[x.task, x.agente, x.data].filter(Boolean).join(' · ')}]`).join('\n')}`);
+    const blocos = carregar(cfg);
+    const ja = new Map(fila.flatMap((x) => buscar(x.texto, blocos, 2)).map((r) => [r.texto, r]));
+    if (ja.size) partes.push(`# JÁ NO OBSIDIAN (não repita)\n${[...ja.values()].slice(0, 10).map((r) => r.texto.slice(0, 300)).join('\n\n')}`);
   }
 
   const comandos = Object.entries(comandosDe(perfil, { cfg, task, cli })).map(([k, c]) => `${k}: ${c}`);

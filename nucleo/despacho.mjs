@@ -4,11 +4,12 @@ import { execFileSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { colher, enfileirar, lerPendentes, concluirFila } from './aprendizados.mjs';
+import { anotarPendentes, colher, concluirFila, enfileirar, filaEmUso, lerDoEscriba } from './aprendizados.mjs';
 import { barras, lerLista, mesmo } from './caminhos.mjs';
 import { raizPrincipal } from './config.mjs';
 import { decidir, PERFIS, perfilDe } from './escopo.mjs';
 import { atualizar, lerEstado } from './estado.mjs';
+import { vault } from './obsidian.mjs';
 import { montar } from './pacote.mjs';
 import { acharTask, impeditivos, validar } from './tarefas.mjs';
 
@@ -40,6 +41,7 @@ export function preparar({ cfg, agente, prompt, ia, cli }) {
       : { negar: `agente "${agente}" não é do kit. Use: ${Object.keys(PERFIS).join(', ')}. Para achar ou resumir código: leitor` };
   }
   const perfil = perfilDe(agente);
+  if (perfil.base === 'escriba' && vault(cfg).erro) return { negar: `${vault(cfg).erro}. A fila fica guardada até lá` };
   const id = campo(texto, 'TASK')?.match(/T-\d+[a-z]?/)?.[0];
   const task = id ? acharTask(cfg, id) : null;
   if (id && !task) return { negar: `${id} não existe em ${cfg.docsDir}/` };
@@ -120,8 +122,6 @@ export function encerrar(cfg, agenteId, resposta) {
   const base = perfilDe(v.agente).base;
   const itens = base === 'escriba' ? [] : colher(texto);
   if (itens.length) enfileirar(cfg.principal, itens, { task: v.task, agente: v.agente, data: new Date().toISOString().slice(0, 10) });
-  // O escriba só esvazia a fila se gravou pendentes ou disse que descartou todos.
-  if (base === 'escriba' && /^\W*VEREDITO\W+(APROVADO|OK)/im.test(texto) && (lerPendentes(cfg).length || /^\W*PENDENTES\W+0\b/m.test(texto))) concluirFila(cfg.principal);
   const veredito = ['revisor', 'verificador'].includes(base) ? texto.match(/^\W*VEREDITO\W+(APROVADO|REPROVADO)/im)?.[1].toUpperCase() : null;
   atualizar(cfg.principal, (e) => {
     const a = e.agentes[agenteId];
@@ -135,6 +135,13 @@ export function encerrar(cfg, agenteId, resposta) {
       a.contado = true;
     }
   });
+  // Por último: se o Obsidian falhar, o agente já está encerrado e a fila continua guardada.
+  // Sem fila em uso é evento repetido. A fila só esvazia se veio anotação ou se ele disse que descartou todas.
+  if (base === 'escriba' && filaEmUso(cfg.principal) && /^\W*VEREDITO\W+(APROVADO|OK)/im.test(texto)) {
+    const novos = lerDoEscriba(texto);
+    if (novos.length) anotarPendentes(cfg, novos);
+    if (novos.length || /^\W*PENDENTES\W+0\b/m.test(texto)) concluirFila(cfg.principal);
+  }
   return { anotados: itens.length, veredito };
 }
 

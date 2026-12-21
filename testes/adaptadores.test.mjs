@@ -57,9 +57,9 @@ test('instalar: simula sem escrever, preserva o que é do usuário, é repetíve
   assert.equal(s.hooks.PreToolUse[0].hooks[0].command, 'rtk hook claude');
   assert.equal(Object.keys(s.hooks).length, 6);
   assert.equal(arvore(c.p('.kit-agentes/backup')).filter((f) => f.endsWith('leitor.md')).length, 1);
-  assert.equal(arvore(c.p('.claude/skills')).length, 8);
-  assert.equal(arvore(c.p('.config/opencode/commands')).length, 8);
-  assert.equal(arvore(c.p('.gemini/config/plugins/kit-agentes/skills')).length, 8);
+  assert.equal(arvore(c.p('.claude/skills')).length, 9);
+  assert.equal(arvore(c.p('.config/opencode/commands')).length, 9);
+  assert.equal(arvore(c.p('.gemini/config/plugins/kit-agentes/skills')).length, 9);
   assert.equal(fs.existsSync(c.p('.claude/skills/kit-novo/SKILL.md')), true);
   assert.equal(fs.existsSync(c.p('.config/opencode/commands/kit-novo.md')), true);
   assert.equal(fs.existsSync(c.p('.gemini/config/plugins/kit-agentes/skills/kit-novo/SKILL.md')), true);
@@ -305,4 +305,45 @@ test('cli: pendencias e rodar --simular funcionam ponta a ponta', (t) => {
   assert.match(c.rodar(p.raiz, 'pendencias').tudo, /T-012.*muda contrato público[\s\S]*manter campo antigo/);
   assert.match(c.rodar(p.raiz, 'rodar', '--simular', '--ia', 'antigravity').tudo, /nenhuma task pronta.*T-012/);
   assert.match(c.rodar(p.raiz, 'pendencias', 'resolver', 'T-012').tudo, /1 pendência\(s\) resolvida\(s\)/);
+});
+
+test('cli: conhecimento salva, busca, protege nota editada e funciona em pasta sem kit', (t) => {
+  const c = casa(t);
+  const cofre = c.p('Meu Vault');
+  const nova = c.p('projetos', 'loja');
+  fs.mkdirSync(cofre);
+  fs.mkdirSync(path.join(nova, '.kit/fila'), { recursive: true });
+  const sem = c.rodar(nova, 'conhecimento', 'listar');
+  assert.equal(sem.status, 0);
+  assert.match(sem.tudo, /SEM VAULT: nenhum vault/);
+  assert.match(c.rodar(nova, 'conhecimento', 'buscar', 'x').tudo, /ERRO: nenhum vault/);
+  assert.match(c.rodar(nova, 'conhecimento', 'vault', c.p('nao-existe')).tudo, /não existe/);
+  assert.equal(c.rodar(nova, 'conhecimento', 'vault', cofre).status, 0);
+
+  const rascunho = path.join(nova, '.kit/fila/nota.md');
+  fs.writeFileSync(rascunho, 'API de pagamentos v3.\n\n## Estorno parcial\nPrazo de 90 dias. token: abc123secreto\n');
+  const s = c.rodar(nova, 'conhecimento', 'salvar', 'API: Pagamentos', '.kit/fila/nota.md', '--fonte', 'https://x.test/doc');
+  assert.match(s.tudo, /salvo no Obsidian: Kit\/Projetos\/loja\/Documentos\/API Pagamentos\.md/);
+  assert.equal(fs.existsSync(path.join(nova, '.kit')), false);
+  const f = path.join(cofre, 'Kit/Projetos/loja/Documentos/API Pagamentos.md');
+  assert.match(ler(f), /^---\ntipo: "documento"[\s\S]*fonte: "https:\/\/x\.test\/doc"/);
+  assert.doesNotMatch(ler(f), /abc123/);
+  assert.match(c.rodar(nova, 'conhecimento', 'buscar', 'estorno').tudo, /90 dias[\s\S]*NOTA: Kit\/Projetos\/loja/);
+
+  // Outra pasta: só com --todos. Arquivo do usuário não é apagado; nota existente não é trocada sem --atualizar.
+  assert.match(c.rodar(c.p('projetos'), 'conhecimento', 'buscar', 'estorno').tudo, /Nada no Obsidian/);
+  assert.match(c.rodar(c.p('projetos'), 'conhecimento', 'buscar', 'estorno', '--todos').tudo, /90 dias/);
+  fs.writeFileSync(f, ler(f).replace('---\ntipo', '---\nminha: propriedade\ntipo'));
+  const meu = path.join(nova, 'meu.md');
+  fs.writeFileSync(meu, '## Estorno parcial\nPrazo de 120 dias corridos, contados da venda.\n');
+  assert.match(c.rodar(nova, 'conhecimento', 'salvar', 'API: Pagamentos', 'meu.md').tudo, /já existe/);
+  assert.match(ler(f), /90 dias/);
+  assert.equal(c.rodar(nova, 'conhecimento', 'salvar', 'API: Pagamentos', 'meu.md', '--atualizar').status, 0);
+  assert.match(ler(f), /minha: propriedade[\s\S]*x\.test[\s\S]*atualizado[\s\S]*120 dias/);
+  assert.ok(fs.existsSync(meu));
+  assert.match(c.rodar(nova, 'conhecimento', 'ler', 'Kit/Projetos/loja/Documentos/API Pagamentos.md').tudo, /120 dias/);
+  assert.match(c.rodar(nova, 'conhecimento', 'ler', '../../segredo.md').tudo, /não encontrada/);
+
+  assert.equal(c.rodar(nova, 'conhecimento', 'salvar', '../../fora', 'meu.md', '--projeto', '../..x').status, 0);
+  assert.ok(fs.existsSync(path.join(cofre, 'Kit/Projetos/x/Documentos/fora.md')));
 });

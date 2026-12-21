@@ -1,8 +1,10 @@
 // Aprendizados: agente só escreve "ANOTAR: ...", o hook põe na fila, o escriba organiza, o usuário aprova.
-// Só o que foi aprovado volta como contexto.
+// Só o que foi aprovado volta como contexto. Fica tudo no Obsidian; no projeto só existe a fila, que é temporária.
 import fs from 'node:fs';
 import path from 'node:path';
+import { barras } from './caminhos.mjs';
 import { garantirPasta } from './estado.mjs';
+import { gravarNota, listarNotas, nomeProjeto, nomeSeguro, pastas, semFrente, vault } from './obsidian.mjs';
 import { mascarar } from './seguranca.mjs';
 
 const LINHA = /^\s*(?:[-*]\s*)?\**ANOTAR\**\s*:\**\s*(bug|decis[aã]o|padr[aã]o|falha)\s*[:—–-]+\s*(.{8,})$/gim;
@@ -48,10 +50,7 @@ export function pegarFila(raiz) {
 }
 export const concluirFila = (raiz) => fs.rmSync(emUso(raiz), { force: true });
 
-const pastas = (cfg) => ['aprendizados', 'knowledge'].map((p) => path.join(cfg.raiz, cfg.docsDir, p));
-export const arquivoPendentes = (cfg) => path.join(pastas(cfg)[0], 'PENDENTES.md');
-// Pendentes e capturas automáticas do kit antigo não foram revisados: ficam fora da busca.
-const revisado = (f) => f.endsWith('.md') && f !== 'PENDENTES.md' && !/-sessao-/.test(f);
+export const filaEmUso = (raiz) => fs.existsSync(emUso(raiz));
 
 export function secoes(md) {
   return md.split(/^(?=## )/m).map((s) => s.trim()).filter((s) => s.startsWith('## '));
@@ -64,14 +63,45 @@ export function termos(texto) {
     .map((t) => (/^[a-z]+$/.test(t) && t.length > 6 ? t.slice(0, 6) : t));
 }
 
-export function carregar(cfg) {
-  return pastas(cfg).filter((d) => fs.existsSync(d)).flatMap((d) => fs.readdirSync(d).filter(revisado).sort()
+// Kit antigo guardava em <docsDir>/aprendizados e /knowledge. Continua valendo como segunda fonte até ser migrado.
+const antigas = (cfg) => ['aprendizados', 'knowledge'].map((p) => path.join(cfg.raiz, cfg.docsDir, p));
+// Pendentes e capturas automáticas do kit antigo não foram revisados: ficam fora da busca.
+const revisado = (f) => f.endsWith('.md') && f !== 'PENDENTES.md' && !/-sessao-/.test(f);
+const tituloDe = (s) => s.split('\n')[0].replace(/^##\s*/, '').trim().toLowerCase();
+
+function carregarAntigos(cfg) {
+  return antigas(cfg).filter((d) => fs.existsSync(d)).flatMap((d) => fs.readdirSync(d).filter(revisado).sort()
     .flatMap((f) => secoes(fs.readFileSync(path.join(d, f), 'utf8')).filter((s) => s.length >= 40)
       .map((texto) => ({ arquivo: f, texto, termos: termos(`${texto.split('\n')[0]}\n${texto}`) }))));
 }
 
+// Cada "## " da nota é um bloco. O que vem antes do primeiro, ou a nota sem "## ", entra com o nome da nota.
+function blocosDaNota(abs, vaultRaiz) {
+  let md;
+  try { md = semFrente(fs.readFileSync(abs, 'utf8')); } catch { return []; } // nota sendo sincronizada ou movida
+  const nome = path.basename(abs, path.extname(abs));
+  const partes = secoes(md);
+  const abre = md.split(/^(?=## )/m)[0];
+  const inicio = abre.startsWith('## ') ? '' : abre.replace(/^# .*$/m, '').trim();
+  if (inicio) partes.unshift(`## ${nome}\n${inicio}`);
+  return partes.filter((s) => s.length >= 40).map((texto) => ({
+    arquivo: path.basename(abs), nota: barras(path.relative(vaultRaiz, abs)), texto, termos: termos(`${nome}\n${texto.split('\n')[0]}\n${texto}`),
+  }));
+}
+
+// Obsidian primeiro (projeto e geral; todos = os outros projetos também), depois o que só existe nos docs antigos.
+export function carregar(cfg, { todos = false, projeto = '' } = {}) {
+  let doVault = [];
+  if (!vault(cfg).erro) {
+    const p = pastas(cfg, projeto);
+    doVault = (todos ? [p.base] : [p.projeto, p.geral]).flatMap(listarNotas).flatMap((f) => blocosDaNota(f, p.vault));
+  }
+  const ja = new Set(doVault.map((b) => tituloDe(b.texto)));
+  return [...doVault, ...carregarAntigos(cfg).filter((b) => !ja.has(tituloDe(b.texto)))];
+}
+
 // BM25: score = Σ idf(t) · tf·(k1+1) / (tf + k1·(1 − b + b·|d|/média))
-export function buscar(consulta, blocos, k = 3) {
+export function buscar(consulta, blocos, k = 3, { amplo = false } = {}) {
   const q = [...new Set(termos(consulta))];
   if (!q.length || !blocos.length) return [];
   const N = blocos.length;
@@ -81,7 +111,7 @@ export function buscar(consulta, blocos, k = 3) {
     const n = tfs.filter((m) => m.has(t)).length;
     return [t, Math.log((N - n + 0.5) / (n + 0.5) + 1)];
   }));
-  const exige = Math.min(2, q.length); // um termo em comum numa consulta longa é coincidência
+  const exige = amplo ? 1 : Math.min(2, q.length); // um termo em comum numa consulta longa é coincidência
   return blocos.map((c, i) => {
     let score = 0;
     let casou = 0;
@@ -92,29 +122,83 @@ export function buscar(consulta, blocos, k = 3) {
       score += (idf.get(t) * tf * (K1 + 1)) / (tf + K1 * (1 - B + (B * c.termos.length) / media));
     }
     return { ...c, score, casou };
-  }).filter((r) => r.casou >= exige && r.score >= MINIMO).sort((a, b) => b.score - a.score).slice(0, k);
+  }).filter((r) => r.casou >= exige && (amplo || r.score >= MINIMO)).sort((a, b) => b.score - a.score).slice(0, k);
 }
 
-export const formatar = (achados) => achados.map((r) => (r.texto.length > MAX ? `${r.texto.slice(0, MAX)}…` : r.texto)).join('\n\n');
+export const formatar = (achados) => achados.map((r) => `${r.texto.length > MAX ? `${r.texto.slice(0, MAX)}…` : r.texto}${r.nota ? `\nNOTA: ${r.nota}` : ''}`).join('\n\n');
 
-export const lerPendentes = (cfg) => (fs.existsSync(arquivoPendentes(cfg)) ? secoes(fs.readFileSync(arquivoPendentes(cfg), 'utf8')) : []);
+const lerSecoes = (f) => (fs.existsSync(f) ? secoes(fs.readFileSync(f, 'utf8').replace(/\r\n/g, '\n')) : []);
+export const lerPendentes = (cfg) => (vault(cfg).erro ? [] : lerSecoes(pastas(cfg).pendentes));
+
+function gravarPendentes(cfg, lista) {
+  const { projeto, pendentes } = pastas(cfg);
+  if (!lista.length) return fs.rmSync(pendentes, { force: true });
+  fs.mkdirSync(projeto, { recursive: true });
+  fs.writeFileSync(pendentes, `# Pendentes de aprovação\n\n${lista.join('\n\n')}\n`);
+}
+
+// Só os campos conhecidos de cada "## ": o resto da resposta do escriba não vai para a nota.
+const CAMPO = /^[\s*-]*(TIPO|SINTOMA|CAUSA|SOLU[CÇ][AÃ]O|ONDE|ORIGEM|GERAL)[\s*]*:[\s*]*(.*)$/i;
+export function lerDoEscriba(texto) {
+  return secoes(String(texto || '').replace(/\r\n/g, '\n')).map((s) => {
+    const [titulo, ...resto] = s.split('\n');
+    const campos = [];
+    for (const l of resto) {
+      const m = l.match(CAMPO);
+      if (m) campos.push(`${m[1].toUpperCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')}: ${m[2].trim()}`);
+      else if (campos.length && l.trim() && !/^\W*(PENDENTES|DESCARTADOS|VEREDITO)\b/i.test(l) && !/^\s*```/.test(l)) campos[campos.length - 1] += ` ${l.trim()}`;
+      else if (campos.length) break;
+    }
+    return campos.some((c) => /^(CAUSA|SOLUCAO): \S/.test(c)) ? mascarar(`${titulo.trim()}\n${campos.join('\n')}`) : null;
+  }).filter(Boolean);
+}
+
+// Acrescenta aos pendentes o que ainda não está lá nem foi aprovado. Devolve quantos entraram.
+export function anotarPendentes(cfg, novos) {
+  const atuais = lerPendentes(cfg);
+  const ja = new Set([...atuais, ...carregar(cfg).map((b) => b.texto)].map(tituloDe));
+  const entram = novos.filter((s) => !ja.has(tituloDe(s)) && ja.add(tituloDe(s)));
+  if (entram.length) gravarPendentes(cfg, [...atuais, ...entram]);
+  return entram.length;
+}
+
+// Uma nota por aprendizado. GERAL: sim vale para todos os projetos.
+function gravarAprendizado(cfg, secao) {
+  const p = pastas(cfg);
+  const campo = (n) => secao.match(new RegExp(`^${n}:[ \\t]*(.+)$`, 'mi'))?.[1].trim();
+  const dir = path.join(/^sim\b/i.test(campo('GERAL') || '') ? p.geral : p.projeto, 'Aprendizados');
+  const titulo = nomeSeguro(secao.split('\n')[0].replace(/^##\s*/, ''));
+  let nome = titulo;
+  for (let i = 2; fs.existsSync(path.join(dir, `${nome}.md`)); i++) nome = `${titulo} ${i}`;
+  return gravarNota(dir, nome, secao, { propriedades: { tipo: campo('TIPO') || 'aprendizado', projeto: nomeProjeto(cfg), origem: campo('ORIGEM'), tags: ['kit/aprendizado'] } });
+}
+
+function aprovar(cfg, lista) {
+  const ja = new Set(carregar(cfg).filter((b) => b.nota).map((b) => tituloDe(b.texto)));
+  const novos = lista.filter((s) => !ja.has(tituloDe(s)) && ja.add(tituloDe(s)));
+  for (const s of novos) gravarAprendizado(cfg, s);
+  return novos.length;
+}
 
 // quais: números (1 = primeiro) ou "todos". O resto continua pendente, ou some se descartar = true.
 export function resolverPendentes(cfg, quais, { descartar = false } = {}) {
   const todos = lerPendentes(cfg);
   const escolhidos = quais === 'todos' ? todos : todos.filter((_, i) => quais.includes(i + 1));
-  const resto = todos.filter((s) => !escolhidos.includes(s));
   if (!escolhidos.length) return 0;
-  const dir = pastas(cfg)[0];
-  const titulo = (s) => s.split('\n')[0].trim().toLowerCase();
-  const ja = new Set(carregar(cfg).map((b) => titulo(b.texto)));
-  const novos = escolhidos.filter((s) => !ja.has(titulo(s)));
-  if (!descartar && novos.length) {
-    const destino = path.join(dir, `${new Date().toISOString().slice(0, 7)}.md`);
-    const antes = fs.existsSync(destino) ? fs.readFileSync(destino, 'utf8').trimEnd() : `# Aprendizados ${new Date().toISOString().slice(0, 7)}`;
-    fs.writeFileSync(destino, `${antes}\n\n${novos.join('\n\n')}\n`);
-  }
-  if (resto.length) fs.writeFileSync(arquivoPendentes(cfg), `# Pendentes de aprovação\n\n${resto.join('\n\n')}\n`);
-  else fs.rmSync(arquivoPendentes(cfg), { force: true });
+  if (!descartar) aprovar(cfg, escolhidos);
+  gravarPendentes(cfg, todos.filter((s) => !escolhidos.includes(s)));
   return escolhidos.length;
+}
+
+// O que ainda está só em <docsDir>.
+export function porMigrar(cfg) {
+  const ja = new Set([...(vault(cfg).erro ? [] : carregar(cfg).filter((b) => b.nota).map((b) => b.texto)), ...lerPendentes(cfg)].map(tituloDe));
+  const falta = (s) => !ja.has(tituloDe(s));
+  return { aprovados: carregarAntigos(cfg).map((b) => b.texto).filter(falta), pendentes: lerSecoes(path.join(antigas(cfg)[0], 'PENDENTES.md')).filter(falta) };
+}
+
+// Copia para o Obsidian. Os arquivos antigos ficam onde estão.
+export function migrar(cfg) {
+  const { aprovados, pendentes } = porMigrar(cfg);
+  return { aprovados: aprovar(cfg, aprovados), pendentes: anotarPendentes(cfg, pendentes) };
 }

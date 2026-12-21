@@ -33,7 +33,7 @@ Task de exclusão, instalação de lib ou comando fora do kit: você faz. Só pe
 8. APRENDIZADOS
    - Fila com item → escriba.
    - `{{KIT}} aprendizados` → você decide: aprove (`aprovar 1,3`) o que tem causa confirmada e serve a outra tarefa; `descartar 2` o resto. Liste o que fez no FIM.
-   - Aprovado com `GERAL: sim` → grave na base de conhecimento (MCP), se houver.
+   - Aprovado vira nota no Obsidian: `GERAL: sim` vale para todos os projetos; o resto, só para este. Sem vault → a fila fica guardada; avise no FIM.
 9. ARQUIVAR: plano 100% concluído → `{{KIT}} arquivar <nome>`. Pendência → não arquive, diga qual.
    SPEC, DESIGN e CONSTITUTION ficam. Comportamento mudou → planejador atualiza a SPEC antes.
 10. COMMIT (salvo se o usuário pediu `sem commits`)

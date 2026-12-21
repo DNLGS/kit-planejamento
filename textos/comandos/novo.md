@@ -8,6 +8,8 @@ ESTADO
 
 IDEIA INICIAL: $ARGUMENTS
 
+ANTES DE PERGUNTAR: `{{KIT}} conhecimento buscar "<termos da ideia>" --todos`. O que já está no Obsidian não se pergunta de novo: confirme no resumo, citando a nota. O usuário apontou documentação que não está lá → faça antes o `/conhecimento` dela.
+
 REGRA DESTE COMANDO: diferente da regra geral de não perguntar, aqui a **entrevista guiada** com o usuário é obrigatória. Não crie arquivos, código nem plano antes de concluir a entrevista e receber o OK do resumo final.
 
 ## 1. ONDE CRIAR
@@ -37,12 +39,12 @@ Apresente um resumo curto com:
 Peça confirmação ou ajustes ao usuário. Só avance após o OK.
 
 ## 4. PESQUISAR (você, não o planejador)
-Para a stack e libs escolhidas: verifique versão estável, assinatura real, comandos de teste/lint/build e link oficial. Prefira biblioteca padrão > lib consolidada. Não invente API nem comando.
+Para a stack e libs escolhidas: veja primeiro o que o Obsidian já tem; depois verifique versão estável, assinatura real, comandos de teste/lint/build e link oficial. Prefira biblioteca padrão > lib consolidada. Não invente API nem comando.
 
 ## 5. PREPARAR A BASE DO PROJETO
 - Se for subpasta nova: crie a pasta e rode os comandos de preparação dentro dela.
 - Inicialize `git init` (se ainda não for repositório git) e crie `.gitignore` adequado à stack.
-- Rode `{{KIT}} iniciar` para criar `.kit/config.json` e `.kit/.gitignore`, preenchendo `comandos` (`test`, `testReport`, `lint`, `build`, `format`, `run`) conforme a stack definida.
+- Rode `{{KIT}} iniciar` para criar `.kit/config.json` e `.kit/.gitignore`, preenchendo `comandos` (`test`, `testReport`, `lint`, `build`, `format`, `run`) conforme a stack definida. O conhecimento foi salvo com outro nome de projeto → preencha `"obsidian": { "projeto": "<nome usado>" }`.
 - Crie `AGENTS.md` (até 200 linhas, no modelo do `/iniciar`: resumo, STACK, COMANDOS, ESTRUTURA, PADROES, NUNCA, DOCS) e `CLAUDE.md` contendo apenas `@AGENTS.md`.
 - **Não crie código da aplicação aqui:** o esqueleto executável e o código nascem nas tasks pelo `/executar`.
 

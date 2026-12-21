@@ -63,7 +63,7 @@ export const aoIniciar = (cfg) => (cfg.ativo ? `# KIT (projeto ativo)\n${resumo(
 export function aoPedir(cfg, texto) {
   if (!cfg.ativo || /^\s*(<|$)/.test(texto)) return '';
   const a = buscar(texto, carregar(cfg), 2);
-  return a.length ? `# APRENDIZADOS DO PROJETO (não repita o que está em falha)\n${formatar(a)}` : '';
+  return a.length ? `# DO OBSIDIAN (já registrado; não repita o que está em falha)\n${formatar(a)}` : '';
 }
 
 // Há código editado neste checkout depois da última suíte?

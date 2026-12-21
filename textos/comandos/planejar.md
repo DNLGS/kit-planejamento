@@ -8,8 +8,8 @@ ESTADO
 PEDIDO: $ARGUMENTS
 
 ## 1. ENTENDER
+- Obsidian primeiro: `{{KIT}} conhecimento buscar "<termos do pedido>" --todos`. Já foi tratado? O que achar vai para o DOSSIE, com o nome da nota.
 - Leitor: onde isso vive hoje, quem usa, teste existente. 1 pedido por área.
-- Aprendizados e base de conhecimento: já foi tratado?
 - Bug: ache a causa antes de planejar. Sem causa → a 1ª task é reproduzir.
 
 ## 2. TRIAGEM (sugira, com motivo)
@@ -32,7 +32,7 @@ Escolha o nível e siga, sem esperar resposta. Registre: `NIVEL: <x> — <motivo
 - Faltou informação não crítica: assuma o mais provável, marque `ASSUMIDO:` na task e no resumo final.
 
 ## 3. PESQUISAR (você, não o planejador)
-Para cada lib ou serviço: já está no projeto? Versão? Assinatura exata, exemplo mínimo, limite, link oficial.
+Só o que o Obsidian não respondeu. Para cada lib ou serviço: já está no projeto? Versão? Assinatura exata, exemplo mínimo, limite, link oficial.
 Preferência: o que já existe no projeto > biblioteca padrão > lib instalada > lib nova.
 
 ## 4. DELEGAR AO PLANEJADOR

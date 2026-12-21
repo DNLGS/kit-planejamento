@@ -17,6 +17,8 @@ export const PADRAO = {
   limites: { linhasPorLeitura: 300, linhasPorTask: 1500, linhasLeitor: 6000, pacote: 8000, rodadas: 3, paralelo: 4, fila: 10 },
   // Segredos: bloqueados para o orquestrador no Claude e Antigravity; no OpenCode ficam a critério do usuário. Subagente nunca lê segredo.
   segredos: { claude: true, opencode: false, antigravity: true },
+  // vault vazio = o único que o Obsidian conhece nesta máquina. projeto vazio = nome da pasta.
+  obsidian: { vault: '', pasta: 'Kit', projeto: '' },
   testarAoEncerrar: true,
   // Agentes de fora do kit que o orquestrador pode chamar.
   agentesLiberados: ['web-fetch', 'claude-code-guide', 'image-generator'],

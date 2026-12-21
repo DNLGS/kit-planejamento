@@ -33,6 +33,13 @@ Depois, feche e reabra a IA.
 
 ## No dia a dia
 
+**`/conhecimento`**: tem uma documentação? Passe antes de começar um projeto ou uma tarefa. A IA lê tudo, anota no Obsidian só o que é necessário e depois consulta lá primeiro, em qualquer comando. Aceita arquivo, pasta, link ou texto colado. PDF, Word, Excel e PowerPoint são convertidos para `.md` antes (precisa do MarkItDown; se faltar, ela mostra como instalar).
+
+```
+/conhecimento docs/manual-api.pdf para a integração de pagamentos
+/conhecimento https://exemplo.com/docs/api
+```
+
 **`/planejar`**: explique o que quer, com suas palavras. Ele escolhe o tamanho do trabalho e cria as tasks. Só pergunta se a decisão for crítica; o que assumiu aparece no fim. Não escreve código.
 
 ```
@@ -73,6 +80,7 @@ Também pode rodar direto no terminal: `node "$HOME\.kit-agentes\cli.mjs" rodar`
 |---|---|
 | Criar um projeto do zero | `/novo` e depois `/executar` ou `/rodar` |
 | Executar todas as tasks direto (sessão nova por lote) | `/rodar` |
+| Guardar uma documentação antes de começar | `/conhecimento` e depois `/novo` ou `/planejar` |
 | Corrigir um bug | `/planejar` e depois `/executar` |
 | Criar algo novo | `/planejar` e depois `/executar` |
 | Só conferir o que mudou | `/revisar` |
@@ -82,6 +90,7 @@ Também pode rodar direto no terminal: `node "$HOME\.kit-agentes\cli.mjs" rodar`
 ## Bom saber
 
 - O `/executar` faz commit local automaticamente assim que pronto (com duas ou mais tasks independentes, trabalha em paralelo e faz um commit por task). Não quer commits? Escreva `sem commits` junto do comando.
+- O que a IA aprende fica no Obsidian, na pasta `Kit`. Pode editar as notas por lá.
 - Dá para começar numa IA e continuar na outra: o progresso fica salvo no projeto.
 - Apareceu uma mensagem com `[kit]`? É uma trava avisando o motivo. Em geral a IA resolve sozinha; se ela parar, responda o que ela perguntar.
 - Algo estranho? Na pasta do projeto, rode no terminal:
