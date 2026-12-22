@@ -21,6 +21,8 @@ export const PADRAO = {
   obsidian: { vault: '', pasta: 'Kit', projeto: '' },
   testarAoEncerrar: true,
   compilarAoEncerrar: true,
+  // Com origin no GitHub: PR, merge e pull depois do commit.
+  publicarAoConcluir: true,
   // Agentes de fora do kit que o orquestrador pode chamar.
   agentesLiberados: ['web-fetch', 'claude-code-guide', 'image-generator'],
 };

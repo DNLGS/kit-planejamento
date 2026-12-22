@@ -19,6 +19,7 @@ import { atualizar, garantirPasta } from './nucleo/estado.mjs';
 import { cheia, listarMelhorias, registrar, resolverMelhorias } from './nucleo/melhorias.mjs';
 import { definirVault, gravarNota, listarNotas, pastas, semFrente, vault } from './nucleo/obsidian.mjs';
 import { avisoRunner, criar, descartar, integrar, ver } from './nucleo/paralelo.mjs';
+import { publicar } from './nucleo/publicar.mjs';
 import { lerPendencias, registrarPendencia, removerPendencia, rodarFila } from './nucleo/rodar.mjs';
 import { acharTask, impeditivos, listarTasks, prontas, validar } from './nucleo/tarefas.mjs';
 import { rodarSuite } from './nucleo/testes.mjs';
@@ -104,6 +105,9 @@ const COMANDOS = {
     const aviso = args[0] === 'criar' && avisoRunner(c);
     if (aviso) dizer(aviso);
   },
+
+  // Com origin no GitHub: PR, merge e pull. Sem remoto, só avisa.
+  publicar: () => dizer(publicar(projeto(), { titulo: args.join(' '), sessao })),
 
   aprendizados() {
     const c = projeto();

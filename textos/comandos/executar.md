@@ -1,5 +1,5 @@
 ---
-description: Executa tasks planejadas com teste primeiro, programação, revisão, verificação e commit local ao concluir.
+description: Executa tasks planejadas com teste primeiro, programação, revisão, verificação, commit e, com repositório no GitHub, PR com merge e pull ao concluir.
 argumentos: "[T-012 | S-1 | nome do plano | vazio = próximas]"
 ---
 PROXIMAS
@@ -8,6 +8,7 @@ PROXIMAS
 ALVO: $ARGUMENTS (vazio = as próximas acima)
 
 ## ANTES
+- Repositório com `origin` → `git pull --ff-only`. Falhou → siga: o passo 11 junta o que faltar.
 - `{{KIT}} validar <T-xxx>`. Problema → corrija com o planejador. Não execute task inválida.
 - 1 task → neste checkout, sem worktree.
 - 2+ em PROXIMAS → paralelo. Para cada uma: `{{KIT}} worktree criar T-012` → devolve o caminho (em `.worktrees/`, dentro do projeto); use em `PASTA:` de todos os pedidos da task. Saiu AVISO sobre a config de teste → aplique antes de seguir. Dispare os agentes das tasks juntos, no mesmo passo.
@@ -27,7 +28,7 @@ Task de exclusão, instalação de lib ou comando fora do kit: você faz. Só pe
 ## POR LOTE
 5. Build, suíte completa, lint e cobertura só aqui, 1 vez por lote. Tudo integrado, neste checkout: primeiro o construtor (sem PASTA; 1 task no lote → com `TASK:`), salvo se PROXIMAS disser que o projeto não tem build. Reprovou → passo 2. Depois: 1 task e projeto sem lint → `{{KIT}} testar` você mesmo. Senão → verificador, sem PASTA; 1 task no lote → com `TASK:`. Quer cobertura → peça no pedido. Serviço: suba e faça 1 chamada real.
 6. `{{KIT}} concluir T-012`. Recusou → resolva o motivo. `--forcar` só se o motivo for falso positivo; diga qual no FIM.
-7. `{{KIT}} proximas` → se houver próximo lote no ALVO, faça o commit deste lote (regras abaixo, salvo `sem commits`) e siga para o próximo lote.
+7. `{{KIT}} proximas` → se houver próximo lote no ALVO, faça o commit deste lote (passo 10, salvo `sem commits`) e siga para o próximo lote. PR só no fim, um para todo o ALVO.
 
 ## FECHAR E COMMITAR (assim que o ALVO ficar pronto)
 8. APRENDIZADOS
@@ -41,7 +42,13 @@ Task de exclusão, instalação de lib ou comando fora do kit: você faz. Só pe
    - Arquivo alterado que não é deste trabalho → deixe fora e avise.
    - Segredo no diff → pare. Binário ou log → deixe fora e avise.
    - Mensagem no padrão do `git log`. Assunto até 72 caracteres; corpo com o porquê, se não for óbvio.
-   - Faça o commit local sem pedir OK assim que estiver pronto e mostre arquivos e mensagem no FIM. Sem push, a não ser que o usuário peça.
+   - Faça o commit local sem pedir OK assim que estiver pronto e mostre arquivos e mensagem no FIM.
+11. PUBLICAR (salvo `sem commits` ou se o usuário pediu sem PR): `{{KIT}} publicar "<título do PR>"`, sem pedir OK
+   - Faz tudo: junta a base, push, PR, espera o CI, merge e atualiza este checkout. Pode levar 10 min: use o maior tempo limite do shell. Não faça push, PR nem merge à mão.
+   - Sem remoto, sem GitHub ou desligado na config → ele avisa e fica no commit local. Não é erro; diga no FIM.
+   - Pediu suíte ou build (veio código novo da base) → passo 5, depois repita `publicar`.
+   - Conflito → junte a base, resolva os arquivos deste trabalho, passo 5 e repita. Conflito em arquivo de outra pessoa que você não sabe desempatar → deixe o commit local e avise.
+   - CI reprovou → corrija a causa, commit e repita: ele usa o mesmo PR. Falhou 3 vezes, falta aprovação ou permissão → deixe o PR aberto e dê o link no FIM. Nunca contorne a proteção da branch.
 
 ## PARE (só nestes dois casos)
 - 3 rodadas reprovadas → mostre os achados.
@@ -49,4 +56,4 @@ Task de exclusão, instalação de lib ou comando fora do kit: você faz. Só pe
 
 NÃO PARE: plano contradiz o código, escopo diferente ou tarefa maior que o nível → ajuste o plano pela melhor opção, registre em DECISOES e siga.
 
-FIM: feito por task · commit · prova (saída da suíte) · arquivado · aprendizados aprovados · `manual:` para o usuário conferir · não verificado · próximo passo (se houver pendência).
+FIM: feito por task · commit · PR (link, com merge ou por que não) · prova (saída da suíte) · arquivado · aprendizados aprovados · `manual:` para o usuário conferir · não verificado · próximo passo (se houver pendência).

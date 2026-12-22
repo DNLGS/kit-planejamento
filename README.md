@@ -11,7 +11,7 @@ Um núcleo de regras, um adaptador fino por IA. Cada agente faz um serviço, só
 | `/kit-configurar` | IA e esforço por tipo de tarefa, neste projeto |
 | `/kit-conhecimento` | lê uma documentação e guarda no Obsidian o que é necessário |
 | `/kit-planejar` | escolhe o tamanho (direto, enxuto, completo), pesquisa e gera as tasks |
-| `/kit-executar` | teste → código → revisão → verificação → fechamento e commit local, em paralelo quando dá |
+| `/kit-executar` | teste → código → revisão → verificação → fechamento, commit e PR com merge (se houver GitHub), em paralelo quando dá |
 | `/kit-rodar` | executa todas as tasks em sequência automática com sessão nova por lote e resumo só de decisões críticas |
 | `/kit-revisar` | revisa e verifica, sem corrigir |
 | `/kit-andamento` | onde parou e o próximo passo |
@@ -87,7 +87,12 @@ Sem ele o resto funciona igual. PDF digitalizado (só imagem) não tem texto par
 - **Em projeto com kit**: código editado e não compilado → a IA chama sozinha o agente construtor antes de encerrar, e `concluir` só aceita task com build verde. Ele acha o comando em Node (script `build`), .NET e Delphi (um `.dproj` na raiz); outro caso, preencha `comandos.build`. No Delphi o executável sai em `%TEMP%\kit-build`, sem tocar no do projeto. Para desligar a chamada automática: `"compilarAoEncerrar": false` no `.kit/config.json`.
 - **Em projeto com kit**: a suíte de testes roda quando a IA encerra a resposta depois de editar código. Com várias sessões no mesmo projeto, só a que editou é avisada da falha. Para desligar: `"testarAoEncerrar": false` no `.kit/config.json`.
 - Tasks em paralelo usam worktrees em `.worktrees/`, dentro do projeto e ignoradas pelo git só neste clone. Com Vitest ou Jest, exclua essa pasta na config de teste.
-- `/kit-executar` faz commit local assim que pronto, sem pedir OK (no modo paralelo, um por task). Push, só se você pedir.
+- `/kit-executar` faz commit assim que pronto, sem pedir OK (no modo paralelo, um por task).
+- **Projeto com `origin` no GitHub**: depois do commit, o kit abre o PR, espera o CI, faz o merge e atualiza o checkout, sem pedir OK. Precisa do [GitHub CLI](https://cli.github.com) com login (`gh auth login`); sem ele, sem remoto ou fora do GitHub, fica no commit local.
+  - O PR vai para a branch padrão do repositório. Se você está em `develop`, `staging`, `homolog` ou `release`, vai para ela mesma.
+  - Leva **todos** os commits locais que ainda não estão no GitHub, inclusive os seus. Merge na branch padrão pode disparar deploy, se o repositório tiver.
+  - Não publica com suíte ou build vermelho, conflito, CI reprovado ou arquivo de segredo nos commits. Não passa por cima de aprovação obrigatória: o PR fica aberto. Repositório que só aceita squash ou rebase também fica com o PR aberto.
+  - Para desligar: `"publicarAoConcluir": false` no `.kit/config.json` do projeto ou em `~/.kit-agentes/padrao.json` (todos).
 
 ## Falhas e sugestões do próprio kit
 
@@ -108,6 +113,7 @@ O kit anota sozinho, sem gastar tokens, o que deu errado nele em qualquer projet
 - `conhecimento buscar "<termos>" [--todos]`, `listar`, `ler`, `converter`, `salvar`, `limpar`, `migrar`, `vault`: notas do kit no Obsidian
 - `melhorias [anotar "<texto>" | resolver <código|todas> [--normal]]`: falhas e sugestões sobre o próprio kit. `--normal` é para a trava que funcionou: pode acontecer de novo sem aviso
 - `custo [T-012] [--todos]`: tempo de cada agente e revisões reprovadas, por task e por agente. Não mede tokens
+- `publicar ["<título>"]`: PR, merge e pull dos commits locais. Pode repetir: continua o PR aberto
 - `doutor`: prova que os hooks e a config estão ativos
 - `compilar`: faz o build e mostra só os erros; funciona também em pasta sem kit
 - `validar [T-012]`: confere as tasks sem usar IA

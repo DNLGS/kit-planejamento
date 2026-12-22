@@ -111,7 +111,7 @@ export function promptDoLote(lote, { cli, semCommits = false } = {}) {
     `MODO AUTÔNOMO (sessão nova, contexto limpo). Execute SOMENTE este lote: ${lista}.`,
     'Regras adicionais desta execução:',
     '- Não peça confirmação ao usuário. Decisões não críticas: escolha a melhor opção (padrão do projeto > mais simples > mais reversível), registre em DECISOES e siga.',
-    '- Ao terminar o lote com a suíte verde, conclua as tasks e faça o commit local automaticamente (salvo se "sem commits" foi pedido). Sem push.',
+    '- Ao terminar o lote com a suíte verde, conclua as tasks e faça o commit e o `publicar` (PR, merge e pull) automaticamente, salvo se "sem commits" foi pedido.',
     '- Se alguma task exigir DECISÃO CRÍTICA (ação destrutiva/irreversível, dinheiro/produção/segurança com risco de dano, ambiguidade sem desempate ou 3 rodadas reprovadas):',
     '  1) NÃO execute nem chute essa task.',
     `  2) Registre imediatamente: ${cli} pendencias registrar <T-xxx> "<o que precisa decidir>" "<sua recomendacao>"`,
@@ -167,7 +167,7 @@ export function formatarResumo({ concluidas, pendencias, aguardando, commits, ro
   const linhas = ['# RESUMO DA EXECUÇÃO AUTÔNOMA'];
   linhas.push(`Sessões executadas: ${rodadas}${interrompidoPorLimite ? ` (parou no limite de ${limite})` : ''}`);
   linhas.push(`Concluídas: ${concluidas.length}${concluidas.length ? ` — ${concluidas.map((t) => `${t.id} (${t.titulo})`).join(' · ')}` : ''}`);
-  if (commits.length) linhas.push(`Commits locais:\n${commits.map((c) => `- ${c}`).join('\n')}`);
+  if (commits.length) linhas.push(`Commits:\n${commits.map((c) => `- ${c}`).join('\n')}`);
 
   if (pendencias.length) {
     linhas.push(`\n## DECISÕES CRÍTICAS PENDENTES (${pendencias.length})`);

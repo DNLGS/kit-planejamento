@@ -51,8 +51,8 @@ export function resumo(cfg, { curto = false } = {}) {
   return l.join('\n');
 }
 
-// O que impede concluir a task agora. Vazio = nada.
-export function faltasDe(cfg, t) {
+// O que falta para a suíte e o build valerem como prova do código atual. Vazio = verde.
+export function faltaVerde(cfg) {
   const e = lerEstado(cfg.principal);
   const faltas = [];
   if (cfg.comandos.test) {
@@ -62,6 +62,13 @@ export function faltasDe(cfg, t) {
   }
   const build = faltaBuild(cfg, e);
   if (build) faltas.push(build);
+  return faltas;
+}
+
+// O que impede concluir a task agora. Vazio = nada.
+export function faltasDe(cfg, t) {
+  const e = lerEstado(cfg.principal);
+  const faltas = faltaVerde(cfg);
   const ruim = Object.entries(e.vereditos[t.id] || {}).find(([, v]) => v.veredito === 'REPROVADO');
   if (ruim) faltas.push(`${ruim[0]} reprovou (resolva e delegue a ele de novo com "TASK: ${t.id}")`);
   if (!e.vereditos[t.id]?.revisor && !direta(t)) faltas.push('sem revisão');

@@ -14,7 +14,7 @@ export function garantirPasta(raiz) {
   return pasta(raiz);
 }
 
-const dormir = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+export const dormir = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 
 export function lerEstado(raiz) {
   const f = path.join(pasta(raiz), 'estado.json');

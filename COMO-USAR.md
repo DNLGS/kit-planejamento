@@ -47,7 +47,7 @@ Depois, feche e reabra a IA.
 /planejar tela de relatório de vendas por período, com filtro por cliente
 ```
 
-**`/executar`**: faz as tasks. Escreve o teste, programa, revisa, confere, aprova aprendizados, arquiva o plano pronto e faz o commit local assim que terminar. Não pede OK antes do commit: mostra no fim o que fez. Nunca faz push sem você pedir.
+**`/executar`**: faz as tasks. Escreve o teste, programa, revisa, confere, aprova aprendizados, arquiva o plano pronto e faz o commit assim que terminar. Se o projeto está no GitHub, também abre o PR, faz o merge e atualiza a sua pasta. Não pede OK: mostra no fim o que fez.
 
 ```
 /executar            as próximas que estão prontas
@@ -98,7 +98,8 @@ Também pode rodar direto no terminal: `node "$HOME\.kit-agentes\cli.mjs" rodar`
 ## Bom saber
 
 - Você não precisa compilar à mão: quando a IA muda código, o kit chama sozinho o agente construtor, que faz o build e devolve o erro para ela corrigir.
-- O `/executar` faz commit local automaticamente assim que pronto (com duas ou mais tasks independentes, trabalha em paralelo e faz um commit por task). Não quer commits? Escreva `sem commits` junto do comando.
+- O `/executar` faz commit automaticamente assim que pronto (com duas ou mais tasks independentes, trabalha em paralelo e faz um commit por task). Não quer commits? Escreva `sem commits` junto do comando.
+- Projeto no GitHub: depois do commit vêm PR, merge e pull, sozinhos. Se o CI reprovar, houver conflito ou faltar aprovação, o PR fica aberto e a IA avisa. Só commit local, sem PR? Coloque `"publicarAoConcluir": false` no `.kit/config.json`.
 - O que a IA aprende fica no Obsidian, na pasta `Kit`. Pode editar as notas por lá.
 - Dá para começar numa IA e continuar na outra: o progresso fica salvo no projeto.
 - Apareceu uma mensagem com `[kit]`? É uma trava avisando o motivo. Em geral a IA resolve sozinha; se ela parar, responda o que ela perguntar.
