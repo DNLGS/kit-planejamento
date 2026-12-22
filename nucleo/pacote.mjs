@@ -1,8 +1,10 @@
 // Monta o que o subagente recebe junto com o pedido: task, regras, aprendizados e mapa dos arquivos.
 // Assim ele começa sabendo onde olhar e não precisa varrer o projeto.
+import { isUtf8 } from 'node:buffer';
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import { ehAnsi, TROCAS } from './ansi.mjs';
 import { buscar, carregar, formatar, pegarFila } from './aprendizados.mjs';
 import { comandosDe, perfilDe } from './escopo.mjs';
 import { barras, ehTeste, lerTexto } from './caminhos.mjs';
@@ -45,11 +47,13 @@ function testeVizinho(raiz, task) {
 }
 
 function diff(raiz, arquivos) {
-  const git = (...a) => execFileSync('git', ['-C', raiz, ...a], { encoding: 'utf8', maxBuffer: 20e6, stdio: ['ignore', 'pipe', 'ignore'] });
+  // O diff pode misturar arquivos UTF-8 e Windows-1252: decodifica linha a linha.
+  const linha = (l) => { const b = Buffer.from(l, 'latin1'); return isUtf8(b) ? b.toString() : new TextDecoder('windows-1252').decode(b); };
+  const git = (...a) => execFileSync('git', ['-C', raiz, ...a], { encoding: 'latin1', maxBuffer: 20e6, stdio: ['ignore', 'pipe', 'ignore'] }).split('\n').map(linha).join('\n');
   try {
     const alvo = arquivos.length ? ['--', ...arquivos] : [];
     const novos = git('ls-files', '--others', '--exclude-standard', ...alvo).split('\n').filter(Boolean);
-    const texto = `${git('diff', 'HEAD', ...alvo)}${novos.map((f) => `\n--- novo: ${f}\n${ler(path.join(raiz, f)).slice(0, 8000)}`).join('')}`;
+    const texto = `${git('diff', 'HEAD', ...alvo)}${novos.map((f) => `\n--- novo: ${f}\n${lerTexto(path.join(raiz, f)).slice(0, 8000)}`).join('')}`;
     if (texto.trim()) return texto;
     return git('show', '--format=%h %s', 'HEAD', ...alvo);
   } catch {
@@ -87,6 +91,12 @@ export function montar({ cfg, agente, task, worktree, liberados = [], cli, nivel
     }).filter(Boolean);
     if (mapas.length) partes.push(`# MAPA (linha: declaração)\n${mapas.join('\n')}`);
     fixos.push(`LEITURA: até ${cfg.limites.linhasPorLeitura} linhas por vez. Arquivo maior: informe início e quantidade já na primeira leitura.`);
+    const ansi = [...new Set([...(task ? [...task.leitura, ...task.escrita] : []), ...liberados].map((a) => a.caminho))].filter((f) => ehAnsi(path.resolve(raiz, f)));
+    if (ansi.length && cli) {
+      const editar = perfil.escreve === 'codigo' || perfil.escreve === 'teste'
+        ? `\nAlterar: nunca com a ferramenta de edição. Crie <arquivo>${TROCAS} com um bloco por troca, em linhas inteiras:\n<<<<<<<\n<linhas atuais>\n=======\n<linhas novas>\n>>>>>>>\ne rode: ${cli} trocar <arquivo>` : '';
+      fixos.push(`# WINDOWS-1252: ${ansi.join(' · ')}\nLer, se a ferramenta recusar ou vier acento quebrado: ${cli} ler <arquivo> <início>-<fim>${editar}`);
+    }
   }
 
   const escreveTudo = perfil.base === 'programador' && direta(task);

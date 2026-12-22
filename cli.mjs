@@ -7,6 +7,7 @@ import { comandoCli, especialidades } from './adaptadores/gerar.mjs';
 import { IAS, instalar, remover, sincronizar } from './adaptadores/instalador.mjs';
 import { conferirModelo, doOpencode } from './adaptadores/modelos.mjs';
 import { concluir, resumo } from './nucleo/andamento.mjs';
+import { lerFaixa, trocar } from './nucleo/ansi.mjs';
 import { buscar, carregar, formatar, lerFila, lerPendentes, migrar as migrarAprendizados, resolverPendentes } from './nucleo/aprendizados.mjs';
 import { arquivar, candidatos } from './nucleo/arquivo.mjs';
 import { comandoBuild, compilar } from './nucleo/build.mjs';
@@ -16,6 +17,7 @@ import { acharMarkitdown, converter, limparConvertidos } from './nucleo/converte
 import { custos } from './nucleo/custo.mjs';
 import { conferir, doKit } from './nucleo/despacho.mjs';
 import { atualizar, garantirPasta } from './nucleo/estado.mjs';
+import { depoisDeEditar } from './nucleo/eventos.mjs';
 import { cheia, listarMelhorias, registrar, resolverMelhorias } from './nucleo/melhorias.mjs';
 import { definirVault, gravarNota, listarNotas, pastas, semFrente, vault } from './nucleo/obsidian.mjs';
 import { avisoRunner, criar, descartar, integrar, ver } from './nucleo/paralelo.mjs';
@@ -73,6 +75,21 @@ const COMANDOS = {
     }
     dizer(`${alvo.length - ruins}/${alvo.length} prontas para executar`);
     if (ruins) process.exitCode = 1;
+  },
+
+  ler() {
+    const [, ini, fim] = (args[1] || '').match(/^(\d+)-(\d+)$/) || [];
+    if (!args[0]) throw new Error('uso: ler <arquivo> [início-fim]');
+    dizer(lerFaixa(args[0], Number(ini) || 1, Number(fim) || Infinity));
+  },
+
+  trocar() {
+    if (!args[0]) throw new Error('uso: trocar <arquivo>, com as trocas em <arquivo>.trocas');
+    const f = path.resolve(args[0]);
+    const r = trocar(f);
+    dizer(`${args[0]}: ${r.trocas} troca(s) em ${r.codificacao}. Cópia de antes: ${r.copia}`);
+    const aviso = depoisDeEditar(f, sessao);
+    if (aviso) dizer(aviso);
   },
 
   testar() {

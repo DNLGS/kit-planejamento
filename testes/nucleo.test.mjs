@@ -5,6 +5,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { pathToFileURL } from 'node:url';
 import { concluir, resumo } from '../nucleo/andamento.mjs';
+import { trocar } from '../nucleo/ansi.mjs';
 import { buscar, carregar, colher, concluirFila, enfileirar, lerFila, lerPendentes, migrar, pegarFila, resolverPendentes, termos } from '../nucleo/aprendizados.mjs';
 import { arquivar, candidatos } from '../nucleo/arquivo.mjs';
 import { comandoBuild, compilar, logDoBuild } from '../nucleo/build.mjs';
@@ -12,7 +13,7 @@ import { ehTeste, lerLista } from '../nucleo/caminhos.mjs';
 import { lerConfig, lerModelo } from '../nucleo/config.mjs';
 import { acharMarkitdown, converter, limparConvertidos } from '../nucleo/converter.mjs';
 import { conferir, encerrar, preparar, registrarEdicao, vincular } from '../nucleo/despacho.mjs';
-import { pedirBuild, precisaTestar } from '../nucleo/eventos.mjs';
+import { antes, pedirBuild, precisaTestar } from '../nucleo/eventos.mjs';
 import { comandosDe, decidir, perfilDe } from '../nucleo/escopo.mjs';
 import { atualizar, lerEstado } from '../nucleo/estado.mjs';
 import { custos } from '../nucleo/custo.mjs';
@@ -991,4 +992,97 @@ test('testes: arquivo temporário preso não derruba o resultado nem deixa a tra
 test('segurança: vírgula separa arquivos', () => {
   for (const c of ['git add .env.example, README.md', 'git diff -- a.ts,.env.sample']) assert.equal(comandoTocaSegredo(c), false, c);
   for (const c of ['Get-Content a.txt,.env', 'Get-Content .env, a.txt']) assert.equal(comandoTocaSegredo(c), true, c);
+});
+
+// ---------- Windows-1252 ----------
+
+const pedirTroca = (f, ...pares) => fs.writeFileSync(`${f}.trocas`, pares.map(([de, para]) => `<<<<<<< ANTES\n${de}=======\n${para}>>>>>>> DEPOIS\n`).join(''));
+
+test('trocar: mantém Windows-1252, CRLF e todos os outros bytes; falhou, nada muda', (t) => {
+  const p = usar(t);
+  const f = path.join(p.raiz, 'u.pas');
+  // Todos os bytes possíveis, menos NUL e quebras de linha.
+  const todos = Buffer.from(Array.from({ length: 255 }, (_, i) => i + 1).filter((x) => x !== 10 && x !== 13));
+  const montarArq = (meio) => Buffer.concat([Buffer.from('unit u;\r\n'), todos, Buffer.from(`\r\n${meio}\r\nend.`, 'latin1')]);
+  fs.writeFileSync(f, montarArq("  s := 'Emiss\xe3o';\r\n  x := 1;"));
+  pedirTroca(f, ["  s := 'Emissão';\n", "  s := 'Emissão não';\n  y := 2;\n"], ['  x := 1;\n', '']);
+  const r = trocar(f);
+  assert.equal(r.codificacao, 'Windows-1252');
+  assert.deepEqual(fs.readFileSync(f), montarArq("  s := 'Emiss\xe3o n\xe3o';\r\n  y := 2;"));
+  assert.match(fs.readFileSync(r.copia, 'latin1'), /x := 1/);
+  fs.rmSync(r.copia);
+
+  const original = fs.readFileSync(f);
+  for (const [pares, erro] of [
+    [[['  y := 2;\n', '  y := 3;\n'], ['não tem\n', 'x\n']], /não encontrado/],
+    [[['  y := 2;\n', '  y := "→";\n']], /não existe em Windows-1252/],
+    [[['y := 2;\n', 'x\n']], /não encontrado/], // pedaço de linha não vale
+    [[['  y := 2;\n=======\n', 'x\n']], /formato/],
+    [[['', 'x\n']], /formato/],
+  ]) {
+    pedirTroca(f, ...pares);
+    assert.throws(() => trocar(f), erro);
+    assert.deepEqual(fs.readFileSync(f), original);
+    assert.equal(fs.existsSync(`${f}.trocas`), false);
+  }
+  fs.writeFileSync(f, 'a\r\nb\r\na\r\nend.');
+  pedirTroca(f, ['a\n', 'c\n']);
+  assert.throws(() => trocar(f), /aparece 2 vezes/);
+  // Só ASCII em Delphi: o primeiro acento entra em 1252. Última linha sem quebra continua sem.
+  pedirTroca(f, ['b\n', 'ã\n'], ['end.\n', 'end;\nend.\n']);
+  fs.rmSync(trocar(f).copia);
+  assert.equal(fs.readFileSync(f, 'latin1'), 'a\r\n\xe3\r\na\r\nend;\r\nend.');
+  // UTF-8 com BOM e até com um � de verdade continua UTF-8.
+  const u = path.join(p.raiz, 'u.ts');
+  fs.writeFileSync(u, '\uFEFFolá \uFFFD\nfim\n');
+  pedirTroca(u, ['fim\n', 'não → fim\n']);
+  fs.rmSync(trocar(u).copia);
+  assert.equal(fs.readFileSync(u, 'utf8'), '\uFEFFolá \uFFFD\nnão → fim\n');
+});
+
+test('escopo: "kit ler" e "kit trocar" seguem as mesmas travas de ler e editar', (t) => {
+  const p = usar(t);
+  const task = acharTask(p.cfg, 'T-012');
+  const cli = 'node "C:/k/cli.mjs"';
+  const ctx = (agente, comando, extra) => ({ cfg: p.cfg, agente, task, acao: 'shell', comando: `${cli} ${comando}`, cli, dir: p.raiz, ...extra });
+  const d = (...a) => decidir(ctx(...a));
+  const c = ctx('programador', 'ler src/grande.mjs 400-480');
+  assert.equal(decidir(c), null);
+  assert.equal(c.linhas, 81); // conta no teto da task
+  assert.equal(d('revisor', 'ler "src/cte.mjs"'), null);
+  assert.equal(d('programador', 'ler ../cte.mjs', { dir: path.join(p.raiz, 'src/x') }), null);
+  assert.match(d('programador', 'ler src/grande.mjs 1-100'), /leia só 400-480/);
+  assert.match(d('programador', 'ler src/outro.mjs'), /fora do escopo/);
+  assert.match(d('programador', 'ler .env'), /segredo/);
+  assert.match(d('programador', 'ler src/cte.mjs', { linhasLidas: 1499 }), /teto/);
+  assert.equal(d('programador', 'trocar src/cfop.mjs'), null);
+  assert.match(d('programador', 'trocar src/cte.mjs'), /fora de ARQ/);
+  assert.match(d('programador', 'trocar tests/cfop.test.mjs'), /não altera teste/);
+  assert.match(d('testador', 'trocar src/cfop.mjs'), /só escreve teste/);
+  assert.match(d('revisor', 'trocar src/cfop.mjs'), /não altera/);
+  for (const x of ['trocar src/cfop.mjs; dir', 'ler src/cte.mjs > src/a.ts', 'ler "$(dir)"', 'ler src/cte.mjs src/outro.mjs', 'concluir T-012', 'instalar']) assert.match(d('programador', x), /só roda/, x);
+  // O arquivo de trocas só pode ser criado para o que está em ARQ.
+  const criarArq = (agente, caminho) => decidir({ cfg: p.cfg, agente, task, acao: 'criar', caminho });
+  assert.equal(criarArq('programador', 'src/cfop.mjs.trocas'), null);
+  assert.match(criarArq('programador', 'src/cte.mjs.trocas'), /fora de ARQ/);
+  assert.match(criarArq('testador', 'src/cfop.mjs.trocas'), /só escreve teste/);
+});
+
+test('pacote: avisa quais arquivos são Windows-1252 e ensina a ler e trocar; o diff do revisor vem com acento', (t) => {
+  const p = usar(t, { git: true });
+  const pacote = (agente) => montar({ cfg: p.cfg, agente, task: acharTask(p.cfg, 'T-012'), cli: 'kit' });
+  assert.doesNotMatch(pacote('programador'), /WINDOWS-1252/);
+  fs.writeFileSync(path.join(p.raiz, 'src/cte.mjs'), Buffer.from('// Emiss\xe3o\n', 'latin1'));
+  fs.writeFileSync(path.join(p.raiz, 'src/cfop.mjs'), Buffer.from('// Emiss\xe3o nova\n', 'latin1'));
+  assert.match(pacote('programador'), /# WINDOWS-1252: src\/cte\.mjs · src\/cfop\.mjs\n.*kit ler[\s\S]*kit trocar/);
+  assert.match(pacote('revisor'), /# WINDOWS-1252[\s\S]*Emissão nova/);
+  assert.doesNotMatch(pacote('revisor'), /kit trocar/);
+});
+
+test('segredo: chave de SSH continua barrada, mas o motivo diz o caminho certo', (t) => {
+  const p = usar(t);
+  const d = (comando) => antes({ cfg: { ...p.cfg, segredos: { claude: true } }, ia: 'claude', acao: 'shell', comando });
+  assert.match(d('ssh -i C:/k/hub.pem root@x "docker ps"'), /\.ssh\/config/);
+  assert.match(d('./deploy.ps1 -SshIdentityFile C:/k/hub.key'), /\.ssh\/config/);
+  assert.match(d('cat .env'), /variável de ambiente/);
 });

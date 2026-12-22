@@ -1,6 +1,7 @@
 // Decide se um subagente pode fazer uma ação. Devolve null (pode) ou o motivo do bloqueio.
 import fs from 'node:fs';
 import path from 'node:path';
+import { TROCAS } from './ansi.mjs';
 import { logDoBuild } from './build.mjs';
 import { barras, casa, contarLinhas, ehConfigDeTeste, ehDocumento, ehManifesto, ehTeste, mesmo, relativo } from './caminhos.mjs';
 import { ehSegredo, perigo } from './seguranca.mjs';
@@ -84,7 +85,9 @@ function conferirLeitura(ctx, perfil, rel, abs, regras) {
 function escrever(ctx, perfil) {
   const { cfg, task } = ctx;
   if (!perfil.escreve) return `${perfil.base} não altera arquivos. Só reporte`;
-  const { rel, abs, fora } = localizar(ctx, ctx.caminho || '');
+  // Pedido de troca vale como edição do arquivo a que se refere.
+  const pedido = ctx.caminho?.endsWith(TROCAS);
+  const { rel, abs, fora } = localizar(ctx, pedido ? ctx.caminho.slice(0, -TROCAS.length) : ctx.caminho || '');
   if (rel === null) return fora;
   if (ehSegredo(rel)) return `${rel}: arquivo de segredo`;
 
@@ -97,7 +100,7 @@ function escrever(ctx, perfil) {
   const teste = mesmo(alvo.caminho, rel) ? alvo.teste : ehTeste(rel);
   if (perfil.escreve === 'teste' && !teste) return `${rel}: testador só escreve teste. Código é com o programador`;
   if (perfil.escreve === 'codigo' && teste && !direta(task)) return `${rel}: programador não altera teste. Teste errado? Devolva: FALTA: ${rel} — <por que está errado>`;
-  if (ctx.acao === 'criar' && fs.existsSync(abs) && fs.statSync(abs).size > 0) return `${rel} já existe: altere com Edit, não reescreva o arquivo inteiro`;
+  if (ctx.acao === 'criar' && !pedido && fs.existsSync(abs) && fs.statSync(abs).size > 0) return `${rel} já existe: altere com Edit, não reescreva o arquivo inteiro`;
   return null;
 }
 
@@ -126,18 +129,35 @@ export function comandosDe(perfil, { cfg, task, cli }) {
 // "tests\\rodar.bat" e "tests/rodar.bat" são o mesmo comando; "rtk" na frente só resume a saída.
 const normal = (c) => barras(c).replace(/(?<!:)\/{2,}/g, '/').replace(/^rtk\s+(proxy\s+)?/, '');
 
+// "kit ler" e "kit trocar" seguem as mesmas travas das ferramentas de leitura e edição. undefined = não é um deles.
+function rodarKit(ctx, perfil, cmd, dir) {
+  const cli = ctx.cli && normal(ctx.cli);
+  const m = cli && cmd.startsWith(`${cli} `) && cmd.slice(cli.length + 1).match(/^(ler|trocar)\s+(?:"([^"$`\r\n]+)"|([^\s"'$`;&|<>(){}]+))(?:\s+(\d+)-(\d+))?$/);
+  if (!m) return undefined;
+  const [, verbo, aspas, solto, ini, fim] = m;
+  const alvo = { ...ctx, dir, caminho: aspas || solto };
+  if (verbo === 'trocar') return escrever({ ...alvo, acao: 'editar' }, perfil);
+  const pedido = { ...alvo, acao: 'ler', faixa: ini ? { ini: Number(ini) || 1, qtd: Math.max(1, fim - ini + 1) } : null };
+  const motivo = ler(pedido, perfil);
+  ctx.linhas = pedido.linhas;
+  return motivo;
+}
+
 function rodar(ctx, perfil) {
+  let { dir } = ctx;
   // "cd <pasta da task> &&" antes e "2>&1 | tail -20" depois não mudam o que é executado.
   let cmd = String(ctx.comando || '').trim().replace(/\s*(2>&1)?\s*(\|\s*(tail|head)\s+(-n\s*)?-?\d+)?\s*$/, '');
   const cd = cmd.match(/^cd\s+(?:\/d\s+)?("[^"]+"|'[^']+'|\S+)\s*(?:&&|;)\s*/);
   if (cd) {
     const destino = cd[1].replace(/^["']|["']$/g, '').replace(/^\/([a-z])\//i, '$1:/');
-    if (mesmo(path.resolve(destino), path.resolve(ctx.worktree || ctx.cfg.raiz))) cmd = cmd.slice(cd[0].length);
+    if (mesmo(path.resolve(destino), path.resolve(ctx.worktree || ctx.cfg.raiz))) { cmd = cmd.slice(cd[0].length); dir = destino; }
   }
   const lista = Object.values(comandosDe(perfil, ctx));
   // O comando encadeado do config continua valendo inteiro.
   const inteiros = perfil.shell.map((k) => ctx.cfg.comandos[k]?.trim()).filter(Boolean);
   cmd = normal(cmd);
+  const doKit = rodarKit(ctx, perfil, cmd, dir);
+  if (doKit !== undefined) return doKit;
   if ([...lista, ...inteiros].map(normal).some((c) => cmd === c || (cmd.startsWith(`${c} `) && !META.test(cmd.slice(c.length))))) return null;
   return `${perfil.base} só roda, um por vez e sem juntar com outro: ${lista.join(' | ') || 'nada (nenhum comando em .kit/config.json)'}. Para ler arquivo use a ferramenta de leitura`;
 }

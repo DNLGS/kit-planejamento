@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { avisoDesatualizados } from '../adaptadores/instalador.mjs';
 import { resumo } from './andamento.mjs';
+import { TROCAS } from './ansi.mjs';
 import { buscar, carregar, formatar } from './aprendizados.mjs';
 import { comandoBuild, editouDesde } from './build.mjs';
 import { contarLinhas, ehDocumento, mesmo, noCheckout, relativo } from './caminhos.mjs';
@@ -41,7 +42,7 @@ function motivoDe(a) {
   }
   if (a.sub && a.cfg.ativo) return conferir(a);
   if (a.sub || a.cfg.segredos[a.ia]) {
-    if (a.acao === 'shell' && comandoTocaSegredo(a.comando)) return 'comando toca arquivo de segredo. Peça o valor ao usuário ou use variável de ambiente';
+    if (a.acao === 'shell' && comandoTocaSegredo(a.comando)) return `comando toca arquivo de segredo. ${/\b(ssh|scp|sftp)\b|-SshIdentityFile/i.test(a.comando) ? 'Chave de SSH: peça ao usuário um Host com IdentityFile em ~/.ssh/config e conecte pelo nome dele, sem citar a chave' : 'Peça o valor ao usuário ou use variável de ambiente'}`;
     if (a.caminho && ehSegredo(a.caminho)) return `${path.basename(a.caminho)}: arquivo de segredo. Use o .env.example`;
   }
   return a.acao === 'ler' && !a.sub ? leituraGrande(a.caminho, a.faixa) : null;
@@ -51,7 +52,7 @@ function motivoDe(a) {
 export function depoisDeEditar(caminho, sessao) {
   const cfg = lerConfig(path.dirname(caminho));
   const rel = cfg.ativo ? relativo(cfg.raiz, caminho) : null;
-  if (rel === null || /^\.(kit|claude|opencode|agents)\//.test(rel)) return null;
+  if (rel === null || rel.endsWith(TROCAS) || /^\.(kit|claude|opencode|agents)\//.test(rel)) return null;
   if (ehDocumento(rel, cfg.docsDir)) {
     const n = /\.md$/i.test(rel) ? contarLinhas(caminho) : 0;
     return n > MD_MAX ? `${rel} tem ${n} linhas (máximo ${MD_MAX}). Divida: índice curto neste arquivo e partes em subpasta de mesmo nome. Sem perder conteúdo` : null;

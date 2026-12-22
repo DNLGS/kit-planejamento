@@ -50,7 +50,8 @@ function corpoAgente(nome, extra = '') {
 
 const temShell = (p) => p.build || p.shell.length > 0;
 const FERRAMENTAS = (p) => ['Read', 'Grep', 'Glob', ...(p.escreve ? ['Edit', 'Write'] : []), ...(temShell(p) ? ['Bash', 'PowerShell'] : [])].join(', ');
-const FERRAMENTAS_AGY = (p) => ['read_file', 'send_message', ...(p.escreve ? ['edit_file', 'write_file'] : []), ...(temShell(p) ? ['run_command'] : [])];
+// run_command também para quem só lê código: read_file recusa Windows-1252, e a trava só deixa passar "kit ler".
+const FERRAMENTAS_AGY = (p) => ['read_file', 'send_message', ...(p.escreve ? ['edit_file', 'write_file'] : []), ...(temShell(p) || p.le !== 'docs' ? ['run_command'] : [])];
 
 function permissoes(p) {
   const r = (action, effect, resource = '*') => `{ action: ${action}, resource: "${resource}", effect: ${effect} }`;

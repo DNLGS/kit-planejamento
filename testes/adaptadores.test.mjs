@@ -174,6 +174,8 @@ test('hook do Antigravity: delega com pacote, fecha o escopo, colhe anotação e
   assert.match(pre('write_file', { Path: path.join(p.raiz, 'src/cte.mjs'), Content: '' }, subExtra).reason, /fora de ARQ/);
   assert.equal(pre('edit_file', { Path: path.join(p.raiz, 'tests/cfop.test.mjs') }, subExtra).decision, 'deny');
   assert.equal(pre('search_web', { query: 'x' }, subExtra).decision, 'deny');
+  assert.match(ler(c.p('.gemini/config/plugins/kit-agentes/agents/revisor.md')), /- run_command/);
+  assert.doesNotMatch(ler(c.p('.gemini/config/plugins/kit-agentes/agents/planejador.md')), /- run_command/);
   // Saída dos próprios comandos fica fora do projeto; a de outra conversa e o resto da pasta continuam fechados.
   const saida = (id, f) => { const abs = c.p('brain', id, '.system_generated', f); fs.mkdirSync(path.dirname(abs), { recursive: true }); fs.writeFileSync(abs, 'ok\n'); return { Path: abs }; };
   for (const f of ['tasks/task-3.log', 'steps/5/output.txt']) assert.deepEqual(pre('read_file', saida('conv-sub-1', f), subExtra), {}, f);

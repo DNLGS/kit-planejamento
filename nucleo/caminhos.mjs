@@ -1,4 +1,5 @@
 // Caminhos relativos, curingas e reconhecimento de arquivo de teste.
+import { isUtf8 } from 'node:buffer';
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -61,8 +62,7 @@ export function contarLinhas(arquivo) {
 // Fonte Delphi antigo costuma ser Windows-1252; lido como UTF-8 vira caractere inválido.
 export function lerTexto(arquivo) {
   const b = fs.readFileSync(arquivo);
-  const t = b.toString('utf8');
-  return t.includes('�') ? new TextDecoder('windows-1252').decode(b) : t;
+  return isUtf8(b) ? b.toString('utf8') : new TextDecoder('windows-1252').decode(b);
 }
 
 // Interpreta uma lista "a.pas (novo, teste) · `b c.ts`:10-40 · src/x/**" → [{ caminho, faixa, novo, teste }]
