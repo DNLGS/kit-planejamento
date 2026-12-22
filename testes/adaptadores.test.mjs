@@ -254,6 +254,36 @@ test('hook do Claude: delega com pacote, fecha o escopo, colhe anotação e reag
   assert.match(ler(path.join(p.raiz, '.kit/erros.log')), /ocupado/);
 });
 
+test('hook do Claude: relatório entregue por SubagentHandback vale como resposta', (t) => {
+  const c = casa(t);
+  const p = projeto();
+  t.after(p.fim);
+  c.rodar(p.raiz, 'instalar', '--ia', 'claude');
+  const base = { cwd: p.raiz, session_id: 's1', transcript_path: c.p('t.jsonl') };
+  fs.mkdirSync(c.p('t/subagents'), { recursive: true });
+  const linha = (type, content) => JSON.stringify({ type, message: { content } });
+  const entrega = (message) => [linha('assistant', [{ type: 'tool_use', name: 'SubagentHandback', input: { message } }]), linha('user', [{ type: 'tool_result', content: 'ok' }])];
+  const parar = (id, linhas, extra = {}) => {
+    const pedido = c.hook({ ...base, hook_event_name: 'PreToolUse', tool_name: 'Agent', tool_input: { subagent_type: 'revisor', prompt: 'TASK: T-012' } }).hookSpecificOutput.updatedInput.prompt;
+    fs.writeFileSync(c.p(`t/subagents/agent-${id}.jsonl`), [linha('user', pedido), ...linhas].join('\n'));
+    return c.hook({ ...base, hook_event_name: 'SubagentStop', agent_id: id, agent_type: 'revisor', ...extra });
+  };
+  const veredito = () => JSON.parse(ler(path.join(p.raiz, '.kit/estado.json'))).vereditos['T-012']?.revisor?.veredito;
+
+  // Claude Code 2.1.352 no modo auto: o evento vem sem last_assistant_message.
+  assert.equal(parar('h1', entrega('ok\nANOTAR: bug: emitir aceita CFOP vazio\nVEREDITO: APROVADO')), null);
+  assert.equal(veredito(), 'APROVADO');
+  assert.match(ler(path.join(p.raiz, '.kit/fila/aprendizados.jsonl')), /CFOP vazio/);
+  // Relatório de antes de um pedido novo não responde a ele.
+  assert.equal(parar('h2', [...entrega('VEREDITO: REPROVADO'), linha('user', 'confira de novo')], { last_assistant_message: 'conferi' }).decision, 'block');
+  assert.equal(veredito(), 'APROVADO');
+  // Versão que repete o relatório: a sugestão não conta duas vezes.
+  const texto = 'ANOTAR: kit: liberar o changelog ao revisor\nVEREDITO: REPROVADO';
+  assert.equal(parar('h3', entrega(texto), { last_assistant_message: texto }), null);
+  assert.equal(veredito(), 'REPROVADO');
+  assert.match(c.rodar(p.raiz, 'melhorias').stdout, /sugestao · 1x/);
+});
+
 test('hook do Claude: suíte roda ao encerrar só quando precisa, e falha segura o encerramento uma vez', (t) => {
   const c = casa(t);
   const p = projeto({ arquivos: { 'ok.js': 'console.log("QUEBROU"); process.exit(1)' }, config: { comandos: { test: 'node ok.js' } } });

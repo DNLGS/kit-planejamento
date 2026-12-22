@@ -309,9 +309,13 @@ test('custo: soma tempo por task, ignora fim repetido e ambiente, e cobra a repr
 
 test('melhorias: mascara credencial, separa sugestões e nunca derruba quem chama', (t) => {
   const p = usar(t);
-  const alvos = ['sqlcmd -U sa -P s3nha1 -Q x', 'isql -user a -password s3nha2', 'curl -H "Authorization: Bearer s3nha3s3nha3"', 'psql postgres://u:s3nha4@h/db', 'isql -pas s3nha5'];
+  const alvos = ['sqlcmd -U sa -P s3nha1 -Q x', 'isql -user a -password s3nha2', 'curl -H "Authorization: Bearer s3nha3s3nha3"', 'psql postgres://u:s3nha4@h/db', 'isql -pas s3nha5', 'mysql -u root -ps3nha6 loja', 'sqlcmd -U sa -Ps3nha7'];
   for (const alvo of alvos) assert.equal(registrar(p.cfg, { tipo: 'bloqueio', texto: 'teste de máscara', alvo }), true);
   for (const texto of ['subir limite para 400', 'subir limite para 500']) registrar(p.cfg, { tipo: 'sugestao', texto });
+  for (const texto of ['reproduzir com claude -p e conferir o hook', 'mkdir -p docs/novo falhou', 'a opção -path x', 'rode -pasta x']) {
+    registrar(p.cfg, { tipo: 'sugestao', texto });
+    assert.ok(listarMelhorias().some((g) => g.texto === texto), texto);
+  }
   const f = path.join(process.env.KIT_CASA, '.kit-agentes/melhorias.jsonl');
   assert.doesNotMatch(fs.readFileSync(f, 'utf8'), /s3nha/);
   fs.appendFileSync(f, '{linha quebrada\n');
@@ -683,6 +687,13 @@ test('rodar: sessão que falha sem concluir não entra em loop infinito', (t) =>
   assert.equal(r.concluidas.length, 0);
   assert.equal(r.pendencias.length, 1);
   assert.match(r.pendencias[0].motivo, /sessão falhou \(código 1\)/);
+});
+
+test('rodar: sessão que encerra sem concluir guarda o que o concluir recusaria, não o fim da resposta', (t) => {
+  const p = usar(t);
+  const r = rodarFila(p.cfg, { ia: 'claude', executarSessao: () => ({ status: 0, saida: 'Implementei.\n**Aprendizados:** a fila tem 11 itens.' }) });
+  assert.match(r.pendencias[0].motivo, /sem concluir a task: .*suíte não está verde.*sem revisão/);
+  assert.doesNotMatch(r.pendencias[0].motivo, /Aprendizados/);
 });
 
 // ---------- falsos bloqueios corrigidos ----------

@@ -51,11 +51,8 @@ export function resumo(cfg, { curto = false } = {}) {
   return l.join('\n');
 }
 
-// Só marca a task se a suíte e o build passaram depois da última edição e ninguém reprovou por último.
-export function concluir(cfg, id, { forcar = '' } = {}) {
-  const t = acharTask(cfg, id);
-  if (!t) throw new Error(`${id} não existe`);
-  if (t.feita) return `${id} já estava concluída`;
+// O que impede concluir a task agora. Vazio = nada.
+export function faltasDe(cfg, t) {
   const e = lerEstado(cfg.principal);
   const faltas = [];
   if (cfg.comandos.test) {
@@ -65,9 +62,18 @@ export function concluir(cfg, id, { forcar = '' } = {}) {
   }
   const build = faltaBuild(cfg, e);
   if (build) faltas.push(build);
-  const ruim = Object.entries(e.vereditos[id] || {}).find(([, v]) => v.veredito === 'REPROVADO');
-  if (ruim) faltas.push(`${ruim[0]} reprovou (resolva e delegue a ele de novo com "TASK: ${id}")`);
-  if (!e.vereditos[id]?.revisor && !direta(t)) faltas.push('sem revisão');
+  const ruim = Object.entries(e.vereditos[t.id] || {}).find(([, v]) => v.veredito === 'REPROVADO');
+  if (ruim) faltas.push(`${ruim[0]} reprovou (resolva e delegue a ele de novo com "TASK: ${t.id}")`);
+  if (!e.vereditos[t.id]?.revisor && !direta(t)) faltas.push('sem revisão');
+  return faltas;
+}
+
+// Só marca a task se a suíte e o build passaram depois da última edição e ninguém reprovou por último.
+export function concluir(cfg, id, { forcar = '' } = {}) {
+  const t = acharTask(cfg, id);
+  if (!t) throw new Error(`${id} não existe`);
+  if (t.feita) return `${id} já estava concluída`;
+  const faltas = faltasDe(cfg, t);
   if (faltas.length && !forcar) throw new Error(`${id} não concluída: ${faltas.join('; ')}. Com OK do usuário: --forcar "<motivo>"`);
   const { md, marcadas } = marcarFeitas(fs.readFileSync(t.arquivo, 'utf8'), [id]);
   if (!marcadas.length) throw new Error(`${id}: falta a linha "- [ ] Concluída" na task`);

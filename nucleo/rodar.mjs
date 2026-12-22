@@ -3,6 +3,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { faltasDe } from './andamento.mjs';
 import { barras } from './caminhos.mjs';
 import { INSTALADO, lerJson } from './config.mjs';
 import { garantirPasta } from './estado.mjs';
@@ -226,11 +227,13 @@ export function rodarFila(cfg, { ia = '', alvo = '', modelo = '', limite = 20, s
       }
       pular.add(t.id);
       if (!pendenciasAgora.has(t.id)) {
+        // A recusa do concluir diz o que falta; o fim da resposta costuma falar de outra coisa.
+        const faltas = faltasDe(cfg, atual).join('; ');
         const resumoErro = String(res.saida || '').trim().split(/\r?\n/).filter((l) => l.trim()).slice(-2).join(' | ').slice(0, 240);
         registrarPendencia(cfg.principal, {
           id: t.id,
           titulo: t.titulo,
-          motivo: res.status ? `sessão falhou (código ${res.status}): ${resumoErro || 'sem saída'}` : `sessão encerrou sem concluir a task${resumoErro ? `: ${resumoErro}` : ''}`,
+          motivo: res.status ? `sessão falhou (código ${res.status}): ${resumoErro || 'sem saída'}` : `sessão encerrou sem concluir a task: ${faltas || `nada impede, só faltou rodar concluir ${t.id}`}`,
           recomendacao: 'Revise o bloqueio ou a task e rode novamente após ajustar.',
         });
       }

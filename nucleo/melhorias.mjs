@@ -11,8 +11,12 @@ const CHEIO = 1024 * 1024;
 const RESOLVIDO = 'resolvido';
 const ORDEM = ['erro', 'sugestao', 'sem veredito', 'bloqueio'];
 const arquivo = () => path.join(INSTALADO(), 'melhorias.jsonl');
-// Comando bloqueado pode trazer senha como opção (-P x, --password x, -pas x).
-const limpar = (s, max) => mascarar(String(s || '')).replace(/(\s-{1,2}p(?:as(?:s(?:word)?)?|wd)?[\s=]*)\S+/gi, '$1[REDACTED]').replace(/\s+/g, ' ').trim().slice(0, max);
+// Senha como opção (-P x, --password x, -pas x). -p sozinho só é senha em alguns programas: "claude -p" e "mkdir -p" não.
+const SENHA = /(\s-{1,2}(?:pas(?:s(?:word)?)?|pwd)[\s=]+)\S+/gi;
+const SENHA_CURTA = /(\s-p[\s=]*)\S+/gi;
+const USA_SENHA_CURTA = /\b(sqlcmd|bcp|osql|isql|gbak|gfix|mysql\w*|mariadb[\w-]*|sshpass|plink|pscp|psftp|docker\s+login|7za?|rar|unrar)\b/i;
+const semSenha = (s) => { const t = mascarar(s).replace(SENHA, '$1[REDACTED]'); return USA_SENHA_CURTA.test(t) ? t.replace(SENHA_CURTA, '$1[REDACTED]') : t; };
+const limpar = (s, max) => semSenha(String(s || '')).replace(/\s+/g, ' ').trim().slice(0, max);
 
 // shortcut: acima de 1 MB para de guardar bloqueio (erro e sugestão continuam); criar rotação se encher de verdade.
 export const cheia = () => { try { return fs.statSync(arquivo()).size > CHEIO; } catch { return false; } };

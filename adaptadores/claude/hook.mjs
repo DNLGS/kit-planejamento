@@ -18,9 +18,27 @@ const acaoDe = (t) => ACAO[t] || (t.startsWith('mcp__') ? 'mcp' : 'outra');
 const ehEdicao = (t) => ['editar', 'criar'].includes(acaoDe(t));
 
 // O pedido do subagente está na transcrição dele; a marca [kit:...] diz qual é o despacho.
-function pedidoDe(e) {
+function transcricaoDe(e) {
   const f = e.agent_transcript_path || path.join(String(e.transcript_path || '').replace(/\.jsonl$/, ''), 'subagents', `agent-${e.agent_id}.jsonl`);
-  try { return fs.readFileSync(f, 'utf8').slice(0, 200000); } catch { return ''; }
+  try { return fs.readFileSync(f, 'utf8'); } catch { return ''; }
+}
+const pedidoDe = (e) => transcricaoDe(e).slice(0, 200000);
+
+// No modo auto o agente entrega o relatório pela ferramenta SubagentHandback, e o Claude Code 2.1.352 não o repete em
+// last_assistant_message: sem ler a transcrição, veredito e ANOTAR se perdem.
+function respostaDe(e) {
+  const texto = String(e.last_assistant_message || '');
+  let relatorio = '';
+  for (const linha of transcricaoDe(e).split('\n').reverse()) {
+    let x;
+    try { x = JSON.parse(linha); } catch { continue; }
+    const c = Array.isArray(x.message?.content) ? x.message.content : [];
+    // Pedido novo ao mesmo agente: relatório anterior a ele é de outra rodada.
+    if (x.type === 'user' && !c.some((b) => b.type === 'tool_result')) break;
+    const entrega = x.type === 'assistant' && c.find((b) => b.type === 'tool_use' && b.name === 'SubagentHandback');
+    if (entrega) { relatorio = String(entrega.input?.message || ''); break; }
+  }
+  return !relatorio || texto.includes(relatorio) ? texto : `${relatorio}\n${texto}`;
 }
 
 function achar(cfg, e) {
@@ -72,7 +90,7 @@ export function tratar(e) {
   if (!cfg.ativo) return null;
   if (evento === 'SubagentStop') {
     achar(cfg, e);
-    const r = encerrar(cfg, e.agent_id, e.last_assistant_message);
+    const r = encerrar(cfg, e.agent_id, respostaDe(e));
     if (!r?.semVeredito || e.stop_hook_active) return null;
     registrar(cfg, { tipo: 'sem veredito', texto: 'terminou sem VEREDITO e foi cobrado', ia: 'claude', agente: e.agent_type });
     return { decision: 'block', reason: '[kit] faltou o veredito. Repita o retorno terminando com "VEREDITO: APROVADO" ou "VEREDITO: REPROVADO"' };
