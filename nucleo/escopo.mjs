@@ -12,7 +12,9 @@ export const PERFIS = {
   testador: { le: 'task', escreve: 'teste', shell: ['test', 'lint'] },
   programador: { le: 'task', escreve: 'codigo', shell: ['test', 'lint', 'build', 'format'] },
   revisor: { le: 'task', escreve: null, shell: [] },
-  verificador: { le: 'task', escreve: null, shell: ['lint', 'build', 'coverage'], suite: true },
+  verificador: { le: 'task', escreve: null, shell: ['lint', 'coverage'], suite: true },
+  // Só pelo CLI: é ele que grava o resultado no estado.
+  construtor: { le: 'projeto', escreve: null, shell: [], build: true },
   // Não grava: devolve as anotações e o kit põe no Obsidian, que fica fora do projeto.
   escriba: { le: 'docs', escreve: null, shell: [] },
 };
@@ -100,6 +102,7 @@ function escrever(ctx, perfil) {
 export function comandosDe(perfil, { cfg, task, cli }) {
   const r = {};
   if (perfil.suite && cli) r.suíte = `${cli} testar`;
+  if (perfil.build && cli) r.build = `${cli} compilar`;
   for (const k of perfil.shell) if (cfg.comandos[k]?.trim()) r[k] = cfg.comandos[k].trim();
   if (perfil.shell.length) {
     const extras = [...(task?.campos.PRONTO || '').matchAll(/`([^`]+)`/g)].map((m) => m[1].trim()).filter((c) => /\s/.test(c) && !META.test(c) && !perigo(c));

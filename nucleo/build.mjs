@@ -1,0 +1,99 @@
+// Compila o projeto e guarda o resultado no estado. Sem comandos.build, acha o comando em Node, .NET e Delphi.
+import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { ehTeste, mesmo, noCheckout } from './caminhos.mjs';
+import { atualizar, travar } from './estado.mjs';
+import { mascarar } from './seguranca.mjs';
+
+// Fora do projeto: o build do kit não troca o executável de produção nem suja o git.
+const pastaSaida = (raiz) => path.join(os.tmpdir(), 'kit-build', `${path.basename(raiz)}-${createHash('sha1').update(raiz.toLowerCase()).digest('hex').slice(0, 8)}`);
+
+// ProjectVersion mínimo do .dproj → pasta do Studio. Do XE6 ao Delphi 12.
+const STUDIO = [[20.1, '23.0'], [19.3, '22.0'], [19, '21.0'], [18.5, '20.0'], [18.3, '19.0'], [18.1, '18.0'], [18, '17.0'], [17, '16.0'], [16, '15.0'], [15.4, '14.0']];
+
+function delphi(raiz, dproj) {
+  const versao = Number(fs.readFileSync(path.join(raiz, dproj), 'utf8').match(/<ProjectVersion>([\d.]+)</)?.[1]);
+  const pasta = STUDIO.find(([min]) => versao >= min)?.[1];
+  const rsvars = pasta && path.join(process.env['ProgramFiles(x86)'] || '', 'Embarcadero', 'Studio', pasta, 'bin', 'rsvars.bat');
+  if (!rsvars || !fs.existsSync(rsvars)) return null;
+  const s = pastaSaida(raiz);
+  return {
+    comando: `call "${rsvars}" && MSBuild.exe "${dproj}" /t:Build /p:DCC_ExeOutput="${s}" /p:DCC_BplOutput="${s}" /p:DCC_DcpOutput="${s}" /p:DCC_DcuOutput="${s}\\dcu" /nologo /v:minimal`,
+    // O MSBuild regrava o .res do projeto e os gerados de .rc: sem devolver os bytes, todo build viraria mudança no git.
+    preservar: fs.readdirSync(raiz).filter((f) => /\.res$/i.test(f)).map((f) => path.join(raiz, f)),
+  };
+}
+
+// Só a raiz do projeto, e só quando não há dúvida. Outro caso: comandos.build no .kit/config.json.
+export function comandoBuild({ raiz, comandos }) {
+  if (comandos.build?.trim()) return { comando: comandos.build.trim() };
+  const nomes = fs.readdirSync(raiz);
+  const unico = (re) => { const a = nomes.filter((f) => re.test(f)); return a.length === 1 ? a[0] : null; };
+  const dproj = unico(/\.dproj$/i);
+  if (dproj) return delphi(raiz, dproj);
+  const net = unico(/\.slnx?$/i) || unico(/\.csproj$/i);
+  if (net) return { comando: `dotnet build "${net}"` };
+  if (nomes.includes('package.json')) {
+    let scripts;
+    try { ({ scripts } = JSON.parse(fs.readFileSync(path.join(raiz, 'package.json'), 'utf8'))); } catch { return null; }
+    const gestor = nomes.includes('pnpm-lock.yaml') ? 'pnpm' : nomes.includes('yarn.lock') ? 'yarn' : 'npm';
+    if (scripts?.build) return { comando: `${gestor} run build` };
+  }
+  return null;
+}
+
+// Edição de código (teste não entra no build) neste checkout, feita a partir de um instante.
+export const editouDesde = (raiz, mapas, desde) => mapas.flatMap(Object.entries).some(([f, q]) => q >= desde && !ehTeste(f) && noCheckout(raiz, f));
+
+// O que falta para o build valer como prova do código atual. Vazio = verde.
+export function faltaBuild(cfg, e) {
+  if (!comandoBuild(cfg)) return '';
+  if (e.build?.status !== 'PASSOU') return `build não está verde (${e.build?.status || 'não rodou'}): chame o construtor`;
+  if (!mesmo(e.build.raiz, cfg.raiz)) return `build verde foi em ${e.build.raiz}: chame o construtor aqui, já com tudo integrado`;
+  return editouDesde(cfg.raiz, Object.values(e.semBuild), e.build.inicio) ? 'houve edição depois do último build: chame o construtor' : '';
+}
+
+function relatorio({ status, comando, saida, texto, log, pasta }) {
+  const linhas = texto.split(/\r?\n/);
+  const erros = [...new Set(linhas.filter((l) => /\b(error|fatal|erro)\b/i.test(l)).map((l) => l.trim()))].slice(0, 40);
+  const p = [`# Build: ${status}`, `Comando: \`${comando}\` (saída ${saida})\nLog inteiro: ${log}`];
+  if (status === 'FALHOU') p.push(`## Erros\n${erros.join('\n') || 'nenhuma linha de erro reconhecida'}`, `## Fim da saída\n${texto.trim().slice(-2000)}`);
+  const exes = status === 'PASSOU' ? fs.readdirSync(pasta).filter((f) => /\.(exe|dll|bpl)$/i.test(f)) : [];
+  if (exes.length) p.push(`Gerado: ${exes.map((f) => path.join(pasta, f)).join(', ')}`);
+  return `${mascarar(p.join('\n\n'))}\n`;
+}
+
+// Vale também em pasta sem kit: aí só compila e responde, sem gravar estado.
+export function compilar(cfg, { sessao } = {}) {
+  const { raiz } = cfg;
+  const b = comandoBuild(cfg);
+  if (!b) return { status: 'SEM COMANDO', texto: 'Não achei como compilar: preencha comandos.build em .kit/config.json.\n' };
+  const pasta = pastaSaida(raiz);
+  fs.mkdirSync(path.join(pasta, 'dcu'), { recursive: true });
+  const soltar = travar(path.join(pasta, 'build.lock'), { espera: 9 * 60e3, velha: 12 * 60e3 });
+  if (!soltar) return { status: 'OCUPADO', texto: 'Outra sessão está compilando há mais de 9 minutos.\n' };
+  try {
+    // Sobra do build anterior não pode passar por resultado deste.
+    for (const f of fs.readdirSync(pasta)) if (/\.(exe|dll|bpl)$/i.test(f)) fs.rmSync(path.join(pasta, f), { force: true });
+    const res = (b.preservar || []).map((f) => [f, fs.readFileSync(f)]);
+    const inicio = Date.now();
+    let r;
+    try {
+      r = spawnSync(b.comando, { cwd: raiz, shell: true, encoding: 'utf8', windowsHide: true, maxBuffer: 50e6, timeout: 9 * 60e3 });
+    } finally {
+      for (const [f, bytes] of res) if (!fs.existsSync(f) || !fs.readFileSync(f).equals(bytes)) fs.writeFileSync(f, bytes);
+    }
+    const status = r.status === 0 ? 'PASSOU' : 'FALHOU';
+    const texto = `${r.stdout || ''}\n${r.stderr || ''}\n${r.error ? r.error.message : ''}`;
+    const log = path.join(pasta, 'build.log');
+    fs.writeFileSync(log, mascarar(texto));
+    // Guarda quando começou: edição feita durante o build não conta como compilada.
+    if (cfg.ativo) atualizar(cfg.principal, (e) => { e.build = { status, inicio, raiz, sessao: sessao || null }; });
+    return { status, texto: relatorio({ status, comando: b.comando, saida: r.status ?? -1, texto, log, pasta }) };
+  } finally {
+    soltar();
+  }
+}

@@ -4,10 +4,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { resumo } from './andamento.mjs';
 import { buscar, carregar, formatar } from './aprendizados.mjs';
-import { contarLinhas, ehDocumento, noCheckout, relativo } from './caminhos.mjs';
+import { comandoBuild, editouDesde } from './build.mjs';
+import { contarLinhas, ehDocumento, mesmo, noCheckout, relativo } from './caminhos.mjs';
 import { lerConfig } from './config.mjs';
 import { conferir, edicoesDe, registrarEdicao } from './despacho.mjs';
-import { lerEstado } from './estado.mjs';
+import { atualizar, lerEstado } from './estado.mjs';
 import { registrar } from './melhorias.mjs';
 import { comandoTocaSegredo, ehSegredo, perigo, semDados } from './seguranca.mjs';
 
@@ -81,6 +82,18 @@ export function precisaTestar(cfg, sessao) {
   // Vermelha na mão de outra sessão não prova nada sobre esta: roda uma vez aqui também.
   const vermelhaDeOutra = e.testes?.status === 'FALHOU' && e.testes.sessao && e.testes.sessao !== sessao;
   return edicoesDe(e, sessao).flatMap(Object.entries).some(([f, q]) => (vermelhaDeOutra || q >= (e.testes?.inicio || 0)) && noCheckout(cfg.raiz, f));
+}
+
+// Esta sessão editou código e ninguém compilou depois? Devolve o pedido para chamar o construtor.
+// Cobra uma vez por leva de edição: build que não dá para consertar não pode prender a sessão.
+export function pedirBuild(cfg, sessao, cli) {
+  if (!cfg.ativo || !cfg.compilarAoEncerrar || !comandoBuild(cfg)) return null;
+  const e = lerEstado(cfg.principal);
+  const quem = sessao || 'geral';
+  const compilado = e.build && mesmo(e.build.raiz, cfg.raiz) ? e.build.inicio : 0;
+  if (!editouDesde(cfg.raiz, edicoesDe(e, sessao, e.semBuild), Math.max(compilado, (e.cobrouBuild[quem] || 0) + 1))) return null;
+  atualizar(cfg.principal, (x) => { x.cobrouBuild[quem] = Date.now(); });
+  return `Código editado e ainda não compilado. Chame agora o agente construtor, sem perguntar ao usuário (agente indisponível → rode ${cli} compilar). Reprovou por causa do que esta sessão mudou → corrija e chame de novo. Falha só em arquivo de outra sessão ou de ambiente → não mexa: diga em 1 linha e encerre.`;
 }
 
 export const motivoFalha = (texto) => `A suíte falhou depois das últimas edições. Falha ligada ao que esta sessão mudou → corrija a causa, sem alterar o teste para passar. Falha só em arquivo de outra sessão ou de ambiente → não mexa: diga em 1 linha e encerre.\n\n${texto.slice(0, 4000)}`;

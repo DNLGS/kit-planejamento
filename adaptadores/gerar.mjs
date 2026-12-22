@@ -12,7 +12,7 @@ export const PREFIXO_COMANDO = 'kit-';
 export const nomeComando = (nome) => `${PREFIXO_COMANDO}${nome}`;
 export const PAPEL_AGENTE = {
   orquestrar: 'orquestrador', planejar: 'planejador', ler: 'leitor', testar: 'testador', programar: 'programador',
-  'programar.forte': 'programador-forte', revisar: 'revisor', verificar: 'verificador', anotar: 'escriba',
+  'programar.forte': 'programador-forte', revisar: 'revisor', verificar: 'verificador', construir: 'construtor', anotar: 'escriba',
 };
 const papelDe = (agente) => Object.keys(PAPEL_AGENTE).find((p) => PAPEL_AGENTE[p] === agente)
   || Object.keys(PAPEL_AGENTE).find((p) => PAPEL_AGENTE[p] === perfilDe(agente).base);
@@ -48,14 +48,15 @@ function corpoAgente(nome, extra = '') {
   return { meta, corpo: texto(`${corpo}${extra ? `\n\n## ESPECIALIDADE\n${extra}` : ''}\n${comum}`.trim()) };
 }
 
-const FERRAMENTAS = (p) => ['Read', 'Grep', 'Glob', ...(p.escreve ? ['Edit', 'Write'] : []), ...(p.shell.length ? ['Bash', 'PowerShell'] : [])].join(', ');
-const FERRAMENTAS_AGY = (p) => ['read_file', 'send_message', ...(p.escreve ? ['edit_file', 'write_file'] : []), ...(p.shell.length ? ['run_command'] : [])];
+const temShell = (p) => p.build || p.shell.length > 0;
+const FERRAMENTAS = (p) => ['Read', 'Grep', 'Glob', ...(p.escreve ? ['Edit', 'Write'] : []), ...(temShell(p) ? ['Bash', 'PowerShell'] : [])].join(', ');
+const FERRAMENTAS_AGY = (p) => ['read_file', 'send_message', ...(p.escreve ? ['edit_file', 'write_file'] : []), ...(temShell(p) ? ['run_command'] : [])];
 
 function permissoes(p) {
   const r = (action, effect, resource = '*') => `{ action: ${action}, resource: "${resource}", effect: ${effect} }`;
   return [r('"*"', 'deny'), r('read', 'allow'), r('grep', 'allow'), r('glob', 'allow'),
     r('external_directory', 'allow', p.le === 'projeto' ? '*' : '*wt-*'),
-    ...(p.escreve ? [r('edit', 'allow')] : []), ...(p.shell.length ? [r('shell', 'allow')] : [])];
+    ...(p.escreve ? [r('edit', 'allow')] : []), ...(temShell(p) ? [r('shell', 'allow')] : [])];
 }
 
 // O orquestrador do OpenCode não edita código sem perguntar.
@@ -106,7 +107,7 @@ function comando(ia, nome) {
   if (ia === 'opencode') return `${yaml({ description: meta.description, agent: 'orquestrador' })}<!-- ${MARCA} -->\n${texto(corpo)}\n`;
   if (ia === 'antigravity') {
     const corpoAgy = texto(corpo).replace(/^!`([^`]+)`$/gm, 'Rode primeiro via `run_command`: `$1`');
-    const delegacaoAgy = 'No Antigravity: delegue com `invoke_subagent` (`TypeName`: `leitor`, `planejador`, `testador`, `programador`, `revisor`, `verificador` ou `escriba`), colocando `TASK:`, `PASTA:` e `LER:` nas primeiras linhas de `Prompt`.';
+    const delegacaoAgy = 'No Antigravity: delegue com `invoke_subagent` (`TypeName`: `leitor`, `planejador`, `testador`, `programador`, `revisor`, `verificador`, `construtor` ou `escriba`), colocando `TASK:`, `PASTA:` e `LER:` nas primeiras linhas de `Prompt`.';
     return `${yaml({ name: cmdNome, description: meta.description })}<!-- ${MARCA} -->\n${corpoAgente('orquestrador').corpo}\n\n${delegacaoAgy}\n\n# /${cmdNome}\n${corpoAgy}\n`;
   }
   // No Claude a sessão principal é o orquestrador: o texto dele vai junto do comando.

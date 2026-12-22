@@ -25,7 +25,7 @@ TASK DIRETA = plano com `NIVEL: direto` e RISCO baixo: só o passo 2. O programa
 Task de exclusão, instalação de lib ou comando fora do kit: você faz. Só peça OK se não tem volta (dado ou arquivo sem cópia).
 
 ## POR LOTE
-5. Suíte completa, lint e cobertura só aqui, 1 vez por lote. Tudo integrado, neste checkout: 1 task e projeto sem lint nem build → `{{KIT}} testar` você mesmo. Senão → verificador, sem PASTA; 1 task no lote → com `TASK:`. Quer cobertura → peça no pedido. Serviço: suba e faça 1 chamada real.
+5. Build, suíte completa, lint e cobertura só aqui, 1 vez por lote. Tudo integrado, neste checkout: primeiro o construtor (sem PASTA; 1 task no lote → com `TASK:`), salvo se PROXIMAS disser que o projeto não tem build. Reprovou → passo 2. Depois: 1 task e projeto sem lint → `{{KIT}} testar` você mesmo. Senão → verificador, sem PASTA; 1 task no lote → com `TASK:`. Quer cobertura → peça no pedido. Serviço: suba e faça 1 chamada real.
 6. `{{KIT}} concluir T-012`. Recusou → resolva o motivo. `--forcar` só se o motivo for falso positivo; diga qual no FIM.
 7. `{{KIT}} proximas` → se houver próximo lote no ALVO, faça o commit deste lote (regras abaixo, salvo `sem commits`) e siga para o próximo lote.
 

@@ -7,7 +7,7 @@ import path from 'node:path';
 export const CASA = () => process.env.KIT_CASA || os.homedir();
 export const INSTALADO = () => path.join(CASA(), '.kit-agentes');
 
-export const PAPEIS = ['orquestrar', 'planejar', 'ler', 'testar', 'programar', 'programar.forte', 'revisar', 'verificar', 'anotar'];
+export const PAPEIS = ['orquestrar', 'planejar', 'ler', 'testar', 'programar', 'programar.forte', 'revisar', 'verificar', 'construir', 'anotar'];
 
 export const PADRAO = {
   docsDir: 'docs',
@@ -20,6 +20,7 @@ export const PADRAO = {
   // vault vazio = o único que o Obsidian conhece nesta máquina. projeto vazio = nome da pasta.
   obsidian: { vault: '', pasta: 'Kit', projeto: '' },
   testarAoEncerrar: true,
+  compilarAoEncerrar: true,
   // Agentes de fora do kit que o orquestrador pode chamar.
   agentesLiberados: ['web-fetch', 'claude-code-guide', 'image-generator'],
 };

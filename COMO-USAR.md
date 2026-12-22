@@ -97,6 +97,7 @@ Também pode rodar direto no terminal: `node "$HOME\.kit-agentes\cli.mjs" rodar`
 
 ## Bom saber
 
+- Você não precisa compilar à mão: quando a IA muda código, o kit chama sozinho o agente construtor, que faz o build e devolve o erro para ela corrigir.
 - O `/executar` faz commit local automaticamente assim que pronto (com duas ou mais tasks independentes, trabalha em paralelo e faz um commit por task). Não quer commits? Escreva `sem commits` junto do comando.
 - O que a IA aprende fica no Obsidian, na pasta `Kit`. Pode editar as notas por lá.
 - Dá para começar numa IA e continuar na outra: o progresso fica salvo no projeto.

@@ -46,7 +46,7 @@ export function custos({ projeto = null, task = '' } = {}) {
     const k = `${x.projeto}|${x.task}`;
     const t = somar(tasks, k, { projeto: x.projeto, task: x.task, agentes: new Map() }, x);
     somar(t.agentes, x.agente, { agente: x.agente }, x);
-    if (!['leitor', 'testador', 'revisor', 'verificador', 'planejador', 'escriba'].includes(x.agente)) autor.set(k, a);
+    if (!['leitor', 'testador', 'revisor', 'verificador', 'construtor', 'planejador', 'escriba'].includes(x.agente)) autor.set(k, a);
     if (x.veredito !== 'REPROVADO' || x.ambiente) continue;
     t.reprovacoes++;
     if (autor.has(k)) autor.get(k).reprovacoes++;

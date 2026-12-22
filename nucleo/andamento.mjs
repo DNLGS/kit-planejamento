@@ -2,6 +2,7 @@
 import fs from 'node:fs';
 import { lerFila, lerPendentes, porMigrar } from './aprendizados.mjs';
 import { candidatos } from './arquivo.mjs';
+import { faltaBuild } from './build.mjs';
 import { mesmo, noCheckout } from './caminhos.mjs';
 import { atualizar, lerEstado } from './estado.mjs';
 import { listarMelhorias } from './melhorias.mjs';
@@ -40,6 +41,7 @@ export function resumo(cfg, { curto = false } = {}) {
   if (crit.length) l.push(`Decisões críticas pendentes: ${crit.map((x) => x.id).join(', ')} (kit pendencias)`);
   if (!curto) {
     if (e.testes) l.push(`Última suíte: ${e.testes.status} em ${new Date(e.testes.inicio).toLocaleString('pt-BR')}${Object.entries(e.sujo).some(([f, q]) => q >= e.testes.inicio && noCheckout(cfg.raiz, f)) ? ' (há edição depois dela)' : ''}`);
+    if (e.build) l.push(`Último build: ${e.build.status} em ${new Date(e.build.inicio).toLocaleString('pt-BR')}`);
     const mel = listarMelhorias();
     const voltaram = mel.filter((x) => x.voltou).length;
     if (mel.length) l.push(`Falhas e sugestões sobre o kit: ${mel.length}${voltaram ? `, ${voltaram} VOLTARAM depois de corrigidas` : ''} (kit melhorias)`);
@@ -49,7 +51,7 @@ export function resumo(cfg, { curto = false } = {}) {
   return l.join('\n');
 }
 
-// Só marca a task se a suíte passou depois da última edição e ninguém reprovou por último.
+// Só marca a task se a suíte e o build passaram depois da última edição e ninguém reprovou por último.
 export function concluir(cfg, id, { forcar = '' } = {}) {
   const t = acharTask(cfg, id);
   if (!t) throw new Error(`${id} não existe`);
@@ -61,6 +63,8 @@ export function concluir(cfg, id, { forcar = '' } = {}) {
     else if (!mesmo(e.testes.raiz, cfg.raiz)) faltas.push(`suíte verde foi em ${e.testes.raiz}; rode aqui, já com tudo integrado`);
     else if (Object.entries(e.sujo).some(([f, q]) => q >= e.testes.inicio && noCheckout(cfg.raiz, f))) faltas.push('houve edição depois da última suíte');
   }
+  const build = faltaBuild(cfg, e);
+  if (build) faltas.push(build);
   const ruim = Object.entries(e.vereditos[id] || {}).find(([, v]) => v.veredito === 'REPROVADO');
   if (ruim) faltas.push(`${ruim[0]} reprovou (resolva e delegue a ele de novo com "TASK: ${id}")`);
   if (!e.vereditos[id]?.revisor && !direta(t)) faltas.push('sem revisão');

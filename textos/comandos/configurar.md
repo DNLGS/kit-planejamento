@@ -8,12 +8,12 @@ ATUAL
 
 PEDIDO: $ARGUMENTS
 
-PAPEIS: orquestrar · planejar · ler · testar · programar · programar.forte · revisar · verificar · anotar
+PAPEIS: orquestrar · planejar · ler · testar · programar · programar.forte · revisar · verificar · construir · anotar
 
 1. PEDIDO completo (`programar sonnet#medium`) → aplique direto com o passo 4.
 2. Senão → `{{KIT}} modelos` (modelos reais, preço, esforços aceitos). Mostre tabela: papel · atual · sugestão · motivo.
    CRITÉRIO (por preço e esforço; qualidade não foi medida, diga isso)
-   - ler, verificar, anotar: barato, esforço baixo
+   - ler, verificar, construir, anotar: barato, esforço baixo
    - testar, programar: intermediário, esforço médio
    - planejar, revisar, programar.forte: melhor disponível, esforço alto
    - revisar: fornecedor diferente de programar, se houver

@@ -7,11 +7,12 @@ import { pathToFileURL } from 'node:url';
 import { concluir, resumo } from '../nucleo/andamento.mjs';
 import { buscar, carregar, colher, concluirFila, enfileirar, lerFila, lerPendentes, migrar, pegarFila, resolverPendentes, termos } from '../nucleo/aprendizados.mjs';
 import { arquivar, candidatos } from '../nucleo/arquivo.mjs';
+import { comandoBuild, compilar } from '../nucleo/build.mjs';
 import { ehTeste, lerLista } from '../nucleo/caminhos.mjs';
 import { lerConfig, lerModelo } from '../nucleo/config.mjs';
 import { acharMarkitdown, converter, limparConvertidos } from '../nucleo/converter.mjs';
 import { conferir, encerrar, preparar, registrarEdicao, vincular } from '../nucleo/despacho.mjs';
-import { precisaTestar } from '../nucleo/eventos.mjs';
+import { pedirBuild, precisaTestar } from '../nucleo/eventos.mjs';
 import { decidir, perfilDe } from '../nucleo/escopo.mjs';
 import { atualizar, lerEstado } from '../nucleo/estado.mjs';
 import { custos } from '../nucleo/custo.mjs';
@@ -207,7 +208,7 @@ test('escopo: programador e testador só no que a task lista', (t) => {
   for (const a of ['web', 'mcp', 'delegar']) assert.ok(d('programador', a), a);
 });
 
-test('escopo: leitor, planejador, escriba, revisor e verificador', (t) => {
+test('escopo: leitor, planejador, escriba, revisor, verificador e construtor', (t) => {
   const p = usar(t, { arquivos: { 'docs/arquivo/velho.md': 'x', 'README.md': 'x' } });
   const d = (agente, acao, caminho, extra) => decidir({ cfg: p.cfg, agente, acao, caminho, ...extra });
   assert.equal(d('leitor', 'buscar', '.'), null);
@@ -226,7 +227,11 @@ test('escopo: leitor, planejador, escriba, revisor e verificador', (t) => {
   assert.equal(d('programador', 'shell', null, { task, comando: 'node --check src/a.js' }), null);
   assert.ok(d('programador', 'shell', null, { task, comando: 'rm -rf x' }));
   assert.ok(d('programador', 'shell', null, { task, comando: 'type a > b' }));
-  assert.equal(d('verificador', 'shell', null, { comando: 'npm run build' }), null);
+  assert.match(d('verificador', 'shell', null, { comando: 'npm run build', cli: 'kit' }), /só roda/);
+  assert.equal(d('construtor', 'shell', null, { comando: 'kit compilar', cli: 'kit' }), null);
+  assert.match(d('construtor', 'shell', null, { comando: 'npm run build', cli: 'kit' }), /só roda.*kit compilar/);
+  assert.match(d('construtor', 'editar', 'src/outro.mjs'), /não altera/);
+  assert.equal(d('construtor', 'ler', 'src/outro.mjs'), null);
   assert.equal(d('verificador', 'shell', null, { comando: 'node "C:/k/cli.mjs" testar', cli: 'node "C:/k/cli.mjs"' }), null);
 });
 
@@ -788,3 +793,71 @@ test('escopo: comando com barra normal ou invertida é o mesmo', (t) => {
   assert.equal(d('tests\\rodar.bat -v'), null);
   assert.ok(d('tests/rodar.bat && dir'));
 });
+
+// ---------- build ----------
+
+test('build: acha o comando em Node, .NET e Delphi; config manda; na dúvida não adivinha', (t) => {
+  const p = usar(t, { config: { comandos: {} } });
+  const casos = [
+    [{ 'package.json': '{"scripts":{"build":"tsc"}}' }, 'npm run build'],
+    [{ 'package.json': '{"scripts":{"build":"tsc"}}', 'pnpm-lock.yaml': '' }, 'pnpm run build'],
+    [{ 'package.json': '{"scripts":{"test":"x"}}' }, undefined],
+    [{ 'package.json': '{ruim' }, undefined],
+    [{ 'Api.csproj': '' }, 'dotnet build "Api.csproj"'],
+    [{ 'Api.csproj': '', 'Loja.sln': '' }, 'dotnet build "Loja.sln"'],
+    [{ 'A.csproj': '', 'B.csproj': '' }, undefined],
+    [{}, undefined],
+  ];
+  for (const [arquivos, esperado] of casos) {
+    for (const [f, x] of Object.entries(arquivos)) fs.writeFileSync(path.join(p.raiz, f), x);
+    assert.equal(comandoBuild(p.cfg)?.comando, esperado, JSON.stringify(arquivos));
+    for (const f of Object.keys(arquivos)) fs.rmSync(path.join(p.raiz, f));
+  }
+  assert.equal(comandoBuild({ ...p.cfg, comandos: { build: ' make ' } }).comando, 'make');
+  assert.equal(compilar(p.cfg).status, 'SEM COMANDO');
+});
+
+test('build Delphi: escolhe o Studio pela versão, compila fora do projeto e devolve o .res', { skip: process.platform !== 'win32' }, (t) => {
+  // O rsvars falso altera o .res, como o MSBuild faz, e encerra: basta para provar a restauração.
+  const p = usar(t, { config: { comandos: {} }, arquivos: { 'App.dproj': '<Project><ProjectVersion>16.1</ProjectVersion></Project>', 'App.res': 'original', 'prog/Embarcadero/Studio/15.0/bin/rsvars.bat': '@echo estragado> App.res\r\n@echo u.pas(3): error E2003: Undeclared identifier\r\n@exit 1\r\n' } });
+  const antes = process.env['ProgramFiles(x86)'];
+  t.after(() => { process.env['ProgramFiles(x86)'] = antes; });
+  process.env['ProgramFiles(x86)'] = path.join(p.raiz, 'prog');
+  const { comando } = comandoBuild(p.cfg);
+  assert.match(comando, /Studio\\15\.0\\bin\\rsvars\.bat" && MSBuild\.exe "App\.dproj"/);
+  assert.match(comando, /DCC_ExeOutput="[^"]*kit-build/);
+  const r = compilar(p.cfg);
+  assert.equal(r.status, 'FALHOU');
+  assert.match(r.texto, /## Erros\nu\.pas\(3\): error E2003/);
+  assert.equal(fs.readFileSync(path.join(p.raiz, 'App.res'), 'utf8'), 'original');
+  fs.writeFileSync(path.join(p.raiz, 'App.dproj'), '<ProjectVersion>19.2</ProjectVersion>');
+  assert.equal(comandoBuild(p.cfg), null); // Studio dessa versão não instalado
+});
+
+test('build ao encerrar: chama o construtor uma vez por leva de edição, só na sessão que editou', (t) => {
+  const p = usar(t, { arquivos: { 'b.js': 'process.exit(require("fs").existsSync("quebra") ? 1 : 0)' }, config: { comandos: { build: 'node b.js' } } });
+  const pede = (s) => Boolean(pedirBuild(p.cfg, s, 'kit'));
+  const editar = (f, s) => registrarEdicao(p.cfg, path.join(p.raiz, f), s);
+  const envelhecer = () => atualizar(p.raiz, (e) => { for (const m of Object.values(e.semBuild)) for (const k in m) m[k] -= 1000; for (const k in e.cobrouBuild) e.cobrouBuild[k] -= 1000; });
+  assert.equal(pede('A'), false);
+  editar('tests/a.test.mjs', 'A');
+  assert.equal(pede('A'), false); // teste não entra no build
+  editar('src/cte.mjs', 'A');
+  assert.match(pedirBuild(p.cfg, 'A', 'kit'), /agente construtor.*kit compilar/);
+  assert.deepEqual([pede('A'), pede('B')], [false, false]);
+  envelhecer();
+  editar('src/cte.mjs', 'A');
+  envelhecer();
+  assert.equal(compilar(p.cfg, { sessao: 'A' }).status, 'PASSOU');
+  assert.equal(pede('A'), false); // já compilado
+  assert.equal(pedirBuild({ ...p.cfg, compilarAoEncerrar: false }, 'A', 'kit'), null);
+
+  // concluir exige o build do código atual
+  assert.doesNotMatch(tentar(() => concluir(p.cfg, 'T-012')), /build/);
+  atualizar(p.raiz, (e) => { e.semBuild.A[path.join(p.raiz, 'src/cte.mjs').replaceAll('\\', '/')] = Date.now() + 1000; });
+  assert.match(tentar(() => concluir(p.cfg, 'T-012')), /edição depois do último build/);
+  fs.writeFileSync(path.join(p.raiz, 'quebra'), '');
+  compilar(p.cfg);
+  assert.match(tentar(() => concluir(p.cfg, 'T-012')), /build não está verde \(FALHOU\)/);
+});
+const tentar = (f) => { try { return f(); } catch (e) { return e.message; } };
