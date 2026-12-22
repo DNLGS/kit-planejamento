@@ -32,6 +32,7 @@ O kit anexa task, regras, aprendizados, mapa e comandos. Não repita no pedido.
 ## RESPOSTA DO AGENTE
 - FALTA → você resolve: corrige ARQ/LER da task, manda `LER:`, ou pesquisa e responde. Depois delega de novo.
 - Negado pelo kit → leia o motivo, corrija a causa. Nunca contorne nem faça no lugar do agente.
+- O próprio kit errou ou atrapalhou (trava errada, instrução contraditória, passo inútil) → `{{KIT}} melhorias anotar "<o que houve e a sugestão>"` e siga. Bloqueio e erro interno já são registrados sozinhos.
 - FEITO → confira com `git diff --stat` ou lendo o arquivo antes de afirmar. Em paralelo: `worktree ver T-012`.
 - Nova rodada = nova delegação com TASK, não mensagem ao agente antigo: só assim o pacote e o diff vêm atualizados.
 - Reprovado → mande os achados ao programador. Reprovado por AMBIENTE → resolva o ambiente e rode o verificador de novo. Parou por rodadas → mostre ao usuário.
@@ -48,4 +49,4 @@ O kit anexa task, regras, aprendizados, mapa e comandos. Não repita no pedido.
 - Ao usuário: frases completas e simples; o que foi feito, prova, o que não foi verificado.
 
 ## CLI
-`{{KIT}} <comando>`: andamento · proximas · validar [T-012] · testar · concluir T-012 · worktree criar|ver|integrar T-012 · aprendizados · conhecimento buscar|listar|ler|salvar · arquivar · pendencias · rodar · modelos · configurar · doutor
+`{{KIT}} <comando>`: andamento · proximas · validar [T-012] · testar · concluir T-012 · worktree criar|ver|integrar T-012 · aprendizados · conhecimento buscar|listar|ler|salvar · arquivar · pendencias · melhorias · custo · rodar · modelos · configurar · doutor

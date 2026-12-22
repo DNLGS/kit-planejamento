@@ -15,6 +15,7 @@ Um núcleo de regras, um adaptador fino por IA. Cada agente faz um serviço, só
 | `/kit-rodar` | executa todas as tasks em sequência automática com sessão nova por lote e resumo só de decisões críticas |
 | `/kit-revisar` | revisa e verifica, sem corrigir |
 | `/kit-andamento` | onde parou e o próximo passo |
+| `/kit-melhorias` | falhas e sugestões sobre o próprio kit, com proposta de correção |
 
 ## Instalar
 
@@ -82,10 +83,20 @@ Sem ele o resto funciona igual. PDF digitalizado (só imagem) não tem texto par
 
 - Agentes e comandos na pasta global da IA (`~/.claude` ou `~/.config/opencode`) e, no Claude Code, hooks no `settings.json`. O resto do `settings.json` fica como está.
 - Arquivo seu com o mesmo nome é trocado, com cópia em `~/.kit-agentes/backup/`. Desinstalar não devolve essa cópia: restaure à mão.
-- **Em todos os projetos**, mesmo sem `/iniciar`: a IA não roda comando destrutivo (`rm -rf`, `git push --force`, `git reset --hard`, `git add .`...), não lê inteiro arquivo acima de 30 KB e, no Claude Code, não abre arquivo de segredo (`.env`, `.pfx`, chaves).
+- **Em todos os projetos**, mesmo sem `/iniciar`: a IA não roda comando destrutivo (`rm -rf`, `git push --force`, `git reset --hard`, `git add .`...; citar um deles em mensagem de commit, `echo` ou busca não bloqueia), não lê inteiro arquivo acima de 30 KB e, no Claude Code, não abre arquivo de segredo (`.env`, `.pfx`, chaves).
 - **Em projeto com kit**: a suíte de testes roda quando a IA encerra a resposta depois de editar código. Com várias sessões no mesmo projeto, só a que editou é avisada da falha. Para desligar: `"testarAoEncerrar": false` no `.kit/config.json`.
 - Tasks em paralelo usam worktrees em `.worktrees/`, dentro do projeto e ignoradas pelo git só neste clone. Com Vitest ou Jest, exclua essa pasta na config de teste.
 - `/kit-executar` faz commit local assim que pronto, sem pedir OK (no modo paralelo, um por task). Push, só se você pedir.
+
+## Falhas e sugestões do próprio kit
+
+O kit anota sozinho, sem gastar tokens, o que deu errado nele em qualquer projeto: bloqueios, erros internos e, no Claude Code, agente que terminou sem veredito. Os agentes acrescentam sugestões com `ANOTAR: kit: ...`, e você com `/kit-melhorias <texto>`.
+
+- Fica só na sua máquina, em `~/.kit-agentes/melhorias.jsonl`. Atualizar ou desinstalar o kit não apaga.
+- Guarda o motivo, o arquivo ou comando barrado e o nome do projeto. Senhas e tokens em formato conhecido são mascarados; comando que toca arquivo de segredo não é guardado.
+- Cada registro traz a versão do kit e quando ela foi instalada. Problema dado como corrigido que acontece de novo aparece como VOLTOU, aqui e no `/kit-andamento`.
+- O tempo e as reprovações de cada agente ficam em `~/.kit-agentes/custo.jsonl`.
+- `/kit-melhorias`, no repositório do kit, junta os casos repetidos, separa defeito de trava que funcionou e propõe a correção.
 
 ## Uso fora do chat
 
@@ -94,6 +105,8 @@ Sem ele o resto funciona igual. PDF digitalizado (só imagem) não tem texto par
 - `rodar [alvo] [--ia antigravity|claude|opencode]`: executa todos os lotes em sessões novas (contexto limpo), pulando decisões críticas e resumindo só elas no fim
 - `pendencias [resolver T-012|todas]`: lista ou marca como resolvidas as decisões críticas registradas no modo autônomo
 - `conhecimento buscar "<termos>" [--todos]`, `listar`, `ler`, `converter`, `salvar`, `limpar`, `migrar`, `vault`: notas do kit no Obsidian
+- `melhorias [anotar "<texto>" | resolver <código|todas> [--normal]]`: falhas e sugestões sobre o próprio kit. `--normal` é para a trava que funcionou: pode acontecer de novo sem aviso
+- `custo [T-012] [--todos]`: tempo de cada agente e revisões reprovadas, por task e por agente. Não mede tokens
 - `doutor`: prova que os hooks e a config estão ativos
 - `validar [T-012]`: confere as tasks sem usar IA
 - `modelos [filtro]`: modelos reais, preço e esforços aceitos

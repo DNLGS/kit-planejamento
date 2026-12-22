@@ -57,9 +57,9 @@ test('instalar: simula sem escrever, preserva o que é do usuário, é repetíve
   assert.equal(s.hooks.PreToolUse[0].hooks[0].command, 'rtk hook claude');
   assert.equal(Object.keys(s.hooks).length, 6);
   assert.equal(arvore(c.p('.kit-agentes/backup')).filter((f) => f.endsWith('leitor.md')).length, 1);
-  assert.equal(arvore(c.p('.claude/skills')).length, 9);
-  assert.equal(arvore(c.p('.config/opencode/commands')).length, 9);
-  assert.equal(arvore(c.p('.gemini/config/plugins/kit-agentes/skills')).length, 9);
+  assert.equal(arvore(c.p('.claude/skills')).length, 10);
+  assert.equal(arvore(c.p('.config/opencode/commands')).length, 10);
+  assert.equal(arvore(c.p('.gemini/config/plugins/kit-agentes/skills')).length, 10);
   assert.equal(fs.existsSync(c.p('.claude/skills/kit-novo/SKILL.md')), true);
   assert.equal(fs.existsSync(c.p('.config/opencode/commands/kit-novo.md')), true);
   assert.equal(fs.existsSync(c.p('.gemini/config/plugins/kit-agentes/skills/kit-novo/SKILL.md')), true);
@@ -387,4 +387,58 @@ test('cli: conhecimento salva, busca, protege nota editada e funciona em pasta s
 
   assert.equal(c.rodar(nova, 'conhecimento', 'salvar', '../../fora', 'meu.md', '--projeto', '../..x').status, 0);
   assert.ok(fs.existsSync(path.join(cofre, 'Kit/Projetos/x/Documentos/fora.md')));
+});
+
+test('melhorias: hook coleta bloqueio, erro, falta de veredito e sugestão; cli agrupa, anota e resolve', (t) => {
+  const c = casa(t);
+  const p = projeto();
+  t.after(p.fim);
+  c.rodar(p.raiz, 'instalar', '--ia', 'claude');
+  c.rodar(p.raiz, 'doutor');
+  assert.match(c.rodar(p.raiz, 'melhorias').tudo, /Nenhuma falha/); // o teste do doutor não conta como bloqueio
+
+  const base = { cwd: p.raiz, session_id: 's1', transcript_path: c.p('t.jsonl') };
+  const pre = (tool_name, tool_input, agent_id) => c.hook({ ...base, hook_event_name: 'PreToolUse', tool_name, tool_input, agent_id, agent_type: agent_id && 'revisor' })?.hookSpecificOutput;
+  assert.equal(pre('Bash', { command: 'git add .' }).permissionDecision, 'deny');
+  assert.equal(pre('Bash', { command: 'echo CHAVE=valorsecreto > .env' }).permissionDecision, 'deny');
+  const d = pre('Agent', { subagent_type: 'revisor', prompt: 'TASK: T-012' });
+  fs.mkdirSync(c.p('t/subagents'), { recursive: true });
+  fs.writeFileSync(c.p('t/subagents/agent-r1.jsonl'), JSON.stringify({ message: { content: d.updatedInput.prompt } }));
+  pre('Read', { file_path: path.join(p.raiz, 'src/outro.mjs') }, 'r1');
+  pre('Read', { file_path: path.join(p.raiz, 'src/novo/b.mjs') }, 'r1');
+  const fim = c.hook({ ...base, hook_event_name: 'SubagentStop', agent_id: 'r1', agent_type: 'revisor', last_assistant_message: 'ok\nANOTAR: kit: revisor deveria ler o changelog; liberar\nANOTAR: bug: emitir aceita CFOP vazio' });
+  assert.equal(fim.decision, 'block');
+  const fila = ler(path.join(p.raiz, '.kit/fila/aprendizados.jsonl'));
+  assert.match(fila, /CFOP vazio/);
+  assert.doesNotMatch(fila, /changelog/);
+  const trava = path.join(p.raiz, '.kit/estado.lock');
+  fs.writeFileSync(trava, '');
+  fs.utimesSync(trava, new Date(Date.now() + 60e3), new Date(Date.now() + 60e3));
+  pre('Read', { file_path: path.join(p.raiz, 'src/cte.mjs') }, 'r1');
+  fs.rmSync(trava);
+
+  assert.equal(c.rodar(c.dir, 'melhorias', 'anotar', 'mostrar tempo estimado').status, 0);
+  const lista = c.rodar(p.raiz, 'melhorias').stdout;
+  assert.match(lista, /erro · 1x[^\n]*claude[^\n]*\n {2}PreToolUse Read: estado ocupado/);
+  assert.match(lista, /sugestao · 1x[^\n]*revisor[^\n]*\n {2}revisor deveria ler/);
+  assert.match(lista, /mostrar tempo estimado/);
+  assert.match(lista, /sem veredito · 1x/);
+  assert.match(lista, /bloqueio · 2x[^\n]*\n[^\n]*fora do escopo da task/); // dois arquivos, um problema
+  assert.match(lista, /git add em massa[^\n]*\n {2}em: git add \./);
+  assert.match(lista, /comando toca arquivo de segredo/);
+  assert.doesNotMatch(lista, /valorsecreto/);
+  assert.match(c.rodar(p.raiz, 'andamento').tudo, /sugestões sobre o kit: \d/);
+
+  const codigo = lista.match(/\[(\w{6})\] bloqueio · 2x/)[1];
+  assert.match(c.rodar(p.raiz, 'melhorias', 'resolver', 'zzzzzz').tudo, /ERRO: não está na lista/);
+  assert.match(c.rodar(p.raiz, 'melhorias', 'resolver', codigo).tudo, /1 tirado/);
+  const depois = c.rodar(p.raiz, 'melhorias').stdout;
+  assert.doesNotMatch(depois, /fora do escopo/);
+  assert.match(depois, /mostrar tempo estimado/);
+  pre('Read', { file_path: path.join(p.raiz, 'src/outro.mjs') }, 'r1');
+  assert.match(c.rodar(p.raiz, 'melhorias').stdout, /^\[\w{6}\] VOLTOU \(corrigido em [^\n]*kit \d[^\n]* instalado em /);
+  assert.match(c.rodar(p.raiz, 'custo').stdout, /POR TASK[\s\S]*T-012 · 0 reprovação[\s\S]*POR AGENTE[\s\S]*revisor \(claude\) · 1x/);
+  assert.match(c.rodar(c.dir, 'custo', '--todos').stdout, /T-012/);
+  c.rodar(p.raiz, 'instalar', '--remover');
+  assert.ok(fs.existsSync(c.p('.kit-agentes/melhorias.jsonl')));
 });

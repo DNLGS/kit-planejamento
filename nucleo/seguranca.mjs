@@ -13,8 +13,35 @@ export function ehSegredo(p) {
   return !EXEMPLO.test(base) && SEGREDOS.some((re) => re.test(base));
 }
 
+const TEXTO = /'[^'\n]*'|"[^"\n]*"/g;
+const aspasFechadas = (s) => !/['"]/.test(s.replace(TEXTO, ''));
+const MENSAGEM_GIT = /(^|[;&\n]\s*)(git\s+commit\b[^\n;&|"'`$<>]*\s-a?m\s*)"\$\(cat <<-?\s*(['"])(\w+)\3\n([\s\S]*?)\n[ \t]*\4[ \t]*\n[ \t]*\)"/g;
+const HEREDOC = /^([ \t]*cat[ \t]*>{1,2}[ \t]*("[^"\n$`]+"|'[^'\n]+'|[^\s<>|;&"'`$()]+)[ \t]*<<-?[ \t]*(['"])(\w+)\3)[ \t]*\n(?:[\s\S]*?\n)??[ \t]*\4[ \t]*(?=\n|$)/gm;
+
+// Tira do comando o texto que ele só mostra, procura ou grava, para "echo 'rm -rf x'" não ser lido como um rm.
+// Só formas em que o texto com certeza não é executado; na dúvida devolve o comando como veio e a trava vale.
+export function semDados(cmd, { busca = false } = {}) {
+  const base = String(cmd || '')
+    .replace(MENSAGEM_GIT, (m, antes, git, _aspa, fim, corpo, pos, todo) => (
+      aspasFechadas(todo.slice(0, pos)) && !corpo.split('\n').some((l) => l.trim() === fim) ? `${antes}${git}""` : m))
+    .replace(HEREDOC, (m, cabeca, destino, _aspa, _fim, pos, todo) => {
+      const resto = todo.slice(0, pos) + todo.slice(pos + m.length);
+      // Arquivo citado de novo no mesmo comando pode ser executado nele.
+      return aspasFechadas(todo.slice(0, pos)) && !resto.includes(path.basename(destino.replace(/["']/g, ''))) ? cabeca : m;
+    });
+  const fora = base.replace(TEXTO, '').replace(/\d?>&\d|\d?>\s*(\/dev\/null|\$null)(?=\s|$)/g, '');
+  // Substituição de comando, escape, redirecionamento ou pipe para algo que não seja leitura: pode virar execução.
+  if (/`|\$\(|\\["']/.test(base) || /['"<>]/.test(fora) || /(?<!\|)\|(?!\||\s*(?:head|tail|wc|grep)\b)/.test(fora)) return base;
+  return base.replace(/(?:'[^'\n]*'|"[^"\n]*"|[^;&|\n'"])+/g, (parte) => {
+    if (/^\s*(echo|printf)\s/.test(parte) || (busca && /^\s*(grep|rg)\s/.test(parte) && !/--(pre|hostname-bin)/.test(parte))) return parte.replace(TEXTO, '""');
+    if (/^\s*git\s+commit\s/.test(parte)) return parte.replace(/(\s(?:-a?m|--message)[\s=]*)('[^'\n]*'|"[^"\n]*")/g, '$1""');
+    const kit = parte.match(/^\s*node\s+(?:"[^"\n]*cli\.mjs"|[^\s"']*cli\.mjs)\s+(?:melhorias\s+anotar|conhecimento\s+buscar)\s/)?.[0];
+    return kit ? kit + parte.slice(kit.length).replace(TEXTO, '""') : parte;
+  });
+}
+
 // shortcut: divide por espaço, aspas e redirecionamento; não entende variável nem curinga. Trocar por parser de shell se escapar algo real.
-export const comandoTocaSegredo = (cmd) => String(cmd || '').split(/[\s;|&<>()=`]+/).some(ehSegredo);
+export const comandoTocaSegredo = (cmd) => semDados(cmd).split(/[\s;|&<>()=`]+/).some(ehSegredo);
 
 function rmRf(cmd) {
   return cmd.split(/[;&|]+/).some((parte) => {
@@ -43,10 +70,13 @@ const PERIGOS = [
 ];
 
 export function perigo(cmd) {
-  const achou = PERIGOS.find(([re]) => re.test(String(cmd || '')));
+  const limpo = semDados(cmd, { busca: true });
+  const achou = PERIGOS.find(([re]) => re.test(limpo));
   return achou ? achou[1] : null;
 }
 
 export const mascarar = (texto) => String(texto)
+  .replace(/\b(bearer\s+)[\w.~+/=-]{8,}/gi, '$1[REDACTED]')
+  .replace(/(:\/\/[^\s:/@]+:)[^\s@/]+@/g, '$1[REDACTED]@')
   .replace(/((?:api[_-]?key|token|secret|senha|password)\s*[:=]\s*)\S+/gi, '$1[REDACTED]')
   .replace(/\b(sk|ghp|gho|xox[bp])[-_][A-Za-z0-9_-]{12,}/g, '[REDACTED]');

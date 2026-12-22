@@ -3,8 +3,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { lerConfig } from '../../nucleo/config.mjs';
 import { encerrar, preparar, vincular } from '../../nucleo/despacho.mjs';
-import { garantirPasta, lerEstado } from '../../nucleo/estado.mjs';
+import { lerEstado } from '../../nucleo/estado.mjs';
 import { antes, aoIniciar, aoPedir, depoisDeEditar, motivoFalha, precisaTestar } from '../../nucleo/eventos.mjs';
+import { registrarErro } from '../../nucleo/melhorias.mjs';
 import { rodarSuite } from '../../nucleo/testes.mjs';
 import { comandoCli } from '../gerar.mjs';
 
@@ -195,10 +196,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === import.meta.filename) {
     const r = tratar(e);
     process.stdout.write(JSON.stringify(r ?? {}));
   } catch (erro) {
-    try {
-      const c = lerConfig(e.cwd || e.workspacePaths?.[0]);
-      if (c.ativo) fs.appendFileSync(path.join(garantirPasta(c.principal), 'erros.log'), `${new Date().toISOString()} antigravity ${e.hookEventName || ''} ${e.toolCall?.name || ''} ${erro.stack}\n`);
-    } catch { /* sem onde registrar */ }
+    try { registrarErro(lerConfig(e.cwd || e.workspacePaths?.[0]), 'antigravity', `${e.hookEventName || ''} ${e.toolCall?.name || ''}`.trim(), erro); } catch { /* sem onde registrar */ }
     if (e.hookEventName === 'PreToolUse') {
       const c = lerConfig(e.cwd || e.workspacePaths?.[0]);
       const ehSub = c.ativo && Boolean(lerEstado(c.principal).agentes[e.conversationId]);

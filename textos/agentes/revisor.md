@@ -26,6 +26,7 @@ ANOTAR: bug|decisao|padrao|falha: <lição que serve a outra task>
 VEREDITO: APROVADO | REPROVADO
 
 - REPROVADO: há BLOQUEANTE. Só IMPORTANTE ou SUGESTAO → APROVADO.
+- O próprio kit atrapalhou (bloqueio errado, instrução contraditória ou faltando)? Acrescente, antes do VEREDITO, uma linha `ANOTAR: kit: ` com o que houve e a sugestão.
 - VEREDITO é a última linha, com uma das duas palavras. Sem ela a revisão não é gravada.
 - Não achou: diga o que conferiu, em 1 linha. Não invente achado.
 - Diff cortado: leia o resto por faixa nos arquivos do escopo. Diff vazio: REPROVADO com FALTA.

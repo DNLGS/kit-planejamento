@@ -14,10 +14,12 @@ import { conferir, encerrar, preparar, registrarEdicao, vincular } from '../nucl
 import { precisaTestar } from '../nucleo/eventos.mjs';
 import { decidir, perfilDe } from '../nucleo/escopo.mjs';
 import { atualizar, lerEstado } from '../nucleo/estado.mjs';
+import { custos } from '../nucleo/custo.mjs';
 import { mapa } from '../nucleo/mapa.mjs';
+import { listarMelhorias, registrar, resolverMelhorias } from '../nucleo/melhorias.mjs';
 import { vault } from '../nucleo/obsidian.mjs';
 import { montar } from '../nucleo/pacote.mjs';
-import { comandoTocaSegredo, ehSegredo, perigo } from '../nucleo/seguranca.mjs';
+import { comandoTocaSegredo, ehSegredo, perigo, semDados } from '../nucleo/seguranca.mjs';
 import { avisoRunner, criar, integrar, pastaDe, ver } from '../nucleo/paralelo.mjs';
 import { lerPendencias, registrarPendencia, removerPendencia, rodarFila } from '../nucleo/rodar.mjs';
 import { acharTask, impeditivos, lerTasks, marcarFeitas, prontas, proximoId, validar } from '../nucleo/tarefas.mjs';
@@ -236,6 +238,80 @@ test('segurança: segredos e comandos destrutivos', () => {
   assert.equal(comandoTocaSegredo('type .env'), true);
   for (const c of ['rm -rf src', 'git push --force', 'git add -A', 'git add .', 'git reset --hard HEAD', 'Remove-Item x -Recurse -Force', 'DROP TABLE x']) assert.ok(perigo(c), c);
   for (const c of ['rm a.txt', 'git push --force-with-lease', 'git add src/a.ts', 'npm run format', 'git add .gitignore']) assert.equal(perigo(c), null, c);
+});
+
+test('segurança: texto só citado passa; o que pode ser executado continua barrado', () => {
+  const livres = [
+    'echo "nunca use rm -rf x"',
+    "echo '{\"command\":\"git reset --hard\"}' | grep hard",
+    'git commit -m "fix: evita git reset --hard"',
+    "git add a.mjs && git commit -q -m \"$(cat <<'EOF'\nfix: git add . e .env não bloqueiam\n\nCo-Authored-By: x\nEOF\n)\"",
+    'grep -rn "DROP TABLE" src 2>/dev/null | head -5',
+    'node "C:/k/cli.mjs" melhorias anotar "bloqueou git reset --hard citado"',
+    "cat > a.test.mjs <<'EOF'\nperigo('git reset --hard'); // don't\nEOF\nnpm test",
+  ];
+  for (const c of livres) assert.equal(perigo(c), null, c);
+  for (const c of ['echo "copie .env.local"', 'git commit -m "ignora .env"', "cat > t.mjs <<'EOF'\nler('.env')\nEOF"]) assert.equal(comandoTocaSegredo(c), false, c);
+
+  const barrados = [
+    'echo "rm -rf x" | bash', 'echo "rm -rf x" | grep rm | sh', 'echo "rm -rf x" > a.sh; bash a.sh', '{ echo "rm -rf x"; } | bash', 'for i in 1; do echo "rm -rf x"; done | sh',
+    'echo "a"; rm -rf x', 'echo "$(rm -rf x)"', 'echo "`rm -rf x`"', 'echo "a\\"; rm -rf x; echo "b"', "echo a # don't\nrm -rf x # don't",
+    'bash -c "rm -rf x"', 'pwsh -Command "Remove-Item x -Recurse -Force"', 'sqlcmd -Q "DROP TABLE x"', 'eval "rm -rf x"', 'xargs -I{} sh -c "rm -rf {}"',
+    'rg --pre "rm -rf x" a', 'git commit -m "x" && git reset --hard', 'git commit -m "x" ; git add .',
+    "bash <<'EOF'\nrm -rf x\nEOF", "cat > a.sh <<'EOF'\nrm -rf x\nEOF\nbash a.sh", "cat > a.txt <<'EOF'\nx\nEOF\nrm -rf x\nEOF", 'cat > a.txt <<EOF\n$(rm -rf x)\nEOF',
+    "cat <<'EOF' | bash\nrm -rf x\nEOF", "git commit -m \"$(cat <<'EOF'\nx\nEOF\nrm -rf x\nEOF\n)\"", "echo \"\ncat > b <<'EOF'\n\"; rm -rf x\nEOF",
+  ];
+  // A trava de rm não pega aspas coladas ("rm ...); reset vale em qualquer posição e prova só o que este teste quer.
+  for (const c of barrados.map((x) => x.replace(/rm -rf (x|\{\})/g, 'git reset --hard'))) assert.ok(perigo(c), c);
+  for (const c of ['grep "SENHA" ".env"', 'echo "x" > ".env"', 'echo "$(cat .env)"', 'cat ".env"', "cat > .env <<'EOF'\nx\nEOF", 'git commit -F ".env"', 'git commit -m "x" -- ".env"', 'node -e "ler(\'.env\')"']) assert.equal(comandoTocaSegredo(c), true, c);
+  assert.equal(semDados('npm test'), 'npm test');
+});
+
+test('melhorias: avisa o que voltou depois de corrigido, menos trava normal, e guarda a versão', (t) => {
+  const p = usar(t);
+  const achar = (texto) => listarMelhorias().find((g) => g.texto === texto);
+  for (const texto of ['defeito volta', 'trava normal']) registrar(p.cfg, { tipo: 'bloqueio', texto });
+  assert.match(achar('defeito volta').kit, /^\d+\.\d+\.\d+ /);
+  resolverMelhorias([achar('defeito volta').chave]);
+  resolverMelhorias([achar('trava normal').chave], { normal: true });
+  assert.equal(achar('defeito volta'), undefined);
+  for (const texto of ['trava normal', 'defeito volta']) registrar(p.cfg, { tipo: 'bloqueio', texto });
+  assert.match(achar('defeito volta').voltou, /^\d{4}-/);
+  assert.equal(achar('trava normal').voltou, undefined);
+  assert.equal(listarMelhorias()[0].texto, 'defeito volta');
+  assert.match(resumo(p.cfg), /1 VOLTARAM/);
+});
+
+test('custo: soma tempo por task, ignora fim repetido e ambiente, e cobra a reprovação do programador', (t) => {
+  const p = usar(t);
+  const roda = (agente, ...respostas) => {
+    const id = `c-${agente}-${Math.random()}`;
+    vincular(p.cfg, id, agente, pedir(p, agente, 'TASK: T-012').prompt);
+    for (const r of respostas) encerrar(p.cfg, id, r);
+  };
+  roda('testador', 'FEITO: x');
+  roda('programador', 'FEITO: x');
+  roda('revisor', 'VEREDITO: REPROVADO', 'resumo sem veredito');
+  roda('verificador', 'VEREDITO: REPROVADO - AMBIENTE');
+  roda('revisor', 'VEREDITO: APROVADO');
+  const { tasks, agentes } = custos({ projeto: path.basename(p.raiz) });
+  assert.equal(tasks.length, 1);
+  assert.equal(tasks[0].reprovacoes, 1);
+  assert.equal(tasks[0].vezes, 5);
+  assert.deepEqual(agentes.map((a) => [a.agente, a.vezes, a.reprovacoes]).sort(), [['programador', 1, 1], ['revisor', 2, 0], ['testador', 1, 0], ['verificador', 1, 0]]);
+  assert.equal(custos({ projeto: 'outro' }).agentes.length, 0);
+});
+
+test('melhorias: mascara credencial, separa sugestões e nunca derruba quem chama', (t) => {
+  const p = usar(t);
+  const alvos = ['sqlcmd -U sa -P s3nha1 -Q x', 'isql -user a -password s3nha2', 'curl -H "Authorization: Bearer s3nha3s3nha3"', 'psql postgres://u:s3nha4@h/db', 'isql -pas s3nha5'];
+  for (const alvo of alvos) assert.equal(registrar(p.cfg, { tipo: 'bloqueio', texto: 'teste de máscara', alvo }), true);
+  for (const texto of ['subir limite para 400', 'subir limite para 500']) registrar(p.cfg, { tipo: 'sugestao', texto });
+  const f = path.join(process.env.KIT_CASA, '.kit-agentes/melhorias.jsonl');
+  assert.doesNotMatch(fs.readFileSync(f, 'utf8'), /s3nha/);
+  fs.appendFileSync(f, '{linha quebrada\n');
+  assert.equal(listarMelhorias().filter((g) => /subir limite/.test(g.texto)).length, 2);
+  assert.equal(registrar({}, { tipo: 'erro', texto: 'sem projeto' }), false);
 });
 
 test('mapa: declarações Delphi (Windows-1252) e TypeScript com número de linha', (t) => {

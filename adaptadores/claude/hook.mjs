@@ -4,8 +4,9 @@ import path from 'node:path';
 import { mesmo } from '../../nucleo/caminhos.mjs';
 import { lerConfig } from '../../nucleo/config.mjs';
 import { encerrar, preparar, vincular } from '../../nucleo/despacho.mjs';
-import { garantirPasta, lerEstado } from '../../nucleo/estado.mjs';
+import { lerEstado } from '../../nucleo/estado.mjs';
 import { antes, aoIniciar, aoPedir, depoisDeEditar, motivoFalha, precisaTestar } from '../../nucleo/eventos.mjs';
+import { registrar, registrarErro } from '../../nucleo/melhorias.mjs';
 import { rodarSuite } from '../../nucleo/testes.mjs';
 import { comandoCli } from '../gerar.mjs';
 
@@ -72,7 +73,9 @@ export function tratar(e) {
   if (evento === 'SubagentStop') {
     achar(cfg, e);
     const r = encerrar(cfg, e.agent_id, e.last_assistant_message);
-    return r?.semVeredito && !e.stop_hook_active ? { decision: 'block', reason: '[kit] faltou o veredito. Repita o retorno terminando com "VEREDITO: APROVADO" ou "VEREDITO: REPROVADO"' } : null;
+    if (!r?.semVeredito || e.stop_hook_active) return null;
+    registrar(cfg, { tipo: 'sem veredito', texto: 'terminou sem VEREDITO e foi cobrado', ia: 'claude', agente: e.agent_type });
+    return { decision: 'block', reason: '[kit] faltou o veredito. Repita o retorno terminando com "VEREDITO: APROVADO" ou "VEREDITO: REPROVADO"' };
   }
   if (evento === 'SessionStart') return saida({ additionalContext: aoIniciar(cfg) });
   if (evento === 'UserPromptSubmit') {
@@ -95,10 +98,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === import.meta.filename) {
     const r = tratar(e);
     if (r) process.stdout.write(JSON.stringify(r));
   } catch (erro) {
-    try {
-      const c = lerConfig(e.cwd);
-      if (c.ativo) fs.appendFileSync(path.join(garantirPasta(c.principal), 'erros.log'), `${new Date().toISOString()} ${e.hook_event_name} ${e.tool_name || ''} ${erro.stack}\n`);
-    } catch { /* sem onde registrar */ }
+    try { registrarErro(lerConfig(e.cwd), 'claude', `${e.hook_event_name} ${e.tool_name || ''}`.trim(), erro); } catch { /* sem onde registrar */ }
     // Erro do kit: trava o subagente, mas não o agente principal.
     if (e.hook_event_name === 'PreToolUse' && e.agent_id) {
       process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: `[kit] erro interno: ${erro.message}. Devolva ao orquestrador` } }));

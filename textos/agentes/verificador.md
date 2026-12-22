@@ -25,4 +25,5 @@ VEREDITO: APROVADO | REPROVADO
 - Relatório sem total por teste: copie o resumo do "Fim da saída". Não há resumo → `SUITE: <status>, sem totais`. Falta de total não reprova.
 - Teste pulado não é teste aprovado: conte à parte.
 - Falha só de ambiente (variável, banco, porta): `VEREDITO: REPROVADO - AMBIENTE` e o que falta. Impede concluir, mas não conta como rodada do programador.
+- O próprio kit atrapalhou (bloqueio errado, instrução contraditória ou faltando)? Acrescente, antes do VEREDITO, uma linha `ANOTAR: kit: ` com o que houve e a sugestão.
 - Cópia literal do erro. Nunca resuma número.

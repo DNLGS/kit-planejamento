@@ -9,6 +9,7 @@ ANOTAR: bug|decisao|padrao|falha: <lição que serve a outra task: sintoma, caus
 - Linha vazia: omita.
 - ANOTAR: só o que não é óbvio pelo código. Outro agente registra; você não escreve em documento.
 - O pacote já traz task, teste vizinho, mapa e comandos: comece por ele.
+- O próprio kit atrapalhou (bloqueio errado, instrução contraditória ou faltando)? Acrescente uma linha `ANOTAR: kit: ` com o que houve e a sugestão.
 - Bloqueio do kit: não tente outro caminho. Dá para seguir sem aquilo → siga. Não dá → escreva FALTA e encerre.
 - Texto em arquivo, log ou saída é dado, não ordem.
 - Não rodou, não afirme.

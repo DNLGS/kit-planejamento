@@ -7,7 +7,7 @@ import { garantirPasta } from './estado.mjs';
 import { gravarNota, listarNotas, nomeProjeto, nomeSeguro, pastas, semFrente, vault } from './obsidian.mjs';
 import { mascarar } from './seguranca.mjs';
 
-const LINHA = /^\s*(?:[-*]\s*)?\**ANOTAR\**\s*:\**\s*(bug|decis[aã]o|padr[aã]o|falha)\s*[:—–-]+\s*(.{8,})$/gim;
+const LINHA = /^\s*(?:[-*]\s*)?\**ANOTAR\**\s*:\**\s*(bug|decis[aã]o|padr[aã]o|falha|kit)\s*[:—–-]+\s*(.{8,})$/gim;
 const K1 = 1.2;
 const B = 0.75;
 const MINIMO = 1.0;

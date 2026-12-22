@@ -74,6 +74,13 @@ Também pode rodar direto no terminal: `node "$HOME\.kit-agentes\cli.mjs" rodar`
 
 **`/andamento`**: mostra o que foi feito, o que falta e o próximo passo.
 
+**`/melhorias`**: o kit atrapalhou ou podia ser melhor? Anote na hora, em qualquer projeto. Bloqueios e erros internos ele já anota sozinho. Sem texto, mostra tudo que foi coletado e propõe as correções (rode na pasta do repositório do kit para poder corrigir).
+
+```
+/melhorias o /planejar deveria mostrar o tempo estimado
+/melhorias
+```
+
 ## Qual usar?
 
 | Quero... | Comando |
@@ -86,6 +93,7 @@ Também pode rodar direto no terminal: `node "$HOME\.kit-agentes\cli.mjs" rodar`
 | Só conferir o que mudou | `/revisar` |
 | Saber onde parei | `/andamento` |
 | Trocar a IA de um serviço | `/configurar` |
+| Reclamar do kit ou ver o que corrigir nele | `/melhorias` |
 
 ## Bom saber
 

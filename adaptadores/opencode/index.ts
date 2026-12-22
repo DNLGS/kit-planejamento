@@ -1,7 +1,6 @@
 // OpenCode V2: traduz os eventos do plugin para o núcleo em ~/.kit-agentes. Gerado pelo kit; não edite aqui.
 import { Plugin } from "@opencode/plugin"
 import { spawn } from "node:child_process"
-import fs from "node:fs"
 import path from "node:path"
 import { pathToFileURL } from "node:url"
 
@@ -20,15 +19,15 @@ export default Plugin.define({
     const { lerConfig } = await modulo("nucleo/config.mjs")
     const { preparar, vincular, encerrar } = await modulo("nucleo/despacho.mjs")
     const ev = await modulo("nucleo/eventos.mjs")
-    const { garantirPasta, lerEstado } = await modulo("nucleo/estado.mjs")
+    const { lerEstado } = await modulo("nucleo/estado.mjs")
+    const { registrarErro } = await modulo("nucleo/melhorias.mjs")
     const { comandoCli } = await modulo("adaptadores/gerar.mjs")
     const { doKit } = await modulo("nucleo/despacho.mjs")
 
     const cfgAtual = () => lerConfig(ctx.location.directory)
     const registrar = (onde: string, e: any) => {
       try {
-        const c = cfgAtual()
-        if (c.ativo) fs.appendFileSync(path.join(garantirPasta(c.principal), "erros.log"), `${new Date().toISOString()} ${onde} ${e?.stack || e}\n`)
+        registrarErro(cfgAtual(), "opencode", onde, e)
       } catch {}
     }
 

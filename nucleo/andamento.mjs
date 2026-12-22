@@ -4,6 +4,7 @@ import { lerFila, lerPendentes, porMigrar } from './aprendizados.mjs';
 import { candidatos } from './arquivo.mjs';
 import { mesmo, noCheckout } from './caminhos.mjs';
 import { atualizar, lerEstado } from './estado.mjs';
+import { listarMelhorias } from './melhorias.mjs';
 import { vault } from './obsidian.mjs';
 import { lerPendencias } from './rodar.mjs';
 import { acharTask, direta, listarTasks, marcarFeitas, prontas } from './tarefas.mjs';
@@ -39,6 +40,9 @@ export function resumo(cfg, { curto = false } = {}) {
   if (crit.length) l.push(`Decisões críticas pendentes: ${crit.map((x) => x.id).join(', ')} (kit pendencias)`);
   if (!curto) {
     if (e.testes) l.push(`Última suíte: ${e.testes.status} em ${new Date(e.testes.inicio).toLocaleString('pt-BR')}${Object.entries(e.sujo).some(([f, q]) => q >= e.testes.inicio && noCheckout(cfg.raiz, f)) ? ' (há edição depois dela)' : ''}`);
+    const mel = listarMelhorias();
+    const voltaram = mel.filter((x) => x.voltou).length;
+    if (mel.length) l.push(`Falhas e sugestões sobre o kit: ${mel.length}${voltaram ? `, ${voltaram} VOLTARAM depois de corrigidas` : ''} (kit melhorias)`);
     const arq = candidatos(cfg).filter((c) => !c.pendentes.length);
     if (arq.length) l.push(`Prontos para arquivar: ${arq.map((c) => c.nome).join(', ')}`);
   }

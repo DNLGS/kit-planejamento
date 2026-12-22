@@ -7,8 +7,10 @@ import path from 'node:path';
 import { anotarPendentes, colher, concluirFila, enfileirar, filaEmUso, lerDoEscriba } from './aprendizados.mjs';
 import { barras, lerLista, mesmo } from './caminhos.mjs';
 import { raizPrincipal } from './config.mjs';
+import { registrarExecucao } from './custo.mjs';
 import { decidir, PERFIS, perfilDe } from './escopo.mjs';
 import { atualizar, lerEstado } from './estado.mjs';
+import { registrar } from './melhorias.mjs';
 import { vault } from './obsidian.mjs';
 import { montar } from './pacote.mjs';
 import { acharTask, impeditivos, validar } from './tarefas.mjs';
@@ -39,7 +41,13 @@ function alterados(raiz) {
 }
 
 // Valida e completa o pedido feito a um subagente. Devolve { prompt } ou { negar: motivo }.
-export function preparar({ cfg, agente, prompt, ia, cli, sessao }) {
+export function preparar(pedido) {
+  const r = prepararPedido(pedido);
+  if (r.negar) registrar(pedido.cfg, { tipo: 'bloqueio', texto: r.negar, alvo: `delegar ${pedido.agente}`, ia: pedido.ia });
+  return r;
+}
+
+function prepararPedido({ cfg, agente, prompt, ia, cli, sessao }) {
   const texto = String(prompt || '');
   if (!doKit(agente) && !proprio(cfg, agente)) {
     return cfg.agentesLiberados.includes(agente) ? { prompt: texto }
@@ -124,13 +132,15 @@ export function conferir({ cfg, agenteId, agente, acao, caminho, faixa, comando,
   return motivo;
 }
 
-// Fim do subagente: guarda ANOTAR na fila e conta as rodadas reprovadas.
+// Fim do subagente: guarda ANOTAR na fila (o que é do kit vai para a caixa de melhorias) e conta as rodadas reprovadas.
 export function encerrar(cfg, agenteId, resposta) {
   const texto = String(resposta || '');
   const v = lerEstado(cfg.principal).agentes[agenteId];
   if (!v) return null;
   const base = perfilDe(v.agente).base;
-  const itens = base === 'escriba' ? [] : colher(texto);
+  const notas = base === 'escriba' ? [] : colher(texto);
+  const itens = notas.filter((x) => x.tipo !== 'kit');
+  for (const x of notas) if (x.tipo === 'kit') registrar(cfg, { tipo: 'sugestao', texto: x.texto, ia: v.ia, agente: v.agente });
   if (itens.length) enfileirar(cfg.principal, itens, { task: v.task, agente: v.agente, data: new Date().toISOString().slice(0, 10) });
   const julga = ['revisor', 'verificador'].includes(base);
   const achado = julga ? [...texto.matchAll(VEREDITO)].at(-1) : null;
@@ -148,6 +158,7 @@ export function encerrar(cfg, agenteId, resposta) {
       a.contado = true;
     }
   });
+  registrarExecucao(cfg, v, { veredito, ambiente: Boolean(achado?.[2]) });
   // Por último: se o Obsidian falhar, o agente já está encerrado e a fila continua guardada.
   // Sem fila em uso é evento repetido. A fila só esvazia se veio anotação ou se ele disse que descartou todas.
   if (base === 'escriba' && filaEmUso(cfg.principal) && /^\W*VEREDITO\W+(APROVADO|OK)/im.test(texto)) {

@@ -1,0 +1,90 @@
+// Caixa de melhorias do próprio kit: o que ele bloqueou, erro interno e sugestão dos agentes, de todos os projetos.
+// Fica em ~/.kit-agentes/melhorias.jsonl, que instalar e remover não apagam.
+import { createHash } from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import { INSTALADO, lerJson } from './config.mjs';
+import { garantirPasta, travar } from './estado.mjs';
+import { mascarar } from './seguranca.mjs';
+
+const CHEIO = 1024 * 1024;
+const RESOLVIDO = 'resolvido';
+const ORDEM = ['erro', 'sugestao', 'sem veredito', 'bloqueio'];
+const arquivo = () => path.join(INSTALADO(), 'melhorias.jsonl');
+// Comando bloqueado pode trazer senha como opção (-P x, --password x, -pas x).
+const limpar = (s, max) => mascarar(String(s || '')).replace(/(\s-{1,2}p(?:as(?:s(?:word)?)?|wd)?[\s=]*)\S+/gi, '$1[REDACTED]').replace(/\s+/g, ' ').trim().slice(0, max);
+
+// shortcut: acima de 1 MB para de guardar bloqueio (erro e sugestão continuam); criar rotação se encher de verdade.
+export const cheia = () => { try { return fs.statSync(arquivo()).size > CHEIO; } catch { return false; } };
+
+// Versão e data de instalação dizem se a falha é de antes ou de depois de uma correção.
+function versaoKit() {
+  const ler = (f) => lerJson(path.join(import.meta.dirname, '..', f)).valor;
+  const quando = ler('instalado.json')?.quando;
+  return `${ler('package.json')?.version || '?'}${quando ? ` instalado em ${new Date(quando).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })}` : ' (repositório)'}`;
+}
+
+// Acrescenta uma linha a um registro da máquina (~/.kit-agentes/<nome>.jsonl).
+export function anexar(f, item) {
+  fs.mkdirSync(path.dirname(f), { recursive: true });
+  const soltar = travar(`${f}.lock`, { espera: 1000 });
+  try { fs.appendFileSync(f, `${JSON.stringify(item)}\n`); } finally { soltar?.(); }
+}
+
+// Nunca lança: coletar não pode derrubar uma trava nem o trabalho. Devolve se gravou.
+export function registrar(cfg, { tipo, texto, alvo, ia = '', agente = '' }) {
+  if (process.env.KIT_SEM_REGISTRO || (tipo === 'bloqueio' && cheia())) return false;
+  try {
+    anexar(arquivo(), { quando: new Date().toISOString(), tipo, projeto: path.basename(cfg.principal || cfg.raiz), ia, agente, kit: versaoKit(), texto: limpar(texto, 600), alvo: limpar(alvo, 300) });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+// Erro interno do kit: detalhe completo no projeto (o doutor mostra) e uma linha na caixa.
+export function registrarErro(cfg, ia, onde, erro) {
+  registrar(cfg, { tipo: 'erro', ia, texto: `${onde}: ${erro?.message || erro}`, alvo: String(erro?.stack || '').split('\n').slice(1, 3).join(' ') });
+  try {
+    if (cfg.ativo) fs.appendFileSync(path.join(garantirPasta(cfg.principal), 'erros.log'), `${new Date().toISOString()} ${ia} ${onde} ${erro?.stack || erro}\n`);
+  } catch { /* sem onde registrar */ }
+}
+
+// O mesmo problema em arquivo, task ou projeto diferente conta como um só. Sugestão é texto livre: só junta se for igual.
+const molde = (x) => (x.tipo === 'sugestao' ? x.texto.toLowerCase()
+  : x.texto.replace(/"[^"]*"/g, '"…"').replace(/\S*[\\/]\S*|[^\s:]*\.[A-Za-z]\w*/g, '…').replace(/\d+/g, 'N'));
+const chaveDe = (x) => createHash('sha1').update(`${x.tipo}|${molde(x)}`).digest('hex').slice(0, 6);
+
+const lerLinhas = () => (fs.existsSync(arquivo()) ? fs.readFileSync(arquivo(), 'utf8').split('\n') : []).flatMap((linha) => {
+  try { const x = JSON.parse(linha); return [{ ...x, linha, chave: x.tipo === RESOLVIDO ? x.chave : chaveDe(x) }]; } catch { return []; }
+});
+
+// Um grupo por problema, com o caso mais recente de exemplo. voltou = data em que tinha sido dado como corrigido.
+export function listarMelhorias() {
+  const grupos = new Map();
+  const linhas = lerLinhas();
+  const corrigido = new Map(linhas.filter((x) => x.tipo === RESOLVIDO).map((x) => [x.chave, x.quando]));
+  for (const { linha, projeto, ...x } of linhas.filter((l) => l.tipo !== RESOLVIDO)) {
+    const g = grupos.get(x.chave) || { vezes: 0, projetos: [] };
+    grupos.set(x.chave, { ...x, voltou: corrigido.get(x.chave), vezes: g.vezes + 1, projetos: [...new Set([...g.projetos, projeto])] });
+  }
+  return [...grupos.values()].sort((a, b) => Boolean(b.voltou) - Boolean(a.voltou) || ORDEM.indexOf(a.tipo) - ORDEM.indexOf(b.tipo) || b.vezes - a.vezes);
+}
+
+// Tira da caixa o que já foi tratado e lembra a data, para avisar se voltar. normal = trava que funcionou: pode voltar sem aviso.
+export function resolverMelhorias(chaves, { normal = false } = {}) {
+  const soltar = travar(`${arquivo()}.lock`, { espera: 1000 });
+  if (!soltar) throw new Error('caixa de melhorias ocupada por outra sessão; tente de novo');
+  try {
+    const todas = lerLinhas();
+    const abertas = new Set(todas.filter((x) => x.tipo !== RESOLVIDO).map((x) => x.chave));
+    const sai = chaves === 'todas' ? abertas : new Set(chaves);
+    const falta = [...sai].filter((k) => !abertas.has(k));
+    if (falta.length) throw new Error(`não está na lista: ${falta.join(', ')}`);
+    const marcas = normal ? [] : [...sai].map((chave) => JSON.stringify({ quando: new Date().toISOString(), tipo: RESOLVIDO, chave }));
+    if (sai.size) fs.writeFileSync(arquivo(), [...todas.filter((x) => !sai.has(x.chave)).map((x) => x.linha), ...marcas].map((l) => `${l}\n`).join(''));
+    return sai.size;
+  } finally {
+    soltar();
+  }
+}
