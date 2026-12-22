@@ -11,13 +11,14 @@ import { ehTeste, lerLista } from '../nucleo/caminhos.mjs';
 import { lerConfig, lerModelo } from '../nucleo/config.mjs';
 import { acharMarkitdown, converter, limparConvertidos } from '../nucleo/converter.mjs';
 import { conferir, encerrar, preparar, registrarEdicao, vincular } from '../nucleo/despacho.mjs';
+import { precisaTestar } from '../nucleo/eventos.mjs';
 import { decidir, perfilDe } from '../nucleo/escopo.mjs';
 import { atualizar, lerEstado } from '../nucleo/estado.mjs';
 import { mapa } from '../nucleo/mapa.mjs';
 import { vault } from '../nucleo/obsidian.mjs';
 import { montar } from '../nucleo/pacote.mjs';
 import { comandoTocaSegredo, ehSegredo, perigo } from '../nucleo/seguranca.mjs';
-import { criar, integrar, ver } from '../nucleo/paralelo.mjs';
+import { avisoRunner, criar, integrar, pastaDe, ver } from '../nucleo/paralelo.mjs';
 import { lerPendencias, registrarPendencia, removerPendencia, rodarFila } from '../nucleo/rodar.mjs';
 import { acharTask, impeditivos, lerTasks, marcarFeitas, prontas, proximoId, validar } from '../nucleo/tarefas.mjs';
 import { lerJUnit, rodarSuite } from '../nucleo/testes.mjs';
@@ -179,7 +180,9 @@ test('escopo: programador e testador só no que a task lista', (t) => {
   assert.match(d('programador', 'buscar', '.'), /fora do escopo/);
   assert.equal(d('programador', 'ler', 'package.json'), null);
   assert.equal(d('testador', 'ler', 'tests/vizinho.test.mjs'), null);
-  assert.match(d('programador', 'ler', 'tests/vizinho.test.mjs'), /fora do escopo/);
+  assert.equal(d('programador', 'ler', 'tests/vizinho.test.mjs'), null);
+  assert.equal(d('programador', 'ler', 'vitest.config.ts'), null);
+  assert.equal(d('testador', 'ler', 'tsconfig.json'), null);
   assert.match(d('programador', 'ler', '.env'), /segredo/);
   assert.match(d('programador', 'ler', '../x.txt'), /fora de/);
   assert.match(d('programador', 'ler', 'src/cte.mjs', { linhasLidas: 1499 }), /teto/);
@@ -591,4 +594,113 @@ test('rodar: sessão que falha sem concluir não entra em loop infinito', (t) =>
   assert.equal(r.concluidas.length, 0);
   assert.equal(r.pendencias.length, 1);
   assert.match(r.pendencias[0].motivo, /sessão falhou \(código 1\)/);
+});
+
+// ---------- falsos bloqueios corrigidos ----------
+
+test('veredito: aceita variações de escrita, recusa pedido sem TASK e avisa quando falta', (t) => {
+  const p = usar(t);
+  let n = 0;
+  const julgar = (resposta, agente = 'revisor', pedido = 'TASK: T-012') => {
+    atualizar(p.raiz, (e) => { e.vereditos = {}; e.rodadas = {}; });
+    const id = `v${n++}`;
+    vincular(p.cfg, id, agente, pedir(p, agente, pedido).prompt);
+    const r = encerrar(p.cfg, id, resposta);
+    const e = lerEstado(p.raiz);
+    return [e.vereditos['T-012']?.[agente]?.veredito, e.rodadas['T-012'] || 0, r.semVeredito];
+  };
+  for (const v of ['VEREDITO: APROVADO', '**VEREDITO:** APROVADO', '## VEREDITO\nAPROVADO', 'VEREDITO FINAL: APROVADO', 'Conferi tudo. VEREDITO: **APROVADO**', 'IMPORTANTE: x\nVEREDITO: APROVADO']) assert.deepEqual(julgar(v), ['APROVADO', 0, false], v);
+  assert.deepEqual(julgar('VEREDITO: APROVADO', 'revisor', '**TASK:** T-012'), ['APROVADO', 0, false]);
+  assert.deepEqual(julgar('VEREDITO: REPROVADO'), ['REPROVADO', 1, false]);
+  assert.deepEqual(julgar('VEREDITO: REPROVADO - AMBIENTE', 'verificador'), ['REPROVADO', 0, false]);
+  for (const v of ['APROVADO', 'VEREDITO: NÃO APROVADO', 'VEREDITO: APROVADO | REPROVADO']) assert.deepEqual(julgar(v), [undefined, 0, true], v);
+  assert.match(pedir(p, 'revisor', 'Revise a T-012\nLER: src/cte.mjs').negar, /TASK: T-012/);
+  assert.ok(pedir(p, 'revisor', 'LER: src/cte.mjs').prompt);
+});
+
+test('tarefas: PADRÃO não impede, genérico e tag não são lacuna, <preencher> é', (t) => {
+  const p = usar(t);
+  const v = (de, para) => {
+    fs.writeFileSync(path.join(p.raiz, 'docs/planos/cfop.md'), TASK.replace(de, para));
+    return impeditivos(validar(p.cfg, acharTask(p.cfg, 'T-012')));
+  };
+  const estilo = 'copiar estilo de src/cte.mjs';
+  for (const x of ['como em src/', 'src/grande.mjs', 'usar System.SysUtils', 'src/**/*.mjs']) assert.deepEqual(v(estilo, x), [], x);
+  v(estilo, 'como em src/');
+  assert.equal(acharTask(p.cfg, 'T-012').leitura.some((a) => a.caminho.startsWith('src/') && !/\.mjs$/.test(a.caminho)), false);
+  const assinatura = 'export function validarCfop(cfop, ufOrig, ufDest) // string';
+  for (const x of ['f(): Promise<string>', 'Task<IReadOnlyList<Dto>> Validar()', '<CFOP>5353</CFOP>', '<Botao cor="x" />', 'const f = <TItem>(x: TItem) => x', 'valida todo item']) assert.deepEqual(v(assinatura, x), [], x);
+  for (const x of ['f(): <tipo>', '<assinatura aqui>', 'TODO', 'a definir']) assert.match(v(assinatura, x).join(), /CONTRATO ainda com lacuna/, x);
+});
+
+test('task direta: programador escreve o teste e conclui sem revisão; com risco, não', (t) => {
+  const direto = (risco) => `# x\nNIVEL: direto\n\n${TASK.replace('RISCO: fiscal', `RISCO: ${risco}`)}`;
+  const p = usar(t, { arquivos: { 'docs/planos/cfop.md': direto('baixo') }, config: { comandos: { test: 'node -e 0' } } });
+  const criarTeste = () => decidir({ cfg: p.cfg, agente: 'programador', task: acharTask(p.cfg, 'T-012'), acao: 'criar', caminho: 'tests/cfop.test.mjs' });
+  assert.equal(criarTeste(), null);
+  assert.match(pedir(p, 'programador', 'TASK: T-012').prompt, /# TASK DIRETA/);
+  rodarSuite(p.cfg);
+  fs.writeFileSync(path.join(p.raiz, 'docs/planos/cfop.md'), direto('fiscal'));
+  assert.match(criarTeste(), /não altera teste/);
+  assert.throws(() => concluir(p.cfg, 'T-012'), /sem revisão/);
+  fs.writeFileSync(path.join(p.raiz, 'docs/planos/cfop.md'), direto('baixo'));
+  assert.equal(concluir(p.cfg, 'T-012'), 'T-012 concluída');
+});
+
+test('testes: sem JUnit o relatório traz o resumo do runner; verificador recebe a cobertura mínima', (t) => {
+  const p = usar(t, { arquivos: { 's.js': 'console.log("Tests  459 passed (459)")' }, config: { comandos: { test: 'node s.js', coverage: 'npm run cov' }, coberturaMinima: 70 } });
+  const r = rodarSuite(p.cfg);
+  assert.equal(r.status, 'PASSOU');
+  assert.match(r.texto, /459 passed/);
+  assert.match(pedir(p, 'verificador', 'TASK: T-012').prompt, /COBERTURA MÍNIMA: 70%/);
+});
+
+test('suíte ao encerrar: só segura a sessão que editou', (t) => {
+  const p = usar(t, { arquivos: { 's.js': 'process.exit(1)' }, config: { comandos: { test: 'node s.js' } } });
+  const f = path.join(p.raiz, 'src/cte.mjs');
+  const antes = () => atualizar(p.raiz, (e) => { for (const m of [e.sujo, ...Object.values(e.editou)]) for (const k in m) m[k] -= 1000; });
+  registrarEdicao(p.cfg, f, 'A');
+  assert.deepEqual([precisaTestar(p.cfg, 'A'), precisaTestar(p.cfg, 'B')], [true, false]);
+  registrarEdicao(p.cfg, f, 'B');
+  antes();
+  rodarSuite(p.cfg, { sessao: 'B' });
+  // Vermelha na mão de B: B já sabe; A ainda precisa saber, uma vez. Sem pingue-pongue.
+  assert.deepEqual([precisaTestar(p.cfg, 'A'), precisaTestar(p.cfg, 'B')], [true, false]);
+  rodarSuite(p.cfg, { sessao: 'A' });
+  assert.deepEqual([precisaTestar(p.cfg, 'A'), precisaTestar(p.cfg, 'B')], [false, false]);
+  assert.throws(() => concluir(p.cfg, 'T-012'), /suíte não está verde/);
+  // Subagente com sessão própria conta para quem o chamou; edição sem dono, para qualquer uma.
+  atualizar(p.raiz, (e) => { e.agentes.sub = { sessao: 'A', inicio: Date.now() }; });
+  registrarEdicao(p.cfg, f, 'sub');
+  assert.deepEqual([precisaTestar(p.cfg, 'A'), precisaTestar(p.cfg, 'B')], [true, false]);
+  registrarEdicao(p.cfg, f);
+  assert.equal(precisaTestar(p.cfg, 'B'), true);
+});
+
+test('paralelo: worktree fica dentro do projeto, fora do git, e não suja o checkout principal', (t) => {
+  const p = usar(t, { git: true, arquivos: { '.gitignore': '.env\n', 'package.json': '{"devDependencies":{"vitest":"4"}}' } });
+  const g = (...a) => execFileSync('git', ['-C', p.raiz, ...a], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
+  g('config', 'user.name', 't'); g('config', 'user.email', 't@t');
+  g('add', '.gitignore', 'package.json'); g('commit', '-qm', 'i');
+  const wt = criar(p.cfg, 'T-012');
+  assert.equal(path.relative(p.raiz, wt), path.join('.worktrees', 'T-012'));
+  assert.doesNotMatch(g('status', '--porcelain'), /worktrees/);
+  assert.match(avisoRunner(p.cfg), /vitest/);
+  fs.writeFileSync(path.join(p.raiz, 'vitest.config.ts'), "exclude: ['.worktrees/**']");
+  assert.equal(avisoRunner(p.cfg), '');
+  registrarEdicao(lerConfig(wt), path.join(wt, 'src/cte.mjs'), 'A');
+  assert.equal(precisaTestar(p.cfg, 'A'), false);
+  assert.equal(precisaTestar(lerConfig(wt), 'A'), true);
+  const antiga = path.join(path.dirname(p.raiz), `wt-${path.basename(p.raiz)}-T-099`);
+  fs.mkdirSync(antiga);
+  t.after(() => fs.rmSync(antiga, { recursive: true, force: true }));
+  assert.equal(pastaDe(p.cfg, 'T-099'), antiga);
+});
+
+test('escopo: comando com barra normal ou invertida é o mesmo', (t) => {
+  const p = usar(t, { config: { comandos: { test: 'tests\\rodar.bat' } } });
+  const d = (comando) => decidir({ cfg: p.cfg, agente: 'programador', acao: 'shell', comando });
+  assert.equal(d('tests/rodar.bat'), null);
+  assert.equal(d('tests\\rodar.bat -v'), null);
+  assert.ok(d('tests/rodar.bat && dir'));
 });

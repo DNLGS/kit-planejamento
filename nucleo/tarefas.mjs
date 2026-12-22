@@ -15,6 +15,10 @@ const OBRIGATORIOS = ['TIPO', 'OBJ', 'ARQ', 'FAZER', 'TESTES', 'PRONTO'];
 const RISCO_ALTO = /fiscal|dinheiro|dados|seguran[cç]a/i;
 const TASK = /^###\s+(T-\d+[a-z]?)\b[\s:—–-]*(.*)$/;
 
+// Lacuna é "<preencher>". Genérico (Task<Dto>), tag XML/JSX e <T>(x) são código.
+const lacuna = (s) => /\bTODO\b/.test(s) || /a definir/i.test(s)
+  || [...s.matchAll(/(?<![\w)\]])<([^<>\n]{2,60})>(?!\()/g)].some(([, x]) => !/^\/|\/$|=/.test(x) && !s.includes(`</${x.split(/\s/)[0]}>`));
+
 function nomeCampo(cru) {
   const n = cru.replace(/\*/g, '').trim();
   const semNota = n.replace(/\s*\(escrever.*$|\s*\(opcional\)$/i, '').toLowerCase();
@@ -51,6 +55,7 @@ function lerCampos(linhas) {
 export function lerTasks(md, arquivo = '') {
   const linhas = md.split(/\r?\n/);
   const tasks = [];
+  const nivel = (md.match(/^\W*NIVEL\W+(\w+)/im)?.[1] || '').toLowerCase();
   let grupo = '';
   for (let i = 0; i < linhas.length; i++) {
     if (/^##\s/.test(linhas[i])) grupo = linhas[i].replace(/^##\s*/, '');
@@ -66,12 +71,13 @@ export function lerTasks(md, arquivo = '') {
     const campos = lerCampos(corpo);
     const caixa = corpo.find((l) => /^\s*- \[[ xX]\]/.test(l)) || '';
     tasks.push({
-      id: m[1], titulo: m[2].trim(), grupo, arquivo, linha: i + 1,
+      id: m[1], titulo: m[2].trim(), grupo, nivel, arquivo, linha: i + 1,
       antiga: corpo.some((l) => /^- \*{0,2}(Arquivos \(escopo\)|Testes TDD|Pronto quando)/i.test(l)),
       feita: /\[[xX]\]/.test(caixa),
       dep: (campos.DEP || '').match(/T-\d+[a-z]?/g) || [],
       escrita: lerLista(campos.ARQ),
-      leitura: [...lerLista(campos.LER), ...lerLista(campos.PADRAO).filter((a) => !/[*?]/.test(a.caminho)).map((a) => ({ ...a, opcional: true }))],
+      leitura: [...lerLista(campos.LER), // PADRÃO é texto livre: pasta, módulo e curinga não liberam leitura nem impedem a task.
+        ...lerLista(campos.PADRAO).filter((a) => /\.\w+$/.test(a.caminho) && !/[*?]/.test(a.caminho)).map((a) => ({ ...a, opcional: true }))],
       campos,
       texto: linhas.slice(i, fim).join('\n').trim(),
     });
@@ -117,6 +123,9 @@ export function marcarFeitas(md, ids) {
   return { md: linhas.join('\n'), marcadas };
 }
 
+// Plano direto sem risco alto: o programador escreve também o teste e não há revisão (regra do /executar).
+export const direta = (t) => t?.nivel === 'direto' && !RISCO_ALTO.test(t.campos.RISCO || '');
+
 export const sobrepoe = (a, b) => a.escrita.some((x) => b.escrita.some((y) => casa(x.caminho, y.caminho) || casa(y.caminho, x.caminho)));
 
 // Próximas executáveis: dependências prontas e sem arquivo em comum entre elas.
@@ -147,7 +156,7 @@ function manifestos(raiz) {
 export function validar(cfg, t) {
   const p = [];
   for (const c of OBRIGATORIOS) if (!(t.campos[c] || '').trim()) p.push(`falta ${c}`);
-  if (/<[^>\n]{2,60}>|\bTODO\b|a definir/i.test(`${t.campos.CONTRATO || ''} ${t.campos.PRONTO || ''} ${t.campos.LIB || ''}`)) p.push('CONTRATO, LIB ou PRONTO ainda com lacuna');
+  for (const c of ['CONTRATO', 'LIB', 'PRONTO']) if (lacuna(t.campos[c] || '')) p.push(`${c} ainda com lacuna (<preencher>, TODO ou "a definir")`);
   if (t.campos.ARQ && !t.escrita.length) p.push('ARQ sem caminho de arquivo');
 
   const criadoAntes = (caminho) => t.dep.some((d) => acharTask(cfg, d)?.escrita.some((e) => casa(e.caminho, caminho)));
@@ -156,10 +165,10 @@ export function validar(cfg, t) {
     if (/[*?]/.test(a.caminho)) p.push(`ARQ ${a.caminho}: liste os arquivos, sem curinga`);
     else if (!existe && !a.novo && !criadoAntes(a.caminho)) p.push(`ARQ ${a.caminho}: não existe; marque (novo) ou corrija`);
   }
-  for (const l of t.leitura) {
+  for (const l of t.leitura.filter((x) => !x.opcional)) {
     if (/[*?]/.test(l.caminho)) { p.push(`LER ${l.caminho}: liste os arquivos, sem curinga`); continue; }
     const abs = path.join(cfg.raiz, l.caminho);
-    if (!fs.existsSync(abs)) { if (!l.opcional && !criadoAntes(l.caminho)) p.push(`LER ${l.caminho}: não existe`); continue; }
+    if (!fs.existsSync(abs)) { if (!criadoAntes(l.caminho)) p.push(`LER ${l.caminho}: não existe`); continue; }
     if (fs.statSync(abs).isDirectory()) { p.push(`LER ${l.caminho}: é pasta; liste os arquivos`); continue; }
     const n = contarLinhas(abs);
     if (l.faixa && l.faixa[1] > n) p.push(`LER ${l.caminho}:${l.faixa.join('-')}: arquivo tem ${n} linhas`);

@@ -126,7 +126,7 @@ export function tratar(e) {
     if (!sub && acao === 'delegar' && cfg.ativo) {
       const agente = args.TypeName || args.Role || 'self';
       const prompt = String(args.Prompt || '');
-      const r = preparar({ cfg, agente, prompt, ia: 'antigravity', cli: comandoCli() });
+      const r = preparar({ cfg, agente, prompt, ia: 'antigravity', cli: comandoCli(), sessao: e.conversationId });
       if (r.negar) return negar(r.negar);
       return r.prompt === prompt ? {} : { decision: 'allow', overwrite: { Prompt: r.prompt } };
     }
@@ -150,7 +150,7 @@ export function tratar(e) {
       return {};
     }
     const f = extrairCaminho(args);
-    if (ehEdicao(call.name) && f && !e.error) depoisDeEditar(path.resolve(dirBase, f));
+    if (ehEdicao(call.name) && f && !e.error) depoisDeEditar(path.resolve(dirBase, f), e.conversationId);
     return {};
   }
 
@@ -179,8 +179,8 @@ export function tratar(e) {
     if (e.terminationReason && e.terminationReason !== 'NO_TOOL_CALL') return { decision: 'allow' };
     const estado = lerEstado(cfg.principal);
     const vivos = Object.values(estado.agentes).some((a) => !a.fim && Date.now() - a.inicio < 2 * 3600e3);
-    if (vivos || !precisaTestar(cfg)) return { decision: 'allow' };
-    const r = rodarSuite(cfg);
+    if (vivos || !precisaTestar(cfg, e.conversationId)) return { decision: 'allow' };
+    const r = rodarSuite(cfg, { sessao: e.conversationId });
     return r.status === 'FALHOU' ? { decision: 'continue', reason: `[kit] ${motivoFalha(r.texto)}` } : { decision: 'allow' };
   }
 

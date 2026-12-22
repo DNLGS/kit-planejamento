@@ -267,6 +267,47 @@ test('hook do Claude: suíte roda ao encerrar só quando precisa, e falha segura
   assert.equal(parar(), null);
 });
 
+test('hook do Claude: falha não segura outra sessão, veredito ausente é cobrado uma vez e worktree da sessão vale', (t) => {
+  const c = casa(t);
+  const p = projeto({ git: true, arquivos: { 'ok.js': 'process.exit(1)' }, config: { comandos: { test: 'node ok.js' } } });
+  t.after(p.fim);
+  c.rodar(p.raiz, 'instalar', '--ia', 'claude');
+  const h = (session_id, evento, extra) => c.hook({ cwd: p.raiz, session_id, hook_event_name: evento, ...extra });
+  h('A', 'PostToolUse', { tool_name: 'Edit', tool_input: { file_path: path.join(p.raiz, 'src/cte.mjs') } });
+  assert.equal(h('B', 'Stop'), null);
+  assert.equal(h('A', 'Stop').decision, 'block');
+  assert.equal(h('A', 'Stop'), null);
+
+  const d = h('A', 'PreToolUse', { tool_name: 'Agent', tool_input: { subagent_type: 'revisor', prompt: 'TASK: T-012' } }).hookSpecificOutput;
+  const tr = c.p('r1.jsonl');
+  fs.writeFileSync(tr, JSON.stringify({ message: { content: d.updatedInput.prompt } }));
+  const fim = (texto, extra) => h('A', 'SubagentStop', { agent_id: 'r1', agent_type: 'revisor', agent_transcript_path: tr, last_assistant_message: texto, ...extra });
+  assert.match(fim('Tudo certo.').reason, /faltou o veredito/);
+  assert.equal(fim('Tudo certo.', { stop_hook_active: true }), null);
+  assert.equal(fim('VEREDITO: APROVADO'), null);
+  assert.equal(JSON.parse(ler(path.join(p.raiz, '.kit/estado.json'))).vereditos['T-012'].revisor.veredito, 'APROVADO');
+
+  // CLAUDE_PROJECT_DIR no checkout principal, sessão numa worktree: o planejador lê e escreve na worktree.
+  const wt = path.join(p.raiz, '.claude/worktrees/x');
+  spawnSync('git', ['-C', p.raiz, 'worktree', 'add', '-q', '-b', 'x', wt]);
+  const naWt = (extra) => JSON.parse(spawnSync(process.execPath, [c.p('.kit-agentes/adaptadores/claude/hook.mjs')], { env: { ...process.env, KIT_CASA: c.dir, CLAUDE_PROJECT_DIR: p.raiz }, input: JSON.stringify({ cwd: wt, session_id: 'W', hook_event_name: 'PreToolUse', ...extra }), encoding: 'utf8' }).stdout || 'null');
+  const pl = naWt({ tool_name: 'Agent', tool_input: { subagent_type: 'planejador', prompt: 'planeje' } }).hookSpecificOutput.updatedInput.prompt;
+  const tp = c.p('p1.jsonl');
+  fs.writeFileSync(tp, JSON.stringify({ message: { content: pl } }));
+  assert.equal(naWt({ tool_name: 'Write', tool_input: { file_path: path.join(wt, 'docs/planos/novo.md'), content: 'x' }, agent_id: 'p1', agent_type: 'planejador', agent_transcript_path: tp }), null);
+});
+
+test('cli: aprendizados aprova e descarta pela mesma lista', (t) => {
+  const c = casa(t);
+  const p = projeto();
+  t.after(p.fim);
+  p.nota('Kit/Projetos/Loja/PENDENTES.md', `# Pendentes\n\n${['A', 'B', 'C', 'D'].map((x) => `## Item ${x}\nTIPO: falha\nCAUSA: causa confirmada do item ${x}\n`).join('\n')}`);
+  assert.match(c.rodar(p.raiz, 'aprendizados', 'aprovar', '1,9').tudo, /ERRO: use/);
+  const r = c.rodar(p.raiz, 'aprendizados', 'aprovar', '1,3', 'descartar', '2').tudo;
+  assert.match(r, /2 aprovado[\s\S]*1 descartado[\s\S]*Pendentes: 1[\s\S]*Item D/);
+  assert.doesNotMatch(r, /Item B/);
+});
+
 test('hook do Claude: fora de projeto com kit, só proteções gerais', (t) => {
   const c = casa(t);
   c.rodar(c.dir, 'instalar');

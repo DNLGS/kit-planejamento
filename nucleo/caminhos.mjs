@@ -11,6 +11,12 @@ export function relativo(raiz, caminho) {
   return barras(r) || '.';
 }
 
+// Worktree dentro do projeto é outro checkout: o que muda lá não conta neste.
+export function noCheckout(raiz, caminho) {
+  const r = relativo(raiz, caminho);
+  return r !== null && !/^\.(worktrees|claude\/worktrees)\//i.test(r);
+}
+
 // Windows não diferencia maiúsculas.
 const chave = (p) => (process.platform === 'win32' ? p.toLowerCase() : p);
 export const mesmo = (a, b) => chave(barras(a)) === chave(barras(b));
@@ -34,6 +40,9 @@ export const ehTeste = (rel) => PASTA_TESTE.test(barras(rel)) || NOME_TESTE.test
 
 // Dependências e scripts do projeto: pequeno, não é código, e todo agente precisa às vezes.
 export const ehManifesto = (rel) => /(^|\/)(package\.json|requirements[\w-]*\.txt|pyproject\.toml|go\.mod|pom\.xml|build\.gradle(\.kts)?|Directory\.Packages\.props|[^/]+\.(csproj|dproj))$/i.test(barras(rel));
+
+// Config do runner e do compilador: pequena, e sem ela o agente não sabe como o teste é achado.
+export const ehConfigDeTeste = (rel) => /(^|\/)((vite|vitest|jest|playwright|cypress|karma|babel)\.config\.\w+|tsconfig[\w.-]*\.json|\.mocharc(\.\w+)?|pytest\.ini|tox\.ini|setup\.cfg|conftest\.py|phpunit\.xml(\.dist)?|Directory\.Build\.(props|targets)|[\w.-]+\.runsettings)$/i.test(barras(rel));
 
 const DOCUMENTO = /\.(md|mdx|pdf|docx?|odt|rtf|pptx?|xlsx?)$/i;
 export const ehDocumento = (rel, docsDir) => DOCUMENTO.test(rel) || casa(docsDir, rel);

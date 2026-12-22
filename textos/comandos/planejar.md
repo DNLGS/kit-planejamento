@@ -25,11 +25,7 @@ PEDIDO: $ARGUMENTS
 
 Escolha o nível e siga, sem esperar resposta. Registre: `NIVEL: <x> — <motivo>. Alternativa: <y>, se <condição>.`
 
-## AUTONOMIA (detalhe da regra Autonomia)
-- Dúvida, pendência ou escolha entre opções: decida pela melhor (padrão do projeto > mais simples > mais reversível), anote em DECISOES com o motivo e siga. Não pergunte.
-- Pergunte só se for CRÍTICO: ação irreversível ou destrutiva (apagar dados, migração sem volta) · dinheiro, dado real de produção ou segurança em que o palpite errado causa dano · pedido ambíguo cujas leituras geram planos incompatíveis e nada no projeto desempata. Uma pergunta, com recomendação.
-- Commits e comentários de código: decida você, sem pedir. Commit segue as regras do `/executar` (git status, stage por caminho explícito, testes antes, sem push). Comente só o porquê não óbvio.
-- Faltou informação não crítica: assuma o mais provável, marque `ASSUMIDO:` na task e no resumo final.
+Decisão tomada pela regra Autonomia → anote em DECISOES com o motivo. Faltou informação não crítica → assuma o mais provável e marque `ASSUMIDO:` na task e no resumo final.
 
 ## 3. PESQUISAR (você, não o planejador)
 Só o que o Obsidian não respondeu. Para cada lib ou serviço: já está no projeto? Versão? Assinatura exata, exemplo mínimo, limite, link oficial.

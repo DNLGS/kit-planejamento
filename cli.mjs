@@ -15,7 +15,7 @@ import { acharMarkitdown, converter, limparConvertidos } from './nucleo/converte
 import { conferir, doKit } from './nucleo/despacho.mjs';
 import { atualizar, garantirPasta } from './nucleo/estado.mjs';
 import { definirVault, gravarNota, listarNotas, pastas, semFrente, vault } from './nucleo/obsidian.mjs';
-import { criar, descartar, integrar, ver } from './nucleo/paralelo.mjs';
+import { avisoRunner, criar, descartar, integrar, ver } from './nucleo/paralelo.mjs';
 import { lerPendencias, registrarPendencia, removerPendencia, rodarFila } from './nucleo/rodar.mjs';
 import { acharTask, impeditivos, listarTasks, prontas, validar } from './nucleo/tarefas.mjs';
 import { rodarSuite } from './nucleo/testes.mjs';
@@ -24,6 +24,8 @@ const [cmd = 'ajuda', ...resto] = process.argv.slice(2);
 const op = (nome) => resto.includes(`--${nome}`);
 const valorDe = (nome) => { const i = resto.indexOf(`--${nome}`); return i < 0 ? '' : resto[i + 1] || ''; };
 const args = resto.filter((a, i) => !a.startsWith('--') && !['--forcar', '--ia', '--modelo', '--limite', '--fonte', '--projeto'].includes(resto[i - 1]));
+// Quem chamou, para a suíte e a edição contarem para a sessão certa.
+const sessao = process.env.KIT_SESSAO || process.env.CLAUDE_CODE_SESSION_ID;
 const dizer = (t) => process.stdout.write(`${t}\n`);
 const listar = (passos, simular) => dizer(`${simular ? 'SIMULAÇÃO, nada foi alterado\n' : ''}${passos.length ? passos.join('\n') : 'nada a mudar'}`);
 
@@ -69,7 +71,7 @@ const COMANDOS = {
   },
 
   testar() {
-    const r = rodarSuite(projeto());
+    const r = rodarSuite(projeto(), { sessao });
     dizer(r.texto);
     if (!['PASSOU', 'INCOMPLETO'].includes(r.status)) process.exitCode = 1;
   },
@@ -88,18 +90,22 @@ const COMANDOS = {
     const f = { criar, ver, integrar, descartar }[args[0]];
     if (!f) throw new Error('use: worktree criar|ver|integrar|descartar T-012');
     if (args[0] === 'descartar' && !op('sim')) throw new Error('descartar apaga o trabalho da worktree. Com OK do usuário, repita com --sim');
-    dizer(args[0] === 'integrar' ? integrar(c, id(args[1]), { forcar: valorDe('forcar') }) : f(c, id(args[1])));
+    dizer(args[0] === 'integrar' ? integrar(c, id(args[1]), { forcar: valorDe('forcar'), sessao }) : f(c, id(args[1])));
+    const aviso = args[0] === 'criar' && avisoRunner(c);
+    if (aviso) dizer(aviso);
   },
 
   aprendizados() {
     const c = projeto();
     const v = vault(c);
     if (v.erro) throw new Error(v.erro);
-    const [acao, quais] = args;
-    if (acao) {
-      if (!['aprovar', 'descartar'].includes(acao) || !quais) throw new Error('use: aprendizados aprovar|descartar 1,3 (ou todos)');
-      const n = resolverPendentes(c, quais === 'todos' ? 'todos' : quais.split(',').map(Number), { descartar: acao === 'descartar' });
-      dizer(`${n} ${acao === 'aprovar' ? 'aprovado(s): passam a ser usados' : 'descartado(s)'}`);
+    if (args.length) {
+      // Os números valem para a lista de antes: "aprovar 1,3 descartar 2" não muda de item no meio.
+      const antes = lerPendentes(c);
+      const passos = [];
+      for (let i = 0; i < args.length; i += 2) passos.push([args[i], args[i + 1] === 'todos' ? 'todos' : String(args[i + 1] || '').split(',').map((n) => antes[n - 1])]);
+      if (passos.some(([acao, itens]) => !['aprovar', 'descartar'].includes(acao) || itens.includes(undefined))) throw new Error('use: aprendizados aprovar 1,3 descartar 2 (números da lista atual, ou todos)');
+      for (const [acao, itens] of passos) dizer(`${resolverPendentes(c, itens, { descartar: acao === 'descartar' })} ${acao === 'aprovar' ? 'aprovado(s): passam a ser usados' : 'descartado(s)'}`);
     }
     const p = lerPendentes(c);
     dizer(`Fila: ${lerFila(c.principal).length} · Pendentes: ${p.length}${p.map((s, i) => `\n\n[${i + 1}] ${s.replace(/^## /, '')}`).join('')}`);

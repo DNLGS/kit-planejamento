@@ -83,7 +83,8 @@ Sem ele o resto funciona igual. PDF digitalizado (só imagem) não tem texto par
 - Agentes e comandos na pasta global da IA (`~/.claude` ou `~/.config/opencode`) e, no Claude Code, hooks no `settings.json`. O resto do `settings.json` fica como está.
 - Arquivo seu com o mesmo nome é trocado, com cópia em `~/.kit-agentes/backup/`. Desinstalar não devolve essa cópia: restaure à mão.
 - **Em todos os projetos**, mesmo sem `/iniciar`: a IA não roda comando destrutivo (`rm -rf`, `git push --force`, `git reset --hard`, `git add .`...), não lê inteiro arquivo acima de 30 KB e, no Claude Code, não abre arquivo de segredo (`.env`, `.pfx`, chaves).
-- **Em projeto com kit**: a suíte de testes roda quando a IA encerra a resposta depois de editar código. Para desligar: `"testarAoEncerrar": false` no `.kit/config.json`.
+- **Em projeto com kit**: a suíte de testes roda quando a IA encerra a resposta depois de editar código. Com várias sessões no mesmo projeto, só a que editou é avisada da falha. Para desligar: `"testarAoEncerrar": false` no `.kit/config.json`.
+- Tasks em paralelo usam worktrees em `.worktrees/`, dentro do projeto e ignoradas pelo git só neste clone. Com Vitest ou Jest, exclua essa pasta na config de teste.
 - `/kit-executar` faz commit local assim que pronto, sem pedir OK (no modo paralelo, um por task). Push, só se você pedir.
 
 ## Uso fora do chat

@@ -15,7 +15,12 @@ import { acharTask, impeditivos, validar } from './tarefas.mjs';
 
 const DIA = 24 * 3600e3;
 const MARCA = /\[kit:([0-9a-f]{8})\]/;
-const campo = (texto, nome) => texto.match(new RegExp(`^\\s*${nome}:[ \\t]*(.+)$`, 'm'))?.[1].trim();
+// Aceita "TASK: x", "- TASK: x" e "**TASK:** x".
+const campo = (texto, nome) => texto.match(new RegExp(`^[\\s>*_-]*${nome}[*_]*:[*_]*[ \\t]*(.+)$`, 'm'))?.[1].trim();
+// A palavra pode vir com "FINAL", em negrito ou no meio da linha. O modelo copiado sem escolher ("APROVADO | REPROVADO") não vale.
+const NOME_VEREDITO = 'VEREDITO(?:[ \\t]+(?:FINAL|GERAL))?';
+const VEREDITO = new RegExp(`(?:^\\W*${NOME_VEREDITO}\\W+|\\b${NOME_VEREDITO}\\**:\\W*)(APROVADO|REPROVADO)\\b(?!\\s*\\|\\s*REPROVADO)(\\W+AMBIENTE\\b)?`, 'gim');
+const SEM_DONO = '?';
 
 export const doKit = (agente) => Object.keys(PERFIS).some((p) => agente === p || String(agente).startsWith(`${p}-`));
 
@@ -34,7 +39,7 @@ function alterados(raiz) {
 }
 
 // Valida e completa o pedido feito a um subagente. Devolve { prompt } ou { negar: motivo }.
-export function preparar({ cfg, agente, prompt, ia, cli }) {
+export function preparar({ cfg, agente, prompt, ia, cli, sessao }) {
   const texto = String(prompt || '');
   if (!doKit(agente) && !proprio(cfg, agente)) {
     return cfg.agentesLiberados.includes(agente) ? { prompt: texto }
@@ -46,6 +51,11 @@ export function preparar({ cfg, agente, prompt, ia, cli }) {
   const task = id ? acharTask(cfg, id) : null;
   if (id && !task) return { negar: `${id} não existe em ${cfg.docsDir}/` };
   if (!task && ['teste', 'codigo'].includes(perfil.escreve)) return { negar: `${perfil.base} só trabalha com task. Comece o pedido com "TASK: T-xxx" (crie a task antes, mesmo em correção pequena)` };
+
+  if (!task && perfil.base === 'revisor') {
+    const citada = (texto.match(/\bT-\d+[a-z]?\b/g) || []).find((x) => acharTask(cfg, x)?.feita === false);
+    if (citada) return { negar: `o pedido cita ${citada} sem o campo TASK, e o veredito não seria gravado. Comece com "TASK: ${citada}"; se não é revisão de task, tire o ID do texto` };
+  }
 
   const estado = lerEstado(cfg.principal);
   if (task && ['teste', 'codigo'].includes(perfil.escreve)) {
@@ -70,7 +80,7 @@ export function preparar({ cfg, agente, prompt, ia, cli }) {
   let liberados = lerLista(campo(texto, 'LER'));
   if (perfil.base === 'revisor' && !task && !liberados.length) liberados = alterados(worktree || cfg.raiz);
   const despacho = {
-    id: randomBytes(4).toString('hex'), agente, ia, task: id || null, worktree: worktree || null, liberados,
+    id: randomBytes(4).toString('hex'), agente, ia, sessao: sessao || null, task: id || null, worktree: worktree || null, liberados,
     escreve: ['teste', 'codigo'].includes(perfil.escreve), quando: Date.now(),
   };
   const pacote = montar({ cfg, agente, task, worktree, liberados, cli, nivel: campo(texto, 'NIVEL') });
@@ -122,11 +132,14 @@ export function encerrar(cfg, agenteId, resposta) {
   const base = perfilDe(v.agente).base;
   const itens = base === 'escriba' ? [] : colher(texto);
   if (itens.length) enfileirar(cfg.principal, itens, { task: v.task, agente: v.agente, data: new Date().toISOString().slice(0, 10) });
-  const veredito = ['revisor', 'verificador'].includes(base) ? texto.match(/^\W*VEREDITO\W+(APROVADO|REPROVADO)/im)?.[1].toUpperCase() : null;
+  const julga = ['revisor', 'verificador'].includes(base);
+  const achado = julga ? [...texto.matchAll(VEREDITO)].at(-1) : null;
+  const veredito = achado?.[1].toUpperCase() || null;
   atualizar(cfg.principal, (e) => {
     const a = e.agentes[agenteId];
     if (!a) return;
-    const reprovadoAgora = veredito === 'REPROVADO' && !a.contado;
+    // Falha de ambiente (banco, porta, variável) impede concluir, mas não é rodada do programador.
+    const reprovadoAgora = veredito === 'REPROVADO' && !achado[2] && !a.contado;
     a.fim = Date.now();
     if (!v.task || !veredito) return;
     (e.vereditos[v.task] ||= {})[base] = { veredito, quando: Date.now() };
@@ -142,7 +155,18 @@ export function encerrar(cfg, agenteId, resposta) {
     if (novos.length) anotarPendentes(cfg, novos);
     if (novos.length || /^\W*PENDENTES\W+0\b/m.test(texto)) concluirFila(cfg.principal);
   }
-  return { anotados: itens.length, veredito };
+  return { anotados: itens.length, veredito, semVeredito: julga && !veredito };
 }
 
-export const registrarEdicao = (cfg, caminho) => atualizar(cfg.principal, (e) => { e.sujo[barras(caminho)] = Date.now(); });
+// "sujo" vale para todas as sessões (concluir); "editou" diz de quem é a edição, para a suíte só segurar quem mexeu.
+export const registrarEdicao = (cfg, caminho, sessao) => atualizar(cfg.principal, (e) => {
+  const agora = Date.now();
+  // Subagente com sessão própria (OpenCode, Antigravity): a edição é de quem o chamou.
+  const dona = e.agentes[sessao]?.sessao || sessao || SEM_DONO;
+  e.sujo[barras(caminho)] = agora;
+  (e.editou[dona] ||= {})[barras(caminho)] = agora;
+  for (const [s, arquivos] of Object.entries(e.editou)) if (Object.values(arquivos).every((q) => agora - q > DIA)) delete e.editou[s];
+});
+
+// Edições que a sessão responde: as dela e as sem dono conhecido.
+export const edicoesDe = (e, sessao) => [...new Set([SEM_DONO, sessao || SEM_DONO])].map((s) => e.editou[s] || {});

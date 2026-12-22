@@ -180,10 +180,10 @@ function aprovar(cfg, lista) {
   return novos.length;
 }
 
-// quais: números (1 = primeiro) ou "todos". O resto continua pendente, ou some se descartar = true.
+// quais: números (1 = primeiro), o texto dos próprios itens ou "todos". O resto continua pendente, ou some se descartar = true.
 export function resolverPendentes(cfg, quais, { descartar = false } = {}) {
   const todos = lerPendentes(cfg);
-  const escolhidos = quais === 'todos' ? todos : todos.filter((_, i) => quais.includes(i + 1));
+  const escolhidos = quais === 'todos' ? todos : todos.filter((s, i) => quais.includes(i + 1) || quais.includes(s));
   if (!escolhidos.length) return 0;
   if (!descartar) aprovar(cfg, escolhidos);
   gravarPendentes(cfg, todos.filter((s) => !escolhidos.includes(s)));

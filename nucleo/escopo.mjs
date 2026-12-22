@@ -1,8 +1,9 @@
 // Decide se um subagente pode fazer uma ação. Devolve null (pode) ou o motivo do bloqueio.
 import fs from 'node:fs';
 import path from 'node:path';
-import { barras, casa, contarLinhas, ehDocumento, ehManifesto, ehTeste, mesmo, relativo } from './caminhos.mjs';
+import { barras, casa, contarLinhas, ehConfigDeTeste, ehDocumento, ehManifesto, ehTeste, mesmo, relativo } from './caminhos.mjs';
 import { ehSegredo, perigo } from './seguranca.mjs';
+import { direta } from './tarefas.mjs';
 
 // le: task (ARQ+LER) | projeto (código) | docs · escreve: teste | codigo | docs | null · shell: comandos do config
 export const PERFIS = {
@@ -49,8 +50,8 @@ function ler(ctx, perfil) {
 function conferirLeitura(ctx, perfil, rel, abs, regras) {
   const { cfg } = ctx;
   const emDocs = casa(cfg.docsDir, rel);
-  // Manifesto serve a todos; teste pronto serve de exemplo ao testador.
-  const livre = ehManifesto(rel) || (perfil.escreve === 'teste' && ehTeste(rel));
+  // Manifesto e config de teste servem a todos; teste pronto serve de exemplo e mostra quem usa o que muda.
+  const livre = ehManifesto(rel) || ehConfigDeTeste(rel) || (perfil.le === 'task' && ehTeste(rel));
   if (!regras.length && !livre) {
     if (casa(`${cfg.docsDir}/arquivo`, rel)) return `${rel}: arquivo morto. ${FALTA}`;
     if (perfil.le === 'task') return `${rel}: fora do escopo da task ${ctx.task?.id || '(nenhuma informada)'}. ${FALTA}`;
@@ -90,7 +91,7 @@ function escrever(ctx, perfil) {
   if (!alvo) return `${rel}: fora de ARQ da ${task.id}. ${FALTA}`;
   const teste = mesmo(alvo.caminho, rel) ? alvo.teste : ehTeste(rel);
   if (perfil.escreve === 'teste' && !teste) return `${rel}: testador só escreve teste. Código é com o programador`;
-  if (perfil.escreve === 'codigo' && teste) return `${rel}: programador não altera teste. Teste errado? Devolva: FALTA: ${rel} — <por que está errado>`;
+  if (perfil.escreve === 'codigo' && teste && !direta(task)) return `${rel}: programador não altera teste. Teste errado? Devolva: FALTA: ${rel} — <por que está errado>`;
   if (ctx.acao === 'criar' && fs.existsSync(abs) && fs.statSync(abs).size > 0) return `${rel} já existe: altere com Edit, não reescreva o arquivo inteiro`;
   return null;
 }
@@ -116,7 +117,9 @@ function rodar(ctx, perfil) {
     if (mesmo(path.resolve(destino), path.resolve(ctx.worktree || ctx.cfg.raiz))) cmd = cmd.slice(cd[0].length);
   }
   const lista = Object.values(comandosDe(perfil, ctx));
-  if (lista.some((c) => cmd === c || (cmd.startsWith(`${c} `) && !META.test(cmd.slice(c.length))))) return null;
+  // "tests\\rodar.bat" e "tests/rodar.bat" são o mesmo comando.
+  cmd = barras(cmd);
+  if (lista.map(barras).some((c) => cmd === c || (cmd.startsWith(`${c} `) && !META.test(cmd.slice(c.length))))) return null;
   return `${perfil.base} só roda, um por vez e sem juntar com outro: ${lista.join(' | ') || 'nada (nenhum comando em .kit/config.json)'}. Para ler arquivo use a ferramenta de leitura`;
 }
 

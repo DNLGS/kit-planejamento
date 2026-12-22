@@ -4,9 +4,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { resumo } from './andamento.mjs';
 import { buscar, carregar, formatar } from './aprendizados.mjs';
-import { contarLinhas, ehDocumento, relativo } from './caminhos.mjs';
+import { contarLinhas, ehDocumento, noCheckout, relativo } from './caminhos.mjs';
 import { lerConfig } from './config.mjs';
-import { conferir, registrarEdicao } from './despacho.mjs';
+import { conferir, edicoesDe, registrarEdicao } from './despacho.mjs';
 import { lerEstado } from './estado.mjs';
 import { comandoTocaSegredo, ehSegredo, perigo } from './seguranca.mjs';
 
@@ -38,7 +38,7 @@ export function antes(a) {
 }
 
 // Depois de editar: marca que falta testar e formata. Devolve um aviso para o agente, se houver.
-export function depoisDeEditar(caminho) {
+export function depoisDeEditar(caminho, sessao) {
   const cfg = lerConfig(path.dirname(caminho));
   const rel = cfg.ativo ? relativo(cfg.raiz, caminho) : null;
   if (rel === null || /^\.(kit|claude|opencode|agents)\//.test(rel)) return null;
@@ -46,7 +46,7 @@ export function depoisDeEditar(caminho) {
     const n = /\.md$/i.test(rel) ? contarLinhas(caminho) : 0;
     return n > MD_MAX ? `${rel} tem ${n} linhas (máximo ${MD_MAX}). Divida: índice curto neste arquivo e partes em subpasta de mesmo nome. Sem perder conteúdo` : null;
   }
-  registrarEdicao(cfg, caminho);
+  registrarEdicao(cfg, caminho, sessao);
   const { format } = cfg.comandos;
   if (!format) return null;
   const alvo = `"${rel}"`;
@@ -66,11 +66,13 @@ export function aoPedir(cfg, texto) {
   return a.length ? `# DO OBSIDIAN (já registrado; não repita o que está em falha)\n${formatar(a)}` : '';
 }
 
-// Há código editado neste checkout depois da última suíte?
-export function precisaTestar(cfg) {
+// Esta sessão editou código neste checkout e a suíte ainda não o conferiu? Edição de outra sessão é com ela.
+export function precisaTestar(cfg, sessao) {
   if (!cfg.ativo || !cfg.testarAoEncerrar || !(cfg.comandos.test || cfg.comandos.testReport)) return false;
   const e = lerEstado(cfg.principal);
-  return Object.entries(e.sujo).some(([f, q]) => q >= (e.testes?.inicio || 0) && relativo(cfg.raiz, f) !== null);
+  // Vermelha na mão de outra sessão não prova nada sobre esta: roda uma vez aqui também.
+  const vermelhaDeOutra = e.testes?.status === 'FALHOU' && e.testes.sessao && e.testes.sessao !== sessao;
+  return edicoesDe(e, sessao).flatMap(Object.entries).some(([f, q]) => (vermelhaDeOutra || q >= (e.testes?.inicio || 0)) && noCheckout(cfg.raiz, f));
 }
 
-export const motivoFalha = (texto) => `A suíte falhou depois das últimas edições. Corrija a causa (não altere o teste para passar) ou explique ao usuário por que fica assim.\n\n${texto.slice(0, 4000)}`;
+export const motivoFalha = (texto) => `A suíte falhou depois das últimas edições. Falha ligada ao que esta sessão mudou → corrija a causa, sem alterar o teste para passar. Falha só em arquivo de outra sessão ou de ambiente → não mexa: diga em 1 linha e encerre.\n\n${texto.slice(0, 4000)}`;

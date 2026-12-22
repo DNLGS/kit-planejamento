@@ -123,6 +123,7 @@ export function executarSessaoCli({ ia, prompt, cwd, modelo = '' }) {
   const env = { ...process.env };
   delete env.CLAUDECODE;
   delete env.CLAUDE_CODE_ENTRYPOINT;
+  delete env.CLAUDE_CODE_SESSION_ID;
   delete env.ANTIGRAVITY_CONVERSATION_ID;
   const win = process.platform === 'win32';
 

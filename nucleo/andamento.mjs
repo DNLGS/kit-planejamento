@@ -2,11 +2,11 @@
 import fs from 'node:fs';
 import { lerFila, lerPendentes, porMigrar } from './aprendizados.mjs';
 import { candidatos } from './arquivo.mjs';
-import { mesmo, relativo } from './caminhos.mjs';
+import { mesmo, noCheckout } from './caminhos.mjs';
 import { atualizar, lerEstado } from './estado.mjs';
 import { vault } from './obsidian.mjs';
 import { lerPendencias } from './rodar.mjs';
-import { acharTask, listarTasks, marcarFeitas, prontas } from './tarefas.mjs';
+import { acharTask, direta, listarTasks, marcarFeitas, prontas } from './tarefas.mjs';
 
 export function resumo(cfg, { curto = false } = {}) {
   const t = listarTasks(cfg);
@@ -38,7 +38,7 @@ export function resumo(cfg, { curto = false } = {}) {
   const crit = lerPendencias(cfg.principal);
   if (crit.length) l.push(`Decisões críticas pendentes: ${crit.map((x) => x.id).join(', ')} (kit pendencias)`);
   if (!curto) {
-    if (e.testes) l.push(`Última suíte: ${e.testes.status} em ${new Date(e.testes.inicio).toLocaleString('pt-BR')}${Object.entries(e.sujo).some(([f, q]) => q >= e.testes.inicio && relativo(cfg.raiz, f) !== null) ? ' (há edição depois dela)' : ''}`);
+    if (e.testes) l.push(`Última suíte: ${e.testes.status} em ${new Date(e.testes.inicio).toLocaleString('pt-BR')}${Object.entries(e.sujo).some(([f, q]) => q >= e.testes.inicio && noCheckout(cfg.raiz, f)) ? ' (há edição depois dela)' : ''}`);
     const arq = candidatos(cfg).filter((c) => !c.pendentes.length);
     if (arq.length) l.push(`Prontos para arquivar: ${arq.map((c) => c.nome).join(', ')}`);
   }
@@ -55,11 +55,11 @@ export function concluir(cfg, id, { forcar = '' } = {}) {
   if (cfg.comandos.test) {
     if (!['PASSOU', 'INCOMPLETO'].includes(e.testes?.status)) faltas.push(`suíte não está verde (${e.testes?.status || 'não rodou'})`);
     else if (!mesmo(e.testes.raiz, cfg.raiz)) faltas.push(`suíte verde foi em ${e.testes.raiz}; rode aqui, já com tudo integrado`);
-    else if (Object.entries(e.sujo).some(([f, q]) => q >= e.testes.inicio && relativo(cfg.raiz, f) !== null)) faltas.push('houve edição depois da última suíte');
+    else if (Object.entries(e.sujo).some(([f, q]) => q >= e.testes.inicio && noCheckout(cfg.raiz, f))) faltas.push('houve edição depois da última suíte');
   }
   const ruim = Object.entries(e.vereditos[id] || {}).find(([, v]) => v.veredito === 'REPROVADO');
-  if (ruim) faltas.push(`${ruim[0]} reprovou`);
-  if (!e.vereditos[id]?.revisor) faltas.push('sem revisão');
+  if (ruim) faltas.push(`${ruim[0]} reprovou (resolva e delegue a ele de novo com "TASK: ${id}")`);
+  if (!e.vereditos[id]?.revisor && !direta(t)) faltas.push('sem revisão');
   if (faltas.length && !forcar) throw new Error(`${id} não concluída: ${faltas.join('; ')}. Com OK do usuário: --forcar "<motivo>"`);
   const { md, marcadas } = marcarFeitas(fs.readFileSync(t.arquivo, 'utf8'), [id]);
   if (!marcadas.length) throw new Error(`${id}: falta a linha "- [ ] Concluída" na task`);

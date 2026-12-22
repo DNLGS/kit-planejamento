@@ -50,7 +50,7 @@ export default Plugin.define({
         sub ||= Boolean(await paiDe(e.sessionID))
         const acao = ACAO[e.tool] || "mcp"
         if (!sub && acao === "delegar" && cfg.ativo) {
-          const r = preparar({ cfg, agente: i.agent, prompt: i.prompt, ia: "opencode", cli: comandoCli() })
+          const r = preparar({ cfg, agente: i.agent, prompt: i.prompt, ia: "opencode", cli: comandoCli(), sessao: e.sessionID })
           if (r.negar) motivo = r.negar
           else i.prompt = r.prompt
         } else {
@@ -73,7 +73,7 @@ export default Plugin.define({
       if (!["edit", "write", "patch"].includes(e.tool) || e.status !== "completed") return
       try {
         const alvo = e.input?.path || e.input?.filePath
-        const aviso = alvo && ev.depoisDeEditar(path.resolve(ctx.location.directory, alvo))
+        const aviso = alvo && ev.depoisDeEditar(path.resolve(ctx.location.directory, alvo), e.sessionID)
         if (aviso) e.result = { ...e.result, content: [...(Array.isArray(e.result?.content) ? e.result.content : []), { type: "text", text: `[kit] ${aviso}` }] }
       } catch (erro) {
         registrar("execute.after", erro)
@@ -100,8 +100,8 @@ export default Plugin.define({
     })
 
     // A suíte roda em processo separado para não travar o servidor do OpenCode.
-    const rodarSuite = (raiz: string) => new Promise<{ codigo: number; texto: string }>((ok) => {
-      const p = spawn("node", [path.join(CASA, "cli.mjs"), "testar"], { cwd: raiz, windowsHide: true })
+    const rodarSuite = (raiz: string, sessao: string) => new Promise<{ codigo: number; texto: string }>((ok) => {
+      const p = spawn("node", [path.join(CASA, "cli.mjs"), "testar"], { cwd: raiz, windowsHide: true, env: { ...process.env, KIT_SESSAO: sessao } })
       let texto = ""
       p.stdout.on("data", (d) => (texto += d))
       p.stderr.on("data", (d) => (texto += d))
@@ -124,10 +124,10 @@ export default Plugin.define({
       if ((await paiDe(sessionID)) || ocupadas.has(sessionID)) return
       // Com agente trabalhando em segundo plano o teste ainda pode estar vermelho de propósito.
       const vivos = Object.values(estado.agentes).some((a: any) => !a.fim && Date.now() - a.inicio < 2 * 3600e3)
-      if (vivos || !ev.precisaTestar(cfg)) return
+      if (vivos || !ev.precisaTestar(cfg, sessionID)) return
       ocupadas.add(sessionID)
       try {
-        const s = await rodarSuite(cfg.raiz)
+        const s = await rodarSuite(cfg.raiz, sessionID)
         if (s.codigo === 0) await ctx.session.synthetic({ sessionID, text: "[kit] Testes: PASSOU", resume: false })
         else await ctx.session.prompt({ sessionID, text: `[kit] ${ev.motivoFalha(s.texto)}`, delivery: "queue" })
       } finally {

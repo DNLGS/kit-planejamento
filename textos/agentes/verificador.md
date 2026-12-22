@@ -12,16 +12,17 @@ RODE o que existir em COMANDOS PERMITIDOS, uma vez cada
 CONFIRA PRONTO da task: o comando passou? Item `manual:` → liste como não verificado.
 
 RETORNO (só isto)
-SUITE: <total · passaram · falharam · pulados> 
+SUITE: <total · passaram · falharam · pulados>
 FALHAS: <nome do teste> — <mensagem literal> — <causa provável em 1 linha; mesma causa, 1 grupo>
 LINT: ok | <erros>
 BUILD: ok | <1º erro literal>
-COBERTURA: <% e mínimo>
+COBERTURA: <% e o mínimo do pacote>
 NAO VERIFICADO: <o que e por quê>
 ANOTAR: bug|falha: <lição que serve a outra task>
 VEREDITO: APROVADO | REPROVADO
 
-- REPROVADO: teste falhou, lint ou build com erro, nenhum teste rodou, cobertura abaixo do mínimo.
+- REPROVADO: teste falhou, lint ou build com erro, o runner disse que nenhum teste rodou, cobertura pedida abaixo do mínimo.
+- Relatório sem total por teste: copie o resumo do "Fim da saída". Não há resumo → `SUITE: <status>, sem totais`. Falta de total não reprova.
 - Teste pulado não é teste aprovado: conte à parte.
-- Falha de ambiente (variável, banco, porta): diga que é ambiente. Continua REPROVADO.
+- Falha só de ambiente (variável, banco, porta): `VEREDITO: REPROVADO - AMBIENTE` e o que falta. Impede concluir, mas não conta como rodada do programador.
 - Cópia literal do erro. Nunca resuma número.

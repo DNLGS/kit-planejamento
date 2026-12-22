@@ -23,10 +23,11 @@ SAÍDA: arquivos em `docsDir`, no modelo anexado.
 - NUNCA: mudar emitir() (AR-01)
 - PRONTO: `npm test` verde
 ```
-- ARQ: tudo que pode ser alterado. Caminho exato, sem curinga. `(novo)`, `(teste)`, `(novo, teste)`. Arquivo existente que precisa mudar também entra.
+- ARQ: tudo que pode ser alterado. Caminho exato, sem curinga. Arquivo que ainda não existe leva `(novo)`, inclusive o de teste: `(novo, teste)`. Arquivo existente que precisa mudar também entra.
 - LER: só leitura. Mais de 300 linhas → com faixa `arquivo:ini-fim`.
 - LIB: `nenhuma`, `(já no projeto)` ou `(instalar)`. Assinatura conferida no DOSSIE; não invente.
-- CONTRATO: assinatura, schema ou JSON reais. Sem lacuna.
+- CONTRATO: assinatura, schema ou JSON reais. Genérico (`Task<Dto>`) e tag XML podem; `<preencher>`, TODO e "a definir" não.
+- PADRÃO: arquivo que serve de exemplo, com faixa se for grande. Módulo ou pasta pode ser citado, mas não libera leitura: o que o agente precisa abrir vai em LER.
 - FAZER: passos que não deixam escolha ao programador.
 - TESTES: entrada → saída. RISCO fiscal, dinheiro, dados ou segurança: sucesso, erro e borda.
 - PRONTO: comando que prova. Tela: `manual: <passo e resultado>`.

@@ -1,6 +1,7 @@
 // Claude Code: um único hook para todos os eventos. Traduz a entrada, chama o núcleo e responde no formato do Claude.
 import fs from 'node:fs';
 import path from 'node:path';
+import { mesmo } from '../../nucleo/caminhos.mjs';
 import { lerConfig } from '../../nucleo/config.mjs';
 import { encerrar, preparar, vincular } from '../../nucleo/despacho.mjs';
 import { garantirPasta, lerEstado } from '../../nucleo/estado.mjs';
@@ -33,7 +34,9 @@ function achar(cfg, e) {
 export function tratar(e) {
   const evento = e.hook_event_name;
   let cfg = lerConfig(process.env.CLAUDE_PROJECT_DIR || e.cwd);
-  if (!cfg.ativo) cfg = lerConfig(e.cwd);
+  const aqui = lerConfig(e.cwd);
+  // Sessão aberta numa worktree do projeto trabalha nela. A de task (.worktrees/) é só do subagente.
+  if (!cfg.ativo || (aqui.ativo && mesmo(aqui.principal, cfg.principal) && /[\\/]\.claude[\\/]worktrees[\\/]/.test(aqui.raiz))) cfg = aqui;
   const saida = (o) => ({ hookSpecificOutput: { hookEventName: evento, ...o } });
   const t = e.tool_input || {};
 
@@ -42,7 +45,7 @@ export function tratar(e) {
     const sub = Boolean(e.agent_id);
     const negar = (m) => saida({ permissionDecision: 'deny', permissionDecisionReason: `[kit] ${m}` });
     if (!sub && acao === 'delegar' && cfg.ativo) {
-      const r = preparar({ cfg, agente: t.subagent_type || 'general-purpose', prompt: t.prompt, ia: 'claude', cli: comandoCli() });
+      const r = preparar({ cfg, agente: t.subagent_type || 'general-purpose', prompt: t.prompt, ia: 'claude', cli: comandoCli(), sessao: e.session_id });
       return r.negar ? negar(r.negar) : r.prompt === t.prompt ? null : saida({ permissionDecision: 'allow', updatedInput: { ...t, prompt: r.prompt } });
     }
     const v = sub && cfg.ativo ? achar(cfg, e) : null;
@@ -53,7 +56,7 @@ export function tratar(e) {
       caminho: caminho ? path.resolve(e.cwd || '.', caminho) : undefined,
     });
     if (m) return negar(m);
-    // A worktree fica ao lado do projeto, fora da pasta que a sessão pode acessar. O que o kit já conferiu ali dentro passa.
+    // O que o kit já conferiu dentro da worktree da task passa sem pedir permissão.
     const naWorktree = v?.worktree && ['ler', 'buscar', 'listar', 'editar', 'criar', 'shell'].includes(acao);
     return naWorktree ? saida({ permissionDecision: 'allow', permissionDecisionReason: `[kit] dentro da worktree de ${v.task}` }) : null;
   }
@@ -61,15 +64,15 @@ export function tratar(e) {
   if (evento === 'PostToolUse') {
     if (['Agent', 'Task'].includes(e.tool_name) && cfg.ativo && e.tool_response?.agentId) vincular(cfg, e.tool_response.agentId, t.subagent_type, t.prompt);
     const f = t.file_path || t.notebook_path;
-    const aviso = ehEdicao(e.tool_name) && f ? depoisDeEditar(path.resolve(e.cwd || '.', f)) : null;
+    const aviso = ehEdicao(e.tool_name) && f ? depoisDeEditar(path.resolve(e.cwd || '.', f), e.session_id) : null;
     return aviso ? saida({ additionalContext: `[kit] ${aviso}` }) : null;
   }
 
   if (!cfg.ativo) return null;
   if (evento === 'SubagentStop') {
     achar(cfg, e);
-    encerrar(cfg, e.agent_id, e.last_assistant_message);
-    return null;
+    const r = encerrar(cfg, e.agent_id, e.last_assistant_message);
+    return r?.semVeredito && !e.stop_hook_active ? { decision: 'block', reason: '[kit] faltou o veredito. Repita o retorno terminando com "VEREDITO: APROVADO" ou "VEREDITO: REPROVADO"' } : null;
   }
   if (evento === 'SessionStart') return saida({ additionalContext: aoIniciar(cfg) });
   if (evento === 'UserPromptSubmit') {
@@ -78,8 +81,8 @@ export function tratar(e) {
   }
   if (evento === 'Stop') {
     // Com agente trabalhando em segundo plano o teste ainda pode estar vermelho de propósito.
-    if ((e.background_tasks || []).some((b) => b.status === 'running') || !precisaTestar(cfg)) return null;
-    const r = rodarSuite(cfg);
+    if ((e.background_tasks || []).some((b) => b.status === 'running') || !precisaTestar(cfg, e.session_id)) return null;
+    const r = rodarSuite(cfg, { sessao: e.session_id });
     return r.status === 'FALHOU' ? { decision: 'block', reason: `[kit] ${motivoFalha(r.texto)}` } : { systemMessage: `[kit] Testes: ${r.status}` };
   }
   return null;

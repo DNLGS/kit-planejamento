@@ -5,7 +5,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import util from 'node:util';
-import { relativo } from './caminhos.mjs';
+import { noCheckout } from './caminhos.mjs';
+import { edicoesDe } from './despacho.mjs';
 import { atualizar, garantirPasta, travar } from './estado.mjs';
 import { mascarar } from './seguranca.mjs';
 
@@ -59,13 +60,14 @@ export function montarRelatorio({ raiz, comando, saida, testes, texto }) {
   if (testes && !testes.length) p.push('Nenhum teste rodou.');
   if (falhou.length) p.push(`## Falhas (${falhou.length})\n${agrupar(falhou, true)}`);
   if (pulado.length) p.push(`## Pulados (${pulado.length})\n${agrupar(pulado, false)}`);
-  if (status === 'FALHOU' && !falhou.length) p.push(`## Fim da saída\n\`\`\`\n${texto.trim().slice(-3000)}\n\`\`\``);
+  // Sem JUnit, os totais só existem na saída do runner.
+  if ((status === 'FALHOU' && !falhou.length) || !testes) p.push(`## Fim da saída\n\`\`\`\n${texto.trim().slice(status === 'FALHOU' ? -3000 : -800)}\n\`\`\``);
   const lentos = (testes || []).filter((t) => t.tempo > 1).sort((a, b) => b.tempo - a.tempo).slice(0, 5);
   if (lentos.length) p.push(`## Lentos\n${lentos.map((t) => `- ${t.tempo.toFixed(1)} s · ${t.nome}`).join('\n')}`);
   return { status, texto: `${mascarar(p.join('\n\n'))}\n` };
 }
 
-export function rodarSuite(cfg) {
+export function rodarSuite(cfg, { sessao } = {}) {
   const { raiz } = cfg;
   const comando = cfg.comandos.testReport || cfg.comandos.test;
   if (!comando) return { status: 'SEM COMANDO', texto: 'Nenhum comando de teste em .kit/config.json (comandos.test).\n' };
@@ -95,8 +97,9 @@ export function rodarSuite(cfg) {
     fs.writeFileSync(path.join(principal, '.kit', 'relatorio-testes.md'), rel.texto);
     // Guarda quando começou: edição feita durante a suíte não conta como testada.
     atualizar(principal, (e) => {
-      e.testes = { status: rel.status, inicio, raiz };
-      if (rel.status !== 'FALHOU') for (const [f, q] of Object.entries(e.sujo)) if (q < inicio && (relativo(raiz, f) !== null || !fs.existsSync(f))) delete e.sujo[f];
+      e.testes = { status: rel.status, inicio, raiz, sessao: sessao || null };
+      for (const arqs of edicoesDe(e, sessao)) for (const [f, q] of Object.entries(arqs)) if (q < inicio && noCheckout(raiz, f)) delete arqs[f];
+      if (rel.status !== 'FALHOU') for (const [f, q] of Object.entries(e.sujo)) if (q < inicio && (noCheckout(raiz, f) || !fs.existsSync(f))) delete e.sujo[f];
     });
     return rel;
   } finally {

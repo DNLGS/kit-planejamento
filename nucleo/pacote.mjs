@@ -7,7 +7,7 @@ import { buscar, carregar, formatar, pegarFila } from './aprendizados.mjs';
 import { comandosDe, perfilDe } from './escopo.mjs';
 import { barras, ehTeste, lerTexto } from './caminhos.mjs';
 import { mapa, textoDoMapa } from './mapa.mjs';
-import { proximoId } from './tarefas.mjs';
+import { direta, proximoId } from './tarefas.mjs';
 
 const MODELOS = path.join(import.meta.dirname, '..', 'textos', 'modelos');
 
@@ -85,7 +85,9 @@ export function montar({ cfg, agente, task, worktree, liberados = [], cli, nivel
     if (mapas.length) partes.push(`# MAPA (linha: declaração)\n${mapas.join('\n')}`);
   }
 
-  if (perfil.base === 'testador' && task) {
+  const escreveTudo = perfil.base === 'programador' && direta(task);
+  if (escreveTudo) partes.push('# TASK DIRETA\nVocê escreve também o teste: primeiro ele, falhando, depois o código. Não enfraqueça teste que já existe.');
+  if (task && (perfil.base === 'testador' || escreveTudo)) {
     const v = testeVizinho(raiz, task);
     if (v) partes.push(`# TESTE VIZINHO (copie o estilo): ${v.rel}\n${v.texto}`);
   }
@@ -107,6 +109,8 @@ export function montar({ cfg, agente, task, worktree, liberados = [], cli, nivel
 
   const comandos = Object.entries(comandosDe(perfil, { cfg, task, cli })).map(([k, c]) => `${k}: ${c}`);
   if (comandos.length) partes.push(`# COMANDOS PERMITIDOS (só estes, um por vez)\n${comandos.join('\n')}`);
+
+  if (perfil.suite && cfg.comandos.coverage) partes.push(`COBERTURA MÍNIMA: ${cfg.coberturaMinima}%`);
 
   let corpo = partes.join('\n\n');
   const teto = cfg.limites.pacote;

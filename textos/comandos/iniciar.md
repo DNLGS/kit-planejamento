@@ -12,6 +12,7 @@ META: `.kit/config.json` correto + `AGENTS.md` curto + `doutor` verde.
    Senão → `{{KIT}} iniciar $ARGUMENTS` (cria `.kit/config.json` e `.kit/.gitignore`; não sobrescreve).
 2. Comandos: ache em manifesto, scripts, CI, README. Preencha `comandos` (test, testReport, lint, build, format, coverage, run).
    - testReport: gera JUnit XML em `{dir}`. Ex.: `npx vitest run --reporter=junit --outputFile={dir}/r.xml` · `dotnet test --logger "junit;LogFilePath={dir}/r.xml"` · `pytest --junitxml={dir}/r.xml` · `node --test --test-reporter=junit --test-reporter-destination={dir}/r.xml`. Só se a ferramenta já estiver instalada.
+   - Vitest ou Jest: exclua `.worktrees/` na config do runner (o kit cria ali as worktrees das tasks em paralelo).
    - Rode cada um uma vez. Não funcionou → deixe vazio e diga.
    - Só IDE compila (Delphi): `build` vazio, registre em AGENTS.md o que o usuário roda.
 3. AGENTS.md: até 200 linhas, modelo abaixo. Já existe → acrescente só o que falta.
