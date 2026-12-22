@@ -5,7 +5,7 @@ import { mesmo } from '../../nucleo/caminhos.mjs';
 import { lerConfig } from '../../nucleo/config.mjs';
 import { encerrar, preparar, vincular } from '../../nucleo/despacho.mjs';
 import { garantirPasta, lerEstado } from '../../nucleo/estado.mjs';
-import { antes, aoIniciar, aoPedir, depoisDeEditar, motivoFalha, precisaTestar } from '../../nucleo/eventos.mjs';
+import { antes, aoIniciar, aoPedir, depoisDeEditar, motivoFalha, pedirBuild, precisaTestar } from '../../nucleo/eventos.mjs';
 import { rodarSuite } from '../../nucleo/testes.mjs';
 import { comandoCli } from '../gerar.mjs';
 
@@ -81,9 +81,12 @@ export function tratar(e) {
   }
   if (evento === 'Stop') {
     // Com agente trabalhando em segundo plano o teste ainda pode estar vermelho de propósito.
-    if ((e.background_tasks || []).some((b) => b.status === 'running') || !precisaTestar(cfg, e.session_id)) return null;
-    const r = rodarSuite(cfg, { sessao: e.session_id });
-    return r.status === 'FALHOU' ? { decision: 'block', reason: `[kit] ${motivoFalha(r.texto)}` } : { systemMessage: `[kit] Testes: ${r.status}` };
+    if ((e.background_tasks || []).some((b) => b.status === 'running')) return null;
+    const r = precisaTestar(cfg, e.session_id) ? rodarSuite(cfg, { sessao: e.session_id }) : null;
+    if (r?.status === 'FALHOU') return { decision: 'block', reason: `[kit] ${motivoFalha(r.texto)}` };
+    const build = pedirBuild(cfg, e.session_id, comandoCli());
+    if (!r && !build) return null;
+    return { ...(r && { systemMessage: `[kit] Testes: ${r.status}` }), ...(build && { decision: 'block', reason: `[kit] ${build}` }) };
   }
   return null;
 }

@@ -9,6 +9,7 @@ import { conferirModelo, doOpencode } from './adaptadores/modelos.mjs';
 import { concluir, resumo } from './nucleo/andamento.mjs';
 import { buscar, carregar, formatar, lerFila, lerPendentes, migrar as migrarAprendizados, resolverPendentes } from './nucleo/aprendizados.mjs';
 import { arquivar, candidatos } from './nucleo/arquivo.mjs';
+import { comandoBuild, compilar } from './nucleo/build.mjs';
 import { barras, mesmo } from './nucleo/caminhos.mjs';
 import { gravarConfig, INSTALADO, lerConfig, lerJson, normalizar, PADRAO, PAPEIS } from './nucleo/config.mjs';
 import { acharMarkitdown, converter, limparConvertidos } from './nucleo/converter.mjs';
@@ -55,6 +56,7 @@ const COMANDOS = {
       dizer(`${t.id} ${t.titulo} · ${t.campos.TIPO || '?'} · risco ${t.campos.RISCO || '?'} · ${barras(path.relative(c.raiz, t.arquivo))}:${t.linha}${p.length ? `\n  INVÁLIDA: ${p.join('; ')}` : ''}`);
     }
     if (lote.length > 1) dizer('Sem arquivo em comum: podem rodar em paralelo.');
+    dizer(comandoBuild(c) ? 'Projeto com build: construtor em todo lote.' : 'Projeto sem build conhecido: pule o construtor.');
   },
 
   validar() {
@@ -74,6 +76,12 @@ const COMANDOS = {
     const r = rodarSuite(projeto(), { sessao });
     dizer(r.texto);
     if (!['PASSOU', 'INCOMPLETO'].includes(r.status)) process.exitCode = 1;
+  },
+
+  compilar() {
+    const r = compilar(lerConfig(process.cwd()), { sessao });
+    dizer(r.texto);
+    if (r.status !== 'PASSOU') process.exitCode = 1;
   },
 
   concluir: () => dizer(concluir(projeto(), id(args[0]), { forcar: valorDe('forcar') })),
@@ -348,6 +356,7 @@ const COMANDOS = {
     else {
       ver(!c.erro, `config do projeto${c.erro ? `: ${c.erro}` : ` (docsDir ${c.docsDir}${c.legado ? ', formato antigo' : ''})`}`);
       ver(c.comandos.test, 'comando de teste configurado', 'preencha comandos.test');
+      dizer(`--    build: ${comandoBuild(c)?.comando || 'nenhum achado (se o projeto compila, preencha comandos.build)'}`);
       // Simula um subagente sem tocar no projeto: precisa ser barrado fora do escopo.
       const nega = conferir({ cfg: c, agenteId: 'doutor-inexistente', agente: 'programador', acao: 'ler', caminho: 'x' });
       ver(/sem pacote/.test(nega || ''), 'subagente sem pacote é barrado');

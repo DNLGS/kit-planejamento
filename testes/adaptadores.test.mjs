@@ -69,7 +69,9 @@ test('instalar: simula sem escrever, preserva o que é do usuário, é repetíve
   assert.equal(fs.existsSync(c.p('.claude/skills/kit-entregar/SKILL.md')), false);
   assert.equal(fs.existsSync(c.p('.config/opencode/commands/kit-entregar.md')), false);
   assert.equal(fs.existsSync(c.p('.gemini/config/plugins/kit-agentes/skills/kit-entregar/SKILL.md')), false);
-  assert.equal(arvore(c.p('.gemini/config/plugins/kit-agentes/agents')).length, 7);
+  assert.equal(arvore(c.p('.gemini/config/plugins/kit-agentes/agents')).length, 8);
+  assert.match(ler(c.p('.claude/agents/construtor.md')), /tools: Read, Grep, Glob, Bash, PowerShell[\s\S]*cli\.mjs"? compilar/);
+  assert.match(ler(c.p('.config/opencode/agents/construtor.md')), /action: shell/);
   assert.ok(arvore(c.p('.config/opencode/agents')).includes('orquestrador.md'));
   assert.ok(fs.existsSync(c.p('.gemini/config/plugins/kit-agentes/plugin.json')));
   assert.ok(fs.existsSync(c.p('.gemini/config/plugins/kit-agentes/hooks.json')));
@@ -265,6 +267,33 @@ test('hook do Claude: suíte roda ao encerrar só quando precisa, e falha segura
   assert.equal(r.decision, 'block');
   assert.match(r.reason, /QUEBROU/);
   assert.equal(parar(), null);
+});
+
+test('ao encerrar com código editado sem build, o kit manda chamar o construtor, no Claude e no Antigravity', (t) => {
+  const c = casa(t);
+  const p = projeto({ arquivos: { 'ok.js': '' }, config: { comandos: { test: 'node ok.js', build: 'node ok.js' } } });
+  t.after(p.fim);
+  c.rodar(p.raiz, 'instalar');
+  const f = path.join(p.raiz, 'src/cte.mjs');
+  const h = (evento, extra) => c.hook({ cwd: p.raiz, session_id: 'A', hook_event_name: evento, ...extra });
+  h('PostToolUse', { tool_name: 'Edit', tool_input: { file_path: f } });
+  const r = h('Stop');
+  assert.equal(r.decision, 'block');
+  assert.match(r.reason, /agente construtor/);
+  assert.match(r.systemMessage, /Testes: PASSOU/);
+  assert.equal(h('Stop'), null);
+  // Sem task: o construtor não depende dela, e o veredito é cobrado como o dos outros.
+  assert.match(h('PreToolUse', { tool_name: 'Agent', tool_input: { subagent_type: 'construtor', prompt: 'Compile.' } }).hookSpecificOutput.updatedInput.prompt, /build: node .*cli\.mjs"? compilar/);
+  assert.match(c.rodar(p.raiz, 'compilar').tudo, /Build: PASSOU/);
+  assert.equal(JSON.parse(ler(path.join(p.raiz, '.kit/estado.json'))).build.status, 'PASSOU');
+
+  const agy = (extra) => c.hookAgy({ cwd: p.raiz, conversationId: 'conv', workspacePaths: [p.raiz], ...extra });
+  agy({ hookEventName: 'PostToolUse', toolCall: { name: 'edit_file', args: { Path: f } } });
+  const parar = () => agy({ hookEventName: 'Stop', terminationReason: 'NO_TOOL_CALL', fullyIdle: true, continuationActive: false });
+  const s = parar();
+  assert.equal(s.decision, 'continue');
+  assert.match(s.reason, /agente construtor/);
+  assert.deepEqual(parar(), { decision: 'allow' });
 });
 
 test('hook do Claude: falha não segura outra sessão, veredito ausente é cobrado uma vez e worktree da sessão vale', (t) => {

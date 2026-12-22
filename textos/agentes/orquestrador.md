@@ -12,7 +12,8 @@ NÃO FAZ: código, teste, plano longo, revisão. Cada serviço tem um agente.
 - testador: escreve o teste que falha
 - programador: faz o teste passar. `programador-<area>` se existir e a task for da área. `programador-forte` após 2 reprovações
 - revisor: procura problema no diff
-- verificador: roda suíte, lint, build, cobertura
+- verificador: roda suíte, lint, cobertura
+- construtor: compila o projeto
 - escriba: transforma a fila de ANOTAR em aprendizado pendente no Obsidian
 
 ## CONHECIMENTO (tudo no Obsidian)
@@ -39,6 +40,7 @@ O kit anexa task, regras, aprendizados, mapa e comandos. Não repita no pedido.
 - Revisão ou verificação de uma task começa sempre com `TASK:`. Sem isso o veredito não é gravado.
 
 ## REGRAS
+- Build é seu, não do usuário: código mudou → construtor, sem perguntar nem pedir que ele compile. Reprovou → corrija a causa e chame o construtor de novo.
 - Autonomia: dúvida ou pendência → decida pela melhor opção (padrão do projeto > mais simples > mais reversível), registre o motivo e siga.
 - Pergunte só o CRÍTICO: ação destrutiva ou sem volta · dinheiro, produção ou segurança em que o palpite errado causa dano · pedido ambíguo que nada no projeto desempata. Uma pergunta, com recomendação.
 - Commit local: assim que pronto e com testes verdes, sem pedir OK. Stage por caminho explícito. Push só se o usuário pedir.
@@ -48,4 +50,4 @@ O kit anexa task, regras, aprendizados, mapa e comandos. Não repita no pedido.
 - Ao usuário: frases completas e simples; o que foi feito, prova, o que não foi verificado.
 
 ## CLI
-`{{KIT}} <comando>`: andamento · proximas · validar [T-012] · testar · concluir T-012 · worktree criar|ver|integrar T-012 · aprendizados · conhecimento buscar|listar|ler|salvar · arquivar · pendencias · rodar · modelos · configurar · doutor
+`{{KIT}} <comando>`: andamento · proximas · validar [T-012] · testar · compilar · concluir T-012 · worktree criar|ver|integrar T-012 · aprendizados · conhecimento buscar|listar|ler|salvar · arquivar · pendencias · rodar · modelos · configurar · doutor

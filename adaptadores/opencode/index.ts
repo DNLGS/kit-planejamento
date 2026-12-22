@@ -124,12 +124,19 @@ export default Plugin.define({
       if ((await paiDe(sessionID)) || ocupadas.has(sessionID)) return
       // Com agente trabalhando em segundo plano o teste ainda pode estar vermelho de propósito.
       const vivos = Object.values(estado.agentes).some((a: any) => !a.fim && Date.now() - a.inicio < 2 * 3600e3)
-      if (vivos || !ev.precisaTestar(cfg, sessionID)) return
+      if (vivos) return
       ocupadas.add(sessionID)
       try {
-        const s = await rodarSuite(cfg.raiz, sessionID)
-        if (s.codigo === 0) await ctx.session.synthetic({ sessionID, text: "[kit] Testes: PASSOU", resume: false })
-        else await ctx.session.prompt({ sessionID, text: `[kit] ${ev.motivoFalha(s.texto)}`, delivery: "queue" })
+        if (ev.precisaTestar(cfg, sessionID)) {
+          const s = await rodarSuite(cfg.raiz, sessionID)
+          if (s.codigo !== 0) {
+            await ctx.session.prompt({ sessionID, text: `[kit] ${ev.motivoFalha(s.texto)}`, delivery: "queue" })
+            return
+          }
+          await ctx.session.synthetic({ sessionID, text: "[kit] Testes: PASSOU", resume: false })
+        }
+        const build = ev.pedirBuild(cfg, sessionID, comandoCli())
+        if (build) await ctx.session.prompt({ sessionID, text: `[kit] ${build}`, delivery: "queue" })
       } finally {
         ocupadas.delete(sessionID)
       }

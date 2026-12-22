@@ -132,7 +132,7 @@ export function encerrar(cfg, agenteId, resposta) {
   const base = perfilDe(v.agente).base;
   const itens = base === 'escriba' ? [] : colher(texto);
   if (itens.length) enfileirar(cfg.principal, itens, { task: v.task, agente: v.agente, data: new Date().toISOString().slice(0, 10) });
-  const julga = ['revisor', 'verificador'].includes(base);
+  const julga = ['revisor', 'verificador', 'construtor'].includes(base);
   const achado = julga ? [...texto.matchAll(VEREDITO)].at(-1) : null;
   const veredito = achado?.[1].toUpperCase() || null;
   atualizar(cfg.principal, (e) => {
@@ -164,9 +164,12 @@ export const registrarEdicao = (cfg, caminho, sessao) => atualizar(cfg.principal
   // Subagente com sessão própria (OpenCode, Antigravity): a edição é de quem o chamou.
   const dona = e.agentes[sessao]?.sessao || sessao || SEM_DONO;
   e.sujo[barras(caminho)] = agora;
-  (e.editou[dona] ||= {})[barras(caminho)] = agora;
-  for (const [s, arquivos] of Object.entries(e.editou)) if (Object.values(arquivos).every((q) => agora - q > DIA)) delete e.editou[s];
+  // A suíte limpa "editou"; o build precisa do próprio registro.
+  for (const mapa of [e.editou, e.semBuild]) {
+    (mapa[dona] ||= {})[barras(caminho)] = agora;
+    for (const [s, arquivos] of Object.entries(mapa)) if (Object.values(arquivos).every((q) => agora - q > DIA)) delete mapa[s];
+  }
 });
 
 // Edições que a sessão responde: as dela e as sem dono conhecido.
-export const edicoesDe = (e, sessao) => [...new Set([SEM_DONO, sessao || SEM_DONO])].map((s) => e.editou[s] || {});
+export const edicoesDe = (e, sessao, mapa = e.editou) => [...new Set([SEM_DONO, sessao || SEM_DONO])].map((s) => mapa[s] || {});
