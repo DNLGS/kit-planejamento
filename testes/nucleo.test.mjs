@@ -166,6 +166,14 @@ test('tarefas: próximas respeitam dependência e sobreposição; id não repete
   assert.equal(proximoId(p.cfg), 'T-045');
 });
 
+test('tarefas: marca task em arquivo com CRLF sem trocar a quebra de linha', () => {
+  const md = `${TASK}\n${TASK.replace('T-012', 'T-013')}`.replace(/\n/g, '\r\n');
+  const r = marcarFeitas(md, ['T-013']);
+  assert.deepEqual(r.marcadas, ['T-013']);
+  assert.deepEqual(lerTasks(r.md).map((x) => x.feita), [false, true]);
+  assert.equal(r.md.replace('- [x]', '- [ ]'), md);
+});
+
 // ---------- escopo ----------
 
 test('escopo: programador e testador só no que a task lista', (t) => {

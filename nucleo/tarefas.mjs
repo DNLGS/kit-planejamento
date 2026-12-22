@@ -13,7 +13,8 @@ const CAMPOS = ['TIPO', 'DEP', 'RISCO', 'OBJ', 'LIB', 'ARQ', 'LER', 'REF', 'CONT
   'TESTES', 'NUNCA', 'PRONTO', 'FORA', 'SAIDA', 'NOTAS', 'MODULO'];
 const OBRIGATORIOS = ['TIPO', 'OBJ', 'ARQ', 'FAZER', 'TESTES', 'PRONTO'];
 const RISCO_ALTO = /fiscal|dinheiro|dados|seguran[cç]a/i;
-const TASK = /^###\s+(T-\d+[a-z]?)\b[\s:—–-]*(.*)$/;
+// O \r? é para arquivo CRLF: marcarFeitas separa só por \n, para regravar a quebra de linha original.
+const TASK = /^###\s+(T-\d+[a-z]?)\b[\s:—–-]*(.*)\r?$/;
 
 // Lacuna é "<preencher>". Genérico (Task<Dto>), tag XML/JSX e <T>(x) são código.
 const lacuna = (s) => /\bTODO\b/.test(s) || /a definir/i.test(s)
