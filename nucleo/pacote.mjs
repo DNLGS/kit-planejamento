@@ -60,14 +60,17 @@ function diff(raiz, arquivos) {
 export function montar({ cfg, agente, task, worktree, liberados = [], cli, nivel }) {
   const perfil = perfilDe(agente);
   const raiz = worktree || cfg.raiz;
+  const teto = cfg.limites.pacote;
+  // partes encolhem no teto; fixos nunca são cortados: sem eles o agente adivinha comando e formato.
   const partes = [];
+  const fixos = [];
   if (worktree) partes.push(`PASTA: ${worktree}\nTrabalhe só nela, com caminhos absolutos. Comandos: cd "${worktree}" && <comando>`);
 
-  if (task) {
+  if (task && perfil.base !== 'escriba') {
     partes.push(`# TASK\n${task.texto}`);
     const c = citados(cfg, task.texto);
     if (c) partes.push(`# REGRAS CITADAS\n${c}`);
-    if (!['verificador', 'escriba'].includes(perfil.base)) {
+    if (perfil.base !== 'verificador') {
       const a = buscar(`${task.titulo} ${task.campos.OBJ || ''} ${task.campos.LIB || ''} ${task.escrita.map((x) => path.basename(x.caminho)).join(' ')}`, carregar(cfg));
       if (a.length) partes.push(`# DO OBSIDIAN (já registrado; não repita o que está em falha)\n${formatar(a)}`);
     }
@@ -83,10 +86,11 @@ export function montar({ cfg, agente, task, worktree, liberados = [], cli, nivel
       return textoDoMapa(`${a.caminho}${a.faixa ? `:${a.faixa.join('-')}` : ''}`, mapa(abs, { faixa: a.faixa }));
     }).filter(Boolean);
     if (mapas.length) partes.push(`# MAPA (linha: declaração)\n${mapas.join('\n')}`);
+    fixos.push(`LEITURA: até ${cfg.limites.linhasPorLeitura} linhas por vez. Arquivo maior: informe início e quantidade já na primeira leitura.`);
   }
 
   const escreveTudo = perfil.base === 'programador' && direta(task);
-  if (escreveTudo) partes.push('# TASK DIRETA\nVocê escreve também o teste: primeiro ele, falhando, depois o código. Não enfraqueça teste que já existe.');
+  if (escreveTudo) fixos.push('# TASK DIRETA\nVocê escreve também o teste: primeiro ele, falhando, depois o código. Não enfraqueça teste que já existe.');
   if (task && (perfil.base === 'testador' || escreveTudo)) {
     const v = testeVizinho(raiz, task);
     if (v) partes.push(`# TESTE VIZINHO (copie o estilo): ${v.rel}\n${v.texto}`);
@@ -95,26 +99,30 @@ export function montar({ cfg, agente, task, worktree, liberados = [], cli, nivel
   if (perfil.base === 'planejador') {
     const modelo = ['completo', 'enxuto', 'direto'].find((n) => String(nivel).toLowerCase().includes(n));
     const comandos = Object.entries(cfg.comandos).filter(([, v]) => v).map(([k, v]) => `${k}: ${v}`).join(' · ');
-    partes.push(`docsDir: ${cfg.docsDir}\nPRÓXIMO ID: ${proximoId(cfg)}\nCOMANDOS DO PROJETO: ${comandos || 'nenhum'}`);
-    if (modelo) partes.push(ler(path.join(MODELOS, `${modelo}.md`)).trim());
+    fixos.push(`docsDir: ${cfg.docsDir}\nPRÓXIMO ID: ${proximoId(cfg)}\nCOMANDOS DO PROJETO: ${comandos || 'nenhum'}`);
+    if (modelo) fixos.push(ler(path.join(MODELOS, `${modelo}.md`)).trim());
   }
 
   if (perfil.base === 'escriba') {
-    const fila = pegarFila(cfg.principal || cfg.raiz);
-    partes.push(`# FILA DE APRENDIZADOS (${fila.length})\n${fila.map((x) => `- ${x.tipo}: ${x.texto} [${[x.task, x.agente, x.data].filter(Boolean).join(' · ')}]`).join('\n')}`);
+    // O que não couber fica na fila para a próxima: item entregue é apagado quando ele termina.
+    const linha = (x) => `- ${x.tipo}: ${x.texto} [${[x.task, x.agente, x.data].filter(Boolean).join(' · ')}]`;
+    const { fila, resto } = pegarFila(cfg.principal || cfg.raiz, { teto: teto * 0.6, tamanho: (x) => linha(x).length + 1 });
+    fixos.push(`# FILA DE APRENDIZADOS (${fila.length}${resto ? `; mais ${resto} ficam para a próxima` : ''})\n${fila.map(linha).join('\n')}`);
     const blocos = carregar(cfg);
     const ja = new Map(fila.flatMap((x) => buscar(x.texto, blocos, 2)).map((r) => [r.texto, r]));
     if (ja.size) partes.push(`# JÁ NO OBSIDIAN (não repita)\n${[...ja.values()].slice(0, 10).map((r) => r.texto.slice(0, 300)).join('\n\n')}`);
   }
 
   const comandos = Object.entries(comandosDe(perfil, { cfg, task, cli })).map(([k, c]) => `${k}: ${c}`);
-  if (comandos.length) partes.push(`# COMANDOS PERMITIDOS (só estes, um por vez)\n${comandos.join('\n')}`);
+  if (comandos.length) fixos.push(`# COMANDOS PERMITIDOS (só estes, um por vez)\n${comandos.join('\n')}`);
 
-  if (perfil.suite && cfg.comandos.coverage) partes.push(`COBERTURA MÍNIMA: ${cfg.coberturaMinima}%`);
+  if (perfil.suite && cfg.comandos.coverage) fixos.push(`COBERTURA MÍNIMA: ${cfg.coberturaMinima}%`);
 
   let corpo = partes.join('\n\n');
-  const teto = cfg.limites.pacote;
-  if (corpo.length > teto) corpo = `${corpo.slice(0, teto)}\n… pacote cortado em ${teto} caracteres`;
+  const fixo = fixos.join('\n\n');
+  const cabe = Math.max(0, teto - fixo.length);
+  if (corpo.length > cabe) corpo = `${corpo.slice(0, cabe)}\n… pacote cortado em ${teto} caracteres`;
+  corpo = [corpo, fixo].filter(Boolean).join('\n\n');
 
   if (perfil.base === 'revisor') {
     const d = diff(raiz, (task ? task.escrita : liberados).map((a) => a.caminho));

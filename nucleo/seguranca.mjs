@@ -40,8 +40,8 @@ export function semDados(cmd, { busca = false } = {}) {
   });
 }
 
-// shortcut: divide por espaço, aspas e redirecionamento; não entende variável nem curinga. Trocar por parser de shell se escapar algo real.
-export const comandoTocaSegredo = (cmd) => semDados(cmd).split(/[\s;|&<>()=`]+/).some(ehSegredo);
+// shortcut: divide por espaço, vírgula e redirecionamento; não entende variável nem curinga. Trocar por parser de shell se escapar algo real.
+export const comandoTocaSegredo = (cmd) => semDados(cmd).split(/[\s,;|&<>()=`]+/).some(ehSegredo);
 
 function rmRf(cmd) {
   return cmd.split(/[;&|]+/).some((parte) => {

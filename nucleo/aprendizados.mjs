@@ -41,12 +41,19 @@ export function enfileirar(raiz, itens, origem) {
 }
 
 // Entrega a fila ao escriba; o que chegar durante o trabalho dele fica para a próxima.
-export function pegarFila(raiz) {
+// Só entrega o que cabe no teto (ao menos um item); o resto continua na fila.
+export function pegarFila(raiz, { teto = Infinity, tamanho = (x) => x.texto.length } = {}) {
   const itens = lerFila(raiz);
-  if (!itens.length) return [];
-  fs.writeFileSync(emUso(raiz), itens.map((x) => `${JSON.stringify(x)}\n`).join(''));
-  fs.rmSync(arquivoFila(raiz), { force: true });
-  return itens;
+  if (!itens.length) return { fila: [], resto: 0 };
+  let soma = 0;
+  const n = itens.findIndex((x, i) => (soma += tamanho(x)) > teto && i > 0);
+  const fila = n < 0 ? itens : itens.slice(0, n);
+  const resto = itens.slice(fila.length);
+  const gravar = (f, lista) => fs.writeFileSync(f, lista.map((x) => `${JSON.stringify(x)}\n`).join(''));
+  gravar(emUso(raiz), fila);
+  if (resto.length) gravar(arquivoFila(raiz), resto);
+  else fs.rmSync(arquivoFila(raiz), { force: true });
+  return { fila, resto: resto.length };
 }
 export const concluirFila = (raiz) => fs.rmSync(emUso(raiz), { force: true });
 

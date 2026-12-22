@@ -2,7 +2,8 @@
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { casa, contarLinhas, ehManifesto, lerLista } from './caminhos.mjs';
+import { casa, contarLinhas, ehManifesto, lerLista, relativo } from './caminhos.mjs';
+import { perigo } from './seguranca.mjs';
 
 const APELIDOS = {
   'depende de': 'DEP', 'módulo/agent': 'MODULO', 'arquivos (escopo)': 'ARQ', arquivos: 'ARQ', 'referências': 'REF',
@@ -153,6 +154,20 @@ function manifestos(raiz) {
     .map((f) => { try { return fs.readFileSync(path.join(raiz, f), 'utf8'); } catch { return ''; } }).join('\n').toLowerCase();
 }
 
+// Caractere que encadeia, redireciona ou expande algo no shell.
+export const META = /[;&|<>`$\r\n(){}]/;
+// Em comando de busca, aspas simples são só texto. Nos outros (bash -c, ssh) o conteúdo pode ser executado.
+const semLiteral = (c) => (c.includes('"') || !/^(select-string|grep|rg|git grep)\s/i.test(c) ? c : c.replace(/'[^'\n]*'/g, "''"));
+const NAO_COMANDO = /^manual\b|^\S*[^\x20-\x7e]|^\S+\s+=\s|\s\.{3}(\s|$)/i;
+const PARECE_COMANDO = /^([a-z][\w.-]*|[A-Za-z]+-[A-Za-z]+|\S+\.(exe|ps1|bat|cmd|sh))\s/;
+
+// O que está entre crases em PRONTO: livres o agente pode rodar; barrados parecem comando, mas a trava não libera.
+export function comandosDoPronto(task) {
+  const todos = [...(task?.campos.PRONTO || '').matchAll(/`([^`]+)`/g)].map((m) => m[1].trim()).filter((c) => /\s/.test(c) && !NAO_COMANDO.test(c));
+  const livre = (c) => !META.test(semLiteral(c)) && !perigo(c);
+  return { livres: todos.filter(livre), barrados: todos.filter((c) => !livre(c) && PARECE_COMANDO.test(c)) };
+}
+
 // Confere sem IA se a task está pronta para executar. Devolve a lista de problemas; os que começam com "aviso:" não impedem.
 export function validar(cfg, t) {
   const p = [];
@@ -161,12 +176,16 @@ export function validar(cfg, t) {
   if (t.campos.ARQ && !t.escrita.length) p.push('ARQ sem caminho de arquivo');
 
   const criadoAntes = (caminho) => t.dep.some((d) => acharTask(cfg, d)?.escrita.some((e) => casa(e.caminho, caminho)));
+  const fora = (caminho) => relativo(cfg.raiz, caminho) === null;
+  const motivoFora = `fora de ${cfg.raiz}, e o agente só mexe dentro dela. Monorepo: planeje e execute com o kit na raiz do repositório`;
   for (const a of t.escrita) {
+    if (fora(a.caminho)) { p.push(`ARQ ${a.caminho}: ${motivoFora}`); continue; }
     const existe = fs.existsSync(path.join(cfg.raiz, a.caminho));
     if (/[*?]/.test(a.caminho)) p.push(`ARQ ${a.caminho}: liste os arquivos, sem curinga`);
     else if (!existe && !a.novo && !criadoAntes(a.caminho)) p.push(`ARQ ${a.caminho}: não existe; marque (novo) ou corrija`);
   }
   for (const l of t.leitura.filter((x) => !x.opcional)) {
+    if (fora(l.caminho)) { p.push(`LER ${l.caminho}: ${motivoFora}`); continue; }
     if (/[*?]/.test(l.caminho)) { p.push(`LER ${l.caminho}: liste os arquivos, sem curinga`); continue; }
     const abs = path.join(cfg.raiz, l.caminho);
     if (!fs.existsSync(abs)) { if (!criadoAntes(l.caminho)) p.push(`LER ${l.caminho}: não existe`); continue; }
@@ -187,6 +206,7 @@ export function validar(cfg, t) {
 
   const pronto = t.campos.PRONTO || '';
   if (pronto && !/`[^`]+`|manual/i.test(pronto) && !Object.values(cfg.comandos).some((c) => c && pronto.includes(c))) p.push('aviso: PRONTO sem comando que prove (ou "manual: ...")');
+  for (const c of comandosDoPronto(t).barrados) p.push(`aviso: PRONTO \`${c}\`: o agente não vai poder rodar. Um comando por par de crases, sem encadear, redirecionar nem expandir; $ e {} só em busca (Select-String, grep), entre aspas simples`);
 
   const libs = (t.campos.LIB || '').split(/\s*;\s*/).filter((l) => l && !/instalar|nenhuma|nativ|padr[aã]o/i.test(l)).map((l) => l.replace(/`/g, '').match(/^@?[^\s@(·]+/)?.[0]).filter(Boolean);
   const m = libs.length ? manifestos(cfg.raiz) : '';

@@ -108,6 +108,12 @@ function extrairFaixa(args) {
   return { ini: ini || 1, qtd: fim ? Math.max(1, fim - (ini || 1) + 1) : undefined };
 }
 
+// O Antigravity guarda a saída de comando demorado ou longo em brain/<conversa>/.system_generated. Só a da própria conversa.
+function saidaPropria(caminho, id) {
+  const m = caminho && id && caminho.replace(/\\/g, '/').match(/\/brain\/([^/]+)\/\.system_generated\/(?:tasks|steps)\/.+$/);
+  return m && m[1] === id ? caminho : undefined;
+}
+
 const injetar = (texto) => ({ injectSteps: [{ systemMessage: { systemMessage: texto } }] });
 
 export function tratar(e) {
@@ -132,12 +138,13 @@ export function tratar(e) {
       return r.prompt === prompt ? {} : { decision: 'allow', overwrite: { Prompt: r.prompt } };
     }
 
-    const caminho = extrairCaminho(args);
+    const alvo = extrairCaminho(args);
+    const caminho = alvo ? path.resolve(dirBase, alvo) : undefined;
     const faixa = extrairFaixa(args);
     const m = antes({
       cfg, ia: 'antigravity', agenteId: e.conversationId, agente: v?.agente, sub, acao, faixa,
       comando: args.CommandLine || args.command, dir: dirBase, cli: comandoCli(),
-      caminho: caminho ? path.resolve(dirBase, caminho) : undefined,
+      caminho, saida: saidaPropria(caminho, e.conversationId),
     });
     if (m) return negar(m);
     return {};

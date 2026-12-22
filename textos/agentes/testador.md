@@ -8,7 +8,7 @@ COMO
 2. 1 caso da lista = 1 teste. Nome diz entrada e resultado.
 3. Teste o comportamento pelo CONTRATO, não a implementação.
 4. Siga o teste vizinho: mesma ferramenta, mesmo estilo.
-5. Rode o comando de teste. Tem de FALHAR por falta da implementação. Módulo, classe ou método que ainda não existe (inclusive erro de compilação ou import por isso) é a falha certa. Erro de sintaxe ou de config do teste não é.
+5. Rode o comando de teste da task (COMANDOS PERMITIDOS, no fim do pacote). Tem de FALHAR por falta da implementação. Módulo, classe ou método que ainda não existe (inclusive erro de compilação ou import por isso) é a falha certa. Erro de sintaxe ou de config do teste não é.
 
 NÃO
 - Código de produção, nem esqueleto para compilar.

@@ -11,6 +11,8 @@ import { mascarar } from './seguranca.mjs';
 // Fora do projeto: o build do kit não troca o executável de produção nem suja o git.
 const pastaSaida = (raiz) => path.join(os.tmpdir(), 'kit-build', `${path.basename(raiz)}-${createHash('sha1').update(raiz.toLowerCase()).digest('hex').slice(0, 8)}`);
 
+export const logDoBuild = (raiz) => path.join(pastaSaida(raiz), 'build.log');
+
 // ProjectVersion mínimo do .dproj → pasta do Studio. Do XE6 ao Delphi 12.
 const STUDIO = [[20.1, '23.0'], [19.3, '22.0'], [19, '21.0'], [18.5, '20.0'], [18.3, '19.0'], [18.1, '18.0'], [18, '17.0'], [17, '16.0'], [16, '15.0'], [15.4, '14.0']];
 
@@ -88,7 +90,7 @@ export function compilar(cfg, { sessao } = {}) {
     }
     const status = r.status === 0 ? 'PASSOU' : 'FALHOU';
     const texto = `${r.stdout || ''}\n${r.stderr || ''}\n${r.error ? r.error.message : ''}`;
-    const log = path.join(pasta, 'build.log');
+    const log = logDoBuild(raiz);
     fs.writeFileSync(log, mascarar(texto));
     // Guarda quando começou: edição feita durante o build não conta como compilada.
     if (cfg.ativo) atualizar(cfg.principal, (e) => { e.build = { status, inicio, raiz, sessao: sessao || null }; });

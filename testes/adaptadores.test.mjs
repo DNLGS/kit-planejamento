@@ -122,6 +122,17 @@ test('configurar e sincronizar: modelo por projeto nas duas IAs, sem estragar op
   cfg.ias.opencode = { programar: 'prov/m#high', 'programar.forte': 'prov/g#max' };
   fs.writeFileSync(path.join(p.raiz, '.kit/config.json'), JSON.stringify(cfg));
   assert.match(c.rodar(p.raiz, 'doutor').tudo, /FALHA modelos e agentes do projeto em dia/);
+  const inicio = () => c.hook({ cwd: p.raiz, session_id: 's', hook_event_name: 'SessionStart' }).hookSpecificOutput.additionalContext;
+  assert.match(inicio(), /outra versão do kit.*sincronizar/);
+  c.rodar(p.raiz, 'sincronizar');
+  assert.doesNotMatch(inicio(), /sincronizar/);
+  // Checkout com CRLF não é versão diferente; texto diferente é.
+  const doProjeto = path.join(p.raiz, '.claude/agents/programador.md');
+  const texto = ler(doProjeto);
+  fs.writeFileSync(doProjeto, texto.replace(/\n/g, '\r\n'));
+  assert.doesNotMatch(inicio(), /sincronizar/);
+  fs.writeFileSync(doProjeto, texto.replace('PROGRAMADOR', 'PROGRAMADOR ANTIGO'));
+  assert.match(inicio(), /\(1\)\. Antes de delegar/);
   c.rodar(p.raiz, 'sincronizar');
   const oc = JSON.parse(ler(path.join(p.raiz, '.opencode/opencode.json')));
   assert.deepEqual(oc, { theme: 'x', agents: { meu: { model: 'a/b' }, programador: { model: 'prov/m#high' } } });
@@ -163,6 +174,11 @@ test('hook do Antigravity: delega com pacote, fecha o escopo, colhe anotação e
   assert.match(pre('write_file', { Path: path.join(p.raiz, 'src/cte.mjs'), Content: '' }, subExtra).reason, /fora de ARQ/);
   assert.equal(pre('edit_file', { Path: path.join(p.raiz, 'tests/cfop.test.mjs') }, subExtra).decision, 'deny');
   assert.equal(pre('search_web', { query: 'x' }, subExtra).decision, 'deny');
+  // Saída dos próprios comandos fica fora do projeto; a de outra conversa e o resto da pasta continuam fechados.
+  const saida = (id, f) => { const abs = c.p('brain', id, '.system_generated', f); fs.mkdirSync(path.dirname(abs), { recursive: true }); fs.writeFileSync(abs, 'ok\n'); return { Path: abs }; };
+  for (const f of ['tasks/task-3.log', 'steps/5/output.txt']) assert.deepEqual(pre('read_file', saida('conv-sub-1', f), subExtra), {}, f);
+  for (const [id, f] of [['conv-outra', 'tasks/task-3.log'], ['conv-sub-1', 'logs/transcript.jsonl'], ['conv-sub-1', 'tasks/../../../x.txt']]) assert.match(pre('read_file', saida(id, f), subExtra).reason, /fora de/, f);
+  assert.equal(pre('write_file', { ...saida('conv-sub-1', 'tasks/task-3.log'), Content: '' }, subExtra).decision, 'deny');
 
   const tr = c.p('sub1.jsonl');
   fs.writeFileSync(tr, `${JSON.stringify({ text: 'FEITO: x\nANOTAR: bug: emitir aceita CFOP vazio' })}\n`);

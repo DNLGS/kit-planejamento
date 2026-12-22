@@ -2,6 +2,7 @@
 import { execSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import { avisoDesatualizados } from '../adaptadores/instalador.mjs';
 import { resumo } from './andamento.mjs';
 import { buscar, carregar, formatar } from './aprendizados.mjs';
 import { comandoBuild, editouDesde } from './build.mjs';
@@ -67,7 +68,7 @@ export function depoisDeEditar(caminho, sessao) {
   }
 }
 
-export const aoIniciar = (cfg) => (cfg.ativo ? `# KIT (projeto ativo)\n${resumo(cfg, { curto: true })}\nCódigo é delegado por task: /kit-planejar cria, /kit-executar roda. Você orquestra.` : '');
+export const aoIniciar = (cfg) => (cfg.ativo ? `# KIT (projeto ativo)\n${[resumo(cfg, { curto: true }), avisoDesatualizados(cfg)].filter(Boolean).join('\n')}\nCódigo é delegado por task: /kit-planejar cria, /kit-executar roda. Você orquestra.` : '');
 
 export function aoPedir(cfg, texto) {
   if (!cfg.ativo || /^\s*(<|$)/.test(texto)) return '';

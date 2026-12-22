@@ -1,17 +1,19 @@
 // Decide se um subagente pode fazer uma ação. Devolve null (pode) ou o motivo do bloqueio.
 import fs from 'node:fs';
 import path from 'node:path';
+import { logDoBuild } from './build.mjs';
 import { barras, casa, contarLinhas, ehConfigDeTeste, ehDocumento, ehManifesto, ehTeste, mesmo, relativo } from './caminhos.mjs';
 import { ehSegredo, perigo } from './seguranca.mjs';
-import { direta } from './tarefas.mjs';
+import { comandosDoPronto, direta, META } from './tarefas.mjs';
 
 // le: task (ARQ+LER) | projeto (código) | docs · escreve: teste | codigo | docs | null · shell: comandos do config
+// busca: procura no projeto inteiro, mas só abre o que está no escopo
 export const PERFIS = {
   leitor: { le: 'projeto', escreve: null, shell: [] },
   planejador: { le: 'docs', escreve: 'docs', shell: [] },
   testador: { le: 'task', escreve: 'teste', shell: ['test', 'lint'] },
   programador: { le: 'task', escreve: 'codigo', shell: ['test', 'lint', 'build', 'format'] },
-  revisor: { le: 'task', escreve: null, shell: [] },
+  revisor: { le: 'task', escreve: null, shell: [], busca: true },
   verificador: { le: 'task', escreve: null, shell: ['lint', 'coverage'], suite: true },
   // Só pelo CLI: é ele que grava o resultado no estado.
   construtor: { le: 'projeto', escreve: null, shell: [], build: true },
@@ -27,7 +29,6 @@ export function perfilDe(agente) {
 }
 
 const FALTA = 'Não contorne. Devolva ao orquestrador: FALTA: <arquivo> — <motivo>';
-const META = /[;&|<>`$\r\n(){}]/;
 
 function permitidos(ctx) {
   return [...(ctx.task ? [...ctx.task.escrita, ...ctx.task.leitura] : []), ...(ctx.liberados || [])];
@@ -44,7 +45,9 @@ function ler(ctx, perfil) {
   const { rel, abs, fora } = localizar(ctx, ctx.caminho || '.');
   if (ehSegredo(abs)) return `${path.basename(abs)}: arquivo de segredo`;
   // Fora do projeto só entra o que o orquestrador liberou pelo nome completo (um log de servidor, por exemplo).
-  const solto = rel === null && (ctx.liberados || []).find((l) => path.isAbsolute(l.caminho) && mesmo(path.resolve(l.caminho), abs));
+  // O log que o próprio build gera também fica fora.
+  const soltos = [...(ctx.liberados || []), ...(perfil.build ? [{ caminho: logDoBuild(ctx.worktree || ctx.cfg.raiz), faixa: null }] : [])];
+  const solto = rel === null && soltos.find((l) => path.isAbsolute(l.caminho) && mesmo(path.resolve(l.caminho), abs));
   if (rel === null && !solto) return `${fora}. ${FALTA}`;
   return conferirLeitura(ctx, perfil, rel ?? barras(abs), abs, solto ? [solto] : permitidos(ctx).filter((p) => casa(p.caminho, rel)));
 }
@@ -53,7 +56,7 @@ function conferirLeitura(ctx, perfil, rel, abs, regras) {
   const { cfg } = ctx;
   const emDocs = casa(cfg.docsDir, rel);
   // Manifesto e config de teste servem a todos; teste pronto serve de exemplo e mostra quem usa o que muda.
-  const livre = ehManifesto(rel) || ehConfigDeTeste(rel) || (perfil.le === 'task' && ehTeste(rel));
+  const livre = ehManifesto(rel) || ehConfigDeTeste(rel) || (perfil.le === 'task' && ehTeste(rel)) || (ctx.acao === 'buscar' && perfil.busca);
   if (!regras.length && !livre) {
     if (casa(`${cfg.docsDir}/arquivo`, rel)) return `${rel}: arquivo morto. ${FALTA}`;
     if (perfil.le === 'task') return `${rel}: fora do escopo da task ${ctx.task?.id || '(nenhuma informada)'}. ${FALTA}`;
@@ -66,7 +69,7 @@ function conferirLeitura(ctx, perfil, rel, abs, regras) {
   if (total === null) return null;
   const max = cfg.limites.linhasPorLeitura;
   const ini = ctx.faixa?.ini || 1;
-  const qtd = Math.min(ctx.faixa?.qtd || total, total);
+  const qtd = Math.min(ctx.faixa?.qtd || total, Math.max(0, total - ini + 1));
   const janela = regras.length && regras.every((r) => r.faixa) ? regras.map((r) => r.faixa) : null;
   if (janela && total > max && !janela.some(([a, b]) => ini >= a - 20 && ini + qtd - 1 <= b + 20)) {
     return `${rel}: leia só ${janela.map((f) => f.join('-')).join(' ou ')} (use início e quantidade de linhas)`;
@@ -98,18 +101,30 @@ function escrever(ctx, perfil) {
   return null;
 }
 
+// "a && b" vira a e b: o PowerShell 5.1 não aceita "&&", e o agente pode precisar de um só.
+// Fica inteiro quando uma parte prepara a outra (pasta, variável) ou o "&&" está entre aspas.
+function partesDe(comando) {
+  const p = comando.split(/\s*&&\s*/);
+  const presa = (x) => !x || /^(cd|pushd|set|export|source|call|\$env)\b/i.test(x) || (x.match(/["']/g) || []).length % 2;
+  return p.some(presa) ? [comando] : p;
+}
+
 // Comandos que o perfil pode rodar: { rótulo: comando }. A task também libera o que ela mesma exige em PRONTO.
 export function comandosDe(perfil, { cfg, task, cli }) {
   const r = {};
   if (perfil.suite && cli) r.suíte = `${cli} testar`;
   if (perfil.build && cli) r.build = `${cli} compilar`;
-  for (const k of perfil.shell) if (cfg.comandos[k]?.trim()) r[k] = cfg.comandos[k].trim();
+  for (const k of perfil.shell) {
+    if (cfg.comandos[k]?.trim()) partesDe(cfg.comandos[k].trim()).forEach((c, i, { length }) => { r[length > 1 ? `${k}${i + 1}` : k] = c; });
+  }
   if (perfil.shell.length) {
-    const extras = [...(task?.campos.PRONTO || '').matchAll(/`([^`]+)`/g)].map((m) => m[1].trim()).filter((c) => /\s/.test(c) && !META.test(c) && !perigo(c));
-    for (const c of extras) if (!Object.values(r).includes(c) && !(perfil.suite && c === cfg.comandos.test)) r[`pronto${Object.keys(r).length}`] = c;
+    for (const c of comandosDoPronto(task).livres) if (!Object.values(r).includes(c) && !(perfil.suite && c === cfg.comandos.test)) r[`pronto${Object.keys(r).length}`] = c;
   }
   return r;
 }
+
+// "tests\\rodar.bat" e "tests/rodar.bat" são o mesmo comando; "rtk" na frente só resume a saída.
+const normal = (c) => barras(c).replace(/(?<!:)\/{2,}/g, '/').replace(/^rtk\s+(proxy\s+)?/, '');
 
 function rodar(ctx, perfil) {
   // "cd <pasta da task> &&" antes e "2>&1 | tail -20" depois não mudam o que é executado.
@@ -120,9 +135,10 @@ function rodar(ctx, perfil) {
     if (mesmo(path.resolve(destino), path.resolve(ctx.worktree || ctx.cfg.raiz))) cmd = cmd.slice(cd[0].length);
   }
   const lista = Object.values(comandosDe(perfil, ctx));
-  // "tests\\rodar.bat" e "tests/rodar.bat" são o mesmo comando.
-  cmd = barras(cmd);
-  if (lista.map(barras).some((c) => cmd === c || (cmd.startsWith(`${c} `) && !META.test(cmd.slice(c.length))))) return null;
+  // O comando encadeado do config continua valendo inteiro.
+  const inteiros = perfil.shell.map((k) => ctx.cfg.comandos[k]?.trim()).filter(Boolean);
+  cmd = normal(cmd);
+  if ([...lista, ...inteiros].map(normal).some((c) => cmd === c || (cmd.startsWith(`${c} `) && !META.test(cmd.slice(c.length))))) return null;
   return `${perfil.base} só roda, um por vez e sem juntar com outro: ${lista.join(' | ') || 'nada (nenhum comando em .kit/config.json)'}. Para ler arquivo use a ferramenta de leitura`;
 }
 

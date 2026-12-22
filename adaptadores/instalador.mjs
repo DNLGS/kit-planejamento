@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { barras } from '../nucleo/caminhos.mjs';
 import { CASA, INSTALADO, lerConfig, lerJson } from '../nucleo/config.mjs';
-import { doProjeto, globais, MARCA, PAPEL_AGENTE, PASTA_PROJETO } from './gerar.mjs';
+import { comandoCli, doProjeto, globais, MARCA, PAPEL_AGENTE, PASTA_PROJETO } from './gerar.mjs';
 
 const FONTE = path.join(import.meta.dirname, '..');
 const PARTES = ['cli.mjs', 'package.json', 'nucleo', 'textos', 'adaptadores'];
@@ -53,7 +53,8 @@ function operador(simular) {
       faz(`backup ${f}`, () => copiar(f, destino));
     },
     escrever(f, texto) {
-      if (fs.existsSync(f) && fs.readFileSync(f, 'utf8') === texto) return;
+      // O git pode ter trocado a quebra de linha no checkout.
+      if (fs.existsSync(f) && fs.readFileSync(f, 'utf8').replace(/\r\n/g, '\n') === texto) return;
       if (fs.existsSync(f) && !fs.readFileSync(f, 'utf8').slice(0, 3000).includes(MARCA)) this.guardar(f);
       faz(`${fs.existsSync(f) ? 'atualiza' : 'cria'} ${f}`, () => { fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, texto); });
     },
@@ -151,6 +152,14 @@ export function sincronizar(raiz, { simular = false } = {}) {
   }
   sincronizarOpencode(cfg, iasProjeto.opencode || {}, op);
   return op.passos;
+}
+
+// Reinstalar o kit não mexe nos projetos, e o agente gravado no projeto vence o global: o texto antigo continuaria valendo.
+export function avisoDesatualizados(cfg) {
+  if (!cfg.ativo || !fs.existsSync(path.join(cfg.raiz, '.kit', 'config.json'))) return '';
+  let n;
+  try { n = sincronizar(cfg.raiz, { simular: true }).length; } catch { return ''; } // config ilegível: o doutor mostra
+  return n ? `Agentes deste projeto são de outra versão do kit ou da config (${n}). Antes de delegar, rode: ${comandoCli()} sincronizar` : '';
 }
 
 // No OpenCode o modelo vai em agents.<id>.model do .opencode/opencode.json; o resto do arquivo é do usuário.

@@ -7,13 +7,13 @@ import { pathToFileURL } from 'node:url';
 import { concluir, resumo } from '../nucleo/andamento.mjs';
 import { buscar, carregar, colher, concluirFila, enfileirar, lerFila, lerPendentes, migrar, pegarFila, resolverPendentes, termos } from '../nucleo/aprendizados.mjs';
 import { arquivar, candidatos } from '../nucleo/arquivo.mjs';
-import { comandoBuild, compilar } from '../nucleo/build.mjs';
+import { comandoBuild, compilar, logDoBuild } from '../nucleo/build.mjs';
 import { ehTeste, lerLista } from '../nucleo/caminhos.mjs';
 import { lerConfig, lerModelo } from '../nucleo/config.mjs';
 import { acharMarkitdown, converter, limparConvertidos } from '../nucleo/converter.mjs';
 import { conferir, encerrar, preparar, registrarEdicao, vincular } from '../nucleo/despacho.mjs';
 import { pedirBuild, precisaTestar } from '../nucleo/eventos.mjs';
-import { decidir, perfilDe } from '../nucleo/escopo.mjs';
+import { comandosDe, decidir, perfilDe } from '../nucleo/escopo.mjs';
 import { atualizar, lerEstado } from '../nucleo/estado.mjs';
 import { custos } from '../nucleo/custo.mjs';
 import { mapa } from '../nucleo/mapa.mjs';
@@ -340,7 +340,7 @@ test('aprendizados: colhe, deduplica, mascara, processa e só vale depois de apr
   assert.doesNotMatch(itens[0].texto, /abc123/);
   assert.equal(enfileirar(p.raiz, [...itens, itens[0]], { task: 'T-012' }), 2);
   assert.equal(enfileirar(p.raiz, itens, { task: 'T-012' }), 0);
-  assert.equal(pegarFila(p.raiz).length, 2);
+  assert.equal(pegarFila(p.raiz).fila.length, 2);
   enfileirar(p.raiz, [{ tipo: 'bug', texto: 'chegou durante o escriba' }], {});
   concluirFila(p.raiz);
   assert.deepEqual(lerFila(p.raiz).map((x) => x.texto), ['chegou durante o escriba']);
@@ -872,3 +872,123 @@ test('build ao encerrar: chama o construtor uma vez por leva de edição, só na
   assert.match(tentar(() => concluir(p.cfg, 'T-012')), /build não está verde \(FALHOU\)/);
 });
 const tentar = (f) => { try { return f(); } catch (e) { return e.message; } };
+
+// ---------- /kit-melhorias de 2026-12-22 ----------
+
+test('pacote: o corte nunca tira comandos, formato nem limite de leitura', (t) => {
+  const longa = TASK.replace('- FAZER: 1)', `- FAZER: ${'detalhe '.repeat(1200)}1)`);
+  const p = usar(t, { arquivos: { 'docs/planos/cfop.md': longa } });
+  const task = acharTask(p.cfg, 'T-012');
+  const s = montar({ cfg: p.cfg, agente: 'programador', task });
+  assert.ok(s.length < 8100, String(s.length));
+  assert.match(s, /pacote cortado[\s\S]*até 300 linhas por vez[\s\S]*# COMANDOS PERMITIDOS[\s\S]*test: npm test\nbuild: npm run build/);
+  assert.match(montar({ cfg: p.cfg, agente: 'planejador', task, nivel: 'ENXUTO' }), /pacote cortado[\s\S]*PRÓXIMO ID: T-013[\s\S]*MODELO ENXUTO/);
+});
+
+test('escriba: recebe só o que cabe, sem a task, e o resto da fila não se perde', (t) => {
+  const p = usar(t);
+  enfileirar(p.raiz, Array.from({ length: 30 }, (_, i) => ({ tipo: 'bug', texto: `ITEM${i} ${'x'.repeat(400)}` })), { task: 'T-012' });
+  const vistos = new Set();
+  let rodadas = 0;
+  while (lerFila(p.raiz).length) {
+    const r = pedir(p, 'escriba', 'TASK: T-012\norganize').prompt;
+    assert.doesNotMatch(r, /# TASK\n|pacote cortado/);
+    const itens = r.match(/ITEM\d+ /g);
+    assert.equal(Number(r.match(/APRENDIZADOS \((\d+)/)[1]), itens.length);
+    itens.forEach((x) => vistos.add(x));
+    vincular(p.cfg, `e${rodadas}`, 'escriba', r);
+    encerrar(p.cfg, `e${rodadas}`, 'PENDENTES: 0\nVEREDITO: OK');
+    assert.ok(++rodadas < 10);
+  }
+  assert.equal(vistos.size, 30);
+  assert.ok(rodadas > 1);
+  enfileirar(p.raiz, [{ tipo: 'bug', texto: 'y'.repeat(500) }], {});
+  assert.equal(pegarFila(p.raiz, { teto: 10 }).fila.length, 1); // maior que o teto não trava a fila
+});
+
+test('escopo: comando encadeado vale por partes, com rtk na frente ou barra repetida', (t) => {
+  const p = usar(t, { config: { comandos: { test: 'dotnet run --project tests/A && dotnet run --project tests/B' } } });
+  const d = (comando, cfg = p.cfg) => decidir({ cfg, agente: 'testador', acao: 'shell', comando });
+  for (const c of [p.cfg.comandos.test, 'dotnet run --project tests/A', 'dotnet run --project tests\\\\B', 'rtk dotnet run --project tests/B', 'rtk proxy dotnet run --project tests//A', `rtk ${p.cfg.comandos.test}`]) assert.equal(d(c), null, c);
+  for (const c of ['dotnet run --project tests/C', 'dotnet run --project tests/A; dir', 'dotnet run --project tests/A && del x', 'rtk', 'rtk git status', 'rtk rtk dotnet run --project tests/C']) assert.ok(d(c), c);
+  assert.deepEqual(comandosDe(perfilDe('testador'), { cfg: p.cfg }), { test1: 'dotnet run --project tests/A', test2: 'dotnet run --project tests/B' });
+  // Parte que prepara a outra, ou "&&" entre aspas, não se separa.
+  for (const test of ['cd api && npm test', 'set X=1 && npm test', 'bash -c "npm run a && npm test"']) {
+    const cfg = { ...p.cfg, comandos: { test } };
+    assert.deepEqual(comandosDe(perfilDe('testador'), { cfg }), { test });
+    assert.ok(d('npm test', cfg), test);
+  }
+});
+
+test('PRONTO: texto não vira comando, aspas simples passam e o que a trava barra é avisado', (t) => {
+  const literal = "Select-String -Path c.yaml -SimpleMatch 'X: ${Y:-600}'";
+  const expande = `echo "'$(rm x)'"`;
+  const atribuicao = "grep -n 'Ambiente = 2' src/a.pas";
+  const executa = "bash -c 'npm test; type a > b'";
+  const pronto = [literal, atribuicao, executa, 'Ambiente = 2', 'manual: abrir a tela', 'npm test | tail', 'Não enviados', 'go test ./...', expande].map((c) => `\`${c}\``).join(' · ');
+  const p = usar(t, { arquivos: { 'docs/planos/cfop.md': TASK.replace('`npm test` verde', () => pronto) } });
+  const task = acharTask(p.cfg, 'T-012');
+  const d = (comando) => decidir({ cfg: p.cfg, agente: 'programador', task, acao: 'shell', comando });
+  for (const c of [literal, atribuicao, 'go test ./...']) assert.equal(d(c), null, c);
+  for (const c of ['Ambiente = 2', 'manual: abrir a tela', 'npm test | tail x', 'Não enviados', expande, executa, `${literal} $(rm x)`]) assert.ok(d(c), c);
+  const avisos = validar(p.cfg, task);
+  assert.deepEqual(impeditivos(avisos), []);
+  assert.equal(avisos.length, 3);
+  assert.match(avisos[1], /npm test \| tail.*não vai poder rodar/);
+});
+
+test('escopo: conta só as linhas que existem até o fim do arquivo', (t) => {
+  const p = usar(t);
+  const ler = (faixa, linhasLidas = 0) => {
+    const ctx = { cfg: p.cfg, agente: 'programador', liberados: [{ caminho: 'src/grande.mjs', faixa: [500, 900] }], linhasLidas, acao: 'ler', caminho: 'src/grande.mjs', faixa };
+    return [decidir(ctx), ctx.linhas];
+  };
+  assert.deepEqual(ler({ ini: 701 }), [null, 200]);
+  assert.deepEqual(ler({ ini: 850, qtd: 100 }), [null, 51]);
+  assert.deepEqual(ler({ ini: 850, qtd: 100 }, 1449), [null, 51]);
+  assert.match(ler({ ini: 500 })[0], /até 300/);
+  assert.match(ler({ ini: 100, qtd: 50 })[0], /leia só 500-900/);
+});
+
+test('escopo: revisor busca no projeto todo, mas só abre o escopo; construtor lê o próprio log', (t) => {
+  const p = usar(t);
+  const task = acharTask(p.cfg, 'T-012');
+  const d = (agente, acao, caminho) => decidir({ cfg: p.cfg, agente, task, acao, caminho });
+  assert.equal(d('revisor', 'buscar', '.'), null);
+  assert.equal(d('revisor', 'buscar', 'src/outro.mjs'), null);
+  assert.match(d('revisor', 'ler', 'src/outro.mjs'), /fora do escopo/);
+  assert.match(d('revisor', 'buscar', '..'), /fora de/);
+  assert.match(d('revisor', 'buscar', '.env'), /segredo/);
+  assert.match(d('testador', 'buscar', '.'), /fora do escopo/);
+  const log = logDoBuild(p.raiz);
+  for (const acao of ['ler', 'buscar']) assert.equal(d('construtor', acao, log), null, acao);
+  assert.match(d('construtor', 'ler', path.join(path.dirname(log), 'outro.log')), /fora de/);
+  assert.match(d('programador', 'ler', log), /fora de/);
+});
+
+test('tarefas: caminho fora da raiz é recusado já no validar', (t) => {
+  const p = usar(t, { arquivos: { 'docs/planos/cfop.md': TASK.replace('src/cfop.mjs (novo)', '../lib/a.cs (novo)').replace('· src/cte.mjs\n', '· ../lib/b.cs\n') } });
+  const r = impeditivos(validar(p.cfg, acharTask(p.cfg, 'T-012')));
+  assert.equal(r.length, 2);
+  assert.match(r[0], /ARQ \.\.\/lib\/a\.cs: fora de .*raiz do repositório/);
+  assert.match(r[1], /LER \.\.\/lib\/b\.cs: fora de/);
+});
+
+test('testes: arquivo temporário preso não derruba o resultado nem deixa a trava', (t) => {
+  const p = usar(t, { config: { comandos: { test: 'node -e 0' } } });
+  const original = fs.rmSync;
+  const presos = [];
+  t.mock.method(fs, 'rmSync', (f, op) => {
+    if (!/kit-testes-/.test(f)) return original(f, op);
+    presos.push(f);
+    throw Object.assign(new Error('EPERM'), { code: 'EPERM' });
+  });
+  assert.equal(rodarSuite(p.cfg).status, 'PASSOU');
+  assert.equal(presos.length, 1);
+  assert.equal(fs.existsSync(path.join(p.raiz, '.kit/testes.lock')), false);
+});
+
+test('segurança: vírgula separa arquivos', () => {
+  for (const c of ['git add .env.example, README.md', 'git diff -- a.ts,.env.sample']) assert.equal(comandoTocaSegredo(c), false, c);
+  for (const c of ['Get-Content a.txt,.env', 'Get-Content .env, a.txt']) assert.equal(comandoTocaSegredo(c), true, c);
+});

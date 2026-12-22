@@ -103,7 +103,8 @@ export function rodarSuite(cfg, { sessao } = {}) {
     });
     return rel;
   } finally {
-    fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 3, retryDelay: 200 });
+    // Processo que ficou de pé (servidor de build do .NET) segura arquivo aqui: sobra lixo no TEMP, mas o resultado vale.
+    try { fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 3, retryDelay: 200 }); } catch { /* fica no TEMP */ }
     soltar();
   }
 }
