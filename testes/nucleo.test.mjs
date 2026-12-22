@@ -261,8 +261,8 @@ test('segurança: texto só citado passa; o que pode ser executado continua barr
     "bash <<'EOF'\nrm -rf x\nEOF", "cat > a.sh <<'EOF'\nrm -rf x\nEOF\nbash a.sh", "cat > a.txt <<'EOF'\nx\nEOF\nrm -rf x\nEOF", 'cat > a.txt <<EOF\n$(rm -rf x)\nEOF',
     "cat <<'EOF' | bash\nrm -rf x\nEOF", "git commit -m \"$(cat <<'EOF'\nx\nEOF\nrm -rf x\nEOF\n)\"", "echo \"\ncat > b <<'EOF'\n\"; rm -rf x\nEOF",
   ];
-  // A trava de rm não pega aspas coladas ("rm ...); reset vale em qualquer posição e prova só o que este teste quer.
-  for (const c of barrados.map((x) => x.replace(/rm -rf (x|\{\})/g, 'git reset --hard'))) assert.ok(perigo(c), c);
+  for (const c of [...barrados, "sh -c 'rm -fr x'", '(rm -r -f x)', '/bin/rm -rf x', '\\rm --recursive --force x']) assert.ok(perigo(c), c);
+  for (const c of ['docker run --rm -it img', 'npm run farm -rf', 'bash -c "rm a.txt"', 'bash -c "rm -r pasta"']) assert.equal(perigo(c), null, c);
   for (const c of ['grep "SENHA" ".env"', 'echo "x" > ".env"', 'echo "$(cat .env)"', 'cat ".env"', "cat > .env <<'EOF'\nx\nEOF", 'git commit -F ".env"', 'git commit -m "x" -- ".env"', 'node -e "ler(\'.env\')"']) assert.equal(comandoTocaSegredo(c), true, c);
   assert.equal(semDados('npm test'), 'npm test');
 });

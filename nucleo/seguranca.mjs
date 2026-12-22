@@ -45,7 +45,7 @@ export const comandoTocaSegredo = (cmd) => semDados(cmd).split(/[\s;|&<>()=`]+/)
 
 function rmRf(cmd) {
   return cmd.split(/[;&|]+/).some((parte) => {
-    const m = parte.match(/(?:^|\s)rm\s+((?:-{1,2}[\w-]+\s*)+)/);
+    const m = parte.match(/(?:^|[\s"'`(/\\])rm\s+((?:-{1,2}[\w-]+\s*)+)/);
     return Boolean(m) && /(^|\s)(-\w*r|--recursive)/i.test(m[1]) && /(^|\s)(-\w*f|--force)/.test(m[1]);
   });
 }
