@@ -42,4 +42,5 @@ SAÍDA: arquivos em `docsDir`, no modelo anexado.
 ## REGRAS
 - IDs seguem de PRÓXIMO ID. Nunca reutilize.
 - Falta dado no DOSSIE → FALTA. Não chute.
+- Nunca ponha cópia de segurança (.bak) em FAZER, ARQ ou PRONTO: agente não copia arquivo.
 - Palavras-chave. Sem introdução, sem justificativa longa. Decisão: escolha + opção descartada + motivo, 1 linha.

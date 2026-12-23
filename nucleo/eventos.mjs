@@ -12,7 +12,7 @@ import { lerConfig } from './config.mjs';
 import { conferir, edicoesDe, registrarEdicao } from './despacho.mjs';
 import { atualizar, lerEstado } from './estado.mjs';
 import { registrar } from './melhorias.mjs';
-import { comandoTocaSegredo, ehSegredo, perigo, semDados } from './seguranca.mjs';
+import { comandoTocaSegredo, ehSegredo, perigo, segredoNoComando, semDados } from './seguranca.mjs';
 
 const GRANDE = 30 * 1024; // ~8 mil tokens
 const MD_MAX = 400;
@@ -27,11 +27,16 @@ function leituraGrande(caminho, faixa) {
   return `${path.basename(caminho)}: ${kb} KB. Não leia inteiro aqui. Entender ou extrair → agente leitor, com "LER: ${caminho}" e o que procurar. Editar → ache com busca e leia só a faixa (até 1500 linhas)`;
 }
 
+function alvoDo(comando) {
+  const segredo = segredoNoComando(comando);
+  return segredo ? path.basename(segredo.replace(/["']/g, '').replace(/\\/g, '/')) : semDados(comando);
+}
+
 // a: { cfg, ia, agenteId, agente, sub, acao, caminho, faixa, comando, dir, cli }. Devolve null ou o motivo do bloqueio.
 export function antes(a) {
   const motivo = motivoDe(a);
-  // Comando que mexe em segredo pode trazer o próprio valor: fica só o motivo.
-  if (motivo) registrar(a.cfg, { tipo: 'bloqueio', texto: motivo, alvo: a.caminho || (comandoTocaSegredo(a.comando) ? '' : semDados(a.comando)), ia: a.ia, agente: a.agente });
+  // Comando que mexe em segredo pode trazer o próprio valor: fica só o nome do arquivo que disparou.
+  if (motivo) registrar(a.cfg, { tipo: 'bloqueio', texto: motivo, alvo: a.caminho || alvoDo(a.comando), ia: a.ia, agente: a.agente });
   return motivo;
 }
 

@@ -197,7 +197,7 @@ test('escopo: programador e testador só no que a task lista', (t) => {
   assert.equal(d('testador', 'ler', 'tsconfig.json'), null);
   assert.match(d('programador', 'ler', '.env'), /segredo/);
   assert.match(d('programador', 'ler', '../x.txt'), /fora de/);
-  assert.match(d('programador', 'ler', 'src/cte.mjs', { linhasLidas: 1499 }), /teto/);
+  assert.match(d('programador', 'ler', 'src/cte.mjs', { linhasLidas: 5000 }), /teto/);
   assert.equal(d('programador', 'criar', 'src/cfop.mjs'), null);
   assert.match(d('programador', 'criar', 'tests/cfop.test.mjs'), /não altera teste/);
   assert.match(d('programador', 'editar', 'src/cte.mjs'), /fora de ARQ/);
@@ -1054,7 +1054,7 @@ test('escopo: "kit ler" e "kit trocar" seguem as mesmas travas de ler e editar',
   assert.match(d('programador', 'ler src/grande.mjs 1-100'), /leia só 400-480/);
   assert.match(d('programador', 'ler src/outro.mjs'), /fora do escopo/);
   assert.match(d('programador', 'ler .env'), /segredo/);
-  assert.match(d('programador', 'ler src/cte.mjs', { linhasLidas: 1499 }), /teto/);
+  assert.match(d('programador', 'ler src/cte.mjs', { linhasLidas: 5000 }), /teto/);
   assert.equal(d('programador', 'trocar src/cfop.mjs'), null);
   assert.match(d('programador', 'trocar src/cte.mjs'), /fora de ARQ/);
   assert.match(d('programador', 'trocar tests/cfop.test.mjs'), /não altera teste/);
@@ -1085,4 +1085,27 @@ test('segredo: chave de SSH continua barrada, mas o motivo diz o caminho certo',
   assert.match(d('ssh -i C:/k/hub.pem root@x "docker ps"'), /\.ssh\/config/);
   assert.match(d('./deploy.ps1 -SshIdentityFile C:/k/hub.key'), /\.ssh\/config/);
   assert.match(d('cat .env'), /variável de ambiente/);
+});
+
+test('segredo: texto gravado por heredoc e --exclude não disparam; leitura de verdade dispara', () => {
+  const env = '.' + 'env';
+  const h = (cab, depois = '', aspa = "'", corpo = `nunca ler ${env}`) => `${cab} <<${aspa}EOF${aspa}\n${corpo}\nEOF${depois}`;
+  for (const c of [h('cd /c/x && cat > A.md'), h('cat > A.md', '\nwc -l A.md'), h('cat > A.md', '\ngit add A.md && git status'), h('cat > A.md', '', ''), `grep -rn x . --exclude=${env}`]) {
+    assert.equal(comandoTocaSegredo(c), false, c);
+  }
+  for (const c of [h('cat > a.sh', '\nwc -l a.sh | sh'), h('cat > a.sh', '\nbash a.sh'), h('cat > a.sh', '', '', `$(cat ${env})`), `grep x --exclude=a ${env}`]) {
+    assert.equal(comandoTocaSegredo(c), true, c);
+  }
+});
+
+test('escopo: busca em pasta lista os arquivos, .bak é recusado, Select-Object passa e o LER soma ao teto', (t) => {
+  const p = usar(t);
+  const task = acharTask(p.cfg, 'T-012');
+  const d = (acao, extra) => decidir({ cfg: p.cfg, agente: 'programador', task, acao, ...extra });
+  assert.match(d('buscar', { caminho: 'src' }), /um arquivo por vez: .*src\/cte\.mjs/);
+  assert.match(d('criar', { caminho: 'src/cfop.mjs.20260101.bak' }), /não faça cópia/);
+  assert.match(d('shell', { comando: 'cp src/cte.mjs src/cte.mjs.bak' }), /não faça cópia/);
+  assert.equal(d('shell', { comando: 'npm test 2>&1 | Select-Object -Last 40' }), null);
+  assert.ok(d('shell', { comando: 'npm test | Select-Object -Last 40; rm x' }));
+  assert.equal(d('ler', { caminho: 'src/cte.mjs', linhasLidas: 1500 }), null);
 });
