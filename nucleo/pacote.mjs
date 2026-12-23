@@ -124,7 +124,10 @@ export function montar({ cfg, agente, task, worktree, liberados = [], cli, nivel
   }
 
   const comandos = Object.entries(comandosDe(perfil, { cfg, task, cli })).map(([k, c]) => `${k}: ${c}`);
-  if (comandos.length) fixos.push(`# COMANDOS PERMITIDOS (só estes, um por vez)\n${comandos.join('\n')}`);
+  // A sessão pode estar numa subpasta, e o comando é relativo à raiz.
+  const onde = worktree ? '' : `Rode na raiz: cd "${raiz}" && <comando>\n`;
+  if (comandos.length) fixos.push(`# COMANDOS PERMITIDOS (só estes, um por vez)\n${onde}${comandos.join('\n')}`);
+  if (['teste', 'codigo'].includes(perfil.escreve)) fixos.push('CÓPIA DE SEGURANÇA: não crie .bak nem copie arquivo, mesmo que uma regra peça. O git guarda o que foi commitado e o "trocar" do kit já salva uma cópia.');
 
   if (perfil.suite && cfg.comandos.coverage) fixos.push(`COBERTURA MÍNIMA: ${cfg.coberturaMinima}%`);
 

@@ -29,6 +29,8 @@ export function perfilDe(agente) {
   return { base, ...PERFIS[base] };
 }
 
+const SEM_COPIA = 'não faça cópia: o git guarda o que foi commitado e o "trocar" do kit já salva uma';
+const COPIA = /\b(cp|copy|Copy-Item)\b[^\n]*\.bak\b/i;
 const FALTA = 'Não contorne. Devolva ao orquestrador: FALTA: <arquivo> — <motivo>';
 
 function permitidos(ctx) {
@@ -59,6 +61,11 @@ function conferirLeitura(ctx, perfil, rel, abs, regras) {
   // Manifesto e config de teste servem a todos; teste pronto serve de exemplo e mostra quem usa o que muda.
   const livre = ehManifesto(rel) || ehConfigDeTeste(rel) || (perfil.le === 'task' && ehTeste(rel)) || (ctx.acao === 'buscar' && perfil.busca);
   if (!regras.length && !livre) {
+    // Busca em pasta mostraria arquivo fora do escopo: diz em quais procurar.
+    if (ctx.acao === 'buscar' && perfil.le !== 'projeto') {
+      const dentro = [...new Set(permitidos(ctx).map((p) => p.caminho).filter((c) => (rel === '.' || c.startsWith(`${rel}/`)) && !/[*?]/.test(c)))];
+      if (dentro.length) return `${rel}: pasta fora do escopo de busca. Busque em um arquivo por vez: ${dentro.join(' · ')}`;
+    }
     if (casa(`${cfg.docsDir}/arquivo`, rel)) return `${rel}: arquivo morto. ${FALTA}`;
     if (perfil.le === 'task') return `${rel}: fora do escopo da task ${ctx.task?.id || '(nenhuma informada)'}. ${FALTA}`;
     if (perfil.le === 'docs' && !emDocs) return `${rel}: ${perfil.base} só lê ${cfg.docsDir}/ e o que veio em LER. ${FALTA}`;
@@ -73,10 +80,12 @@ function conferirLeitura(ctx, perfil, rel, abs, regras) {
   const qtd = Math.min(ctx.faixa?.qtd || total, Math.max(0, total - ini + 1));
   const janela = regras.length && regras.every((r) => r.faixa) ? regras.map((r) => r.faixa) : null;
   if (janela && total > max && !janela.some(([a, b]) => ini >= a - 20 && ini + qtd - 1 <= b + 20)) {
-    return `${rel}: leia só ${janela.map((f) => f.join('-')).join(' ou ')} (use início e quantidade de linhas)`;
+    return `${rel}: leia só ${[...new Set(janela.map((f) => f.join('-')))].join(' ou ')} (use início e quantidade de linhas)`;
   }
   if (qtd > max) return `${rel}: ${total} linhas. Leia por faixa de até ${max}; use as linhas do MAPA no pacote ou busque o termo`;
-  const teto = perfil.base === 'leitor' ? cfg.limites.linhasLeitor : cfg.limites.linhasPorTask;
+  // As faixas do LER somam ao teto: o que a task mandou ler não pode faltar no fim.
+  const doLer = [...(ctx.task?.leitura || []), ...(ctx.liberados || [])].reduce((s, r) => s + (r.faixa ? r.faixa[1] - r.faixa[0] + 1 : 0), 0);
+  const teto = perfil.base === 'leitor' ? cfg.limites.linhasLeitor : cfg.limites.linhasPorTask + doLer;
   if ((ctx.linhasLidas || 0) + qtd > teto) return `teto de ${teto} linhas lidas nesta task. Devolva o que já tem e diga o que falta: FALTA: <trecho> — <motivo>`;
   ctx.linhas = qtd;
   return null;
@@ -96,7 +105,7 @@ function escrever(ctx, perfil) {
   }
   if (!task) return `sem task: o orquestrador precisa delegar com "TASK: T-xxx"`;
   const alvo = task.escrita.find((a) => casa(a.caminho, rel));
-  if (!alvo) return `${rel}: fora de ARQ da ${task.id}. ${FALTA}`;
+  if (!alvo) return /\.bak$/i.test(rel) ? `${rel}: ${SEM_COPIA}` : `${rel}: fora de ARQ da ${task.id}. ${FALTA}`;
   const teste = mesmo(alvo.caminho, rel) ? alvo.teste : ehTeste(rel);
   if (perfil.escreve === 'teste' && !teste) return `${rel}: testador só escreve teste. Código é com o programador`;
   if (perfil.escreve === 'codigo' && teste && !direta(task)) return `${rel}: programador não altera teste. Teste errado? Devolva: FALTA: ${rel} — <por que está errado>`;
@@ -145,8 +154,8 @@ function rodarKit(ctx, perfil, cmd, dir) {
 
 function rodar(ctx, perfil) {
   let { dir } = ctx;
-  // "cd <pasta da task> &&" antes e "2>&1 | tail -20" depois não mudam o que é executado.
-  let cmd = String(ctx.comando || '').trim().replace(/\s*(2>&1)?\s*(\|\s*(tail|head)\s+(-n\s*)?-?\d+)?\s*$/, '');
+  // "cd <pasta da task> &&" antes e "2>&1 | tail -20" (ou Select-Object -Last 20) depois não mudam o que é executado.
+  let cmd = String(ctx.comando || '').trim().replace(/\s*(2>&1)?\s*(\|\s*((tail|head)\s+(-n\s*)?-?|Select-Object\s+-(First|Last)\s+)\d+)?\s*$/i, '');
   const cd = cmd.match(/^cd\s+(?:\/d\s+)?("[^"]+"|'[^']+'|\S+)\s*(?:&&|;)\s*/);
   if (cd) {
     const destino = cd[1].replace(/^["']|["']$/g, '').replace(/^\/([a-z])\//i, '$1:/');
@@ -159,6 +168,7 @@ function rodar(ctx, perfil) {
   const doKit = rodarKit(ctx, perfil, cmd, dir);
   if (doKit !== undefined) return doKit;
   if ([...lista, ...inteiros].map(normal).some((c) => cmd === c || (cmd.startsWith(`${c} `) && !META.test(cmd.slice(c.length))))) return null;
+  if (COPIA.test(cmd)) return `${perfil.base}: ${SEM_COPIA}`;
   return `${perfil.base} só roda, um por vez e sem juntar com outro: ${lista.join(' | ') || 'nada (nenhum comando em .kit/config.json)'}. Para ler arquivo use a ferramenta de leitura`;
 }
 

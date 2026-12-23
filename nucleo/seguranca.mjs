@@ -16,7 +16,10 @@ export function ehSegredo(p) {
 const TEXTO = /'[^'\n]*'|"[^"\n]*"/g;
 const aspasFechadas = (s) => !/['"]/.test(s.replace(TEXTO, ''));
 const MENSAGEM_GIT = /(^|[;&\n]\s*)(git\s+commit\b[^\n;&|"'`$<>]*\s-a?m\s*)"\$\(cat <<-?\s*(['"])(\w+)\3\n([\s\S]*?)\n[ \t]*\4[ \t]*\n[ \t]*\)"/g;
-const HEREDOC = /^([ \t]*cat[ \t]*>{1,2}[ \t]*("[^"\n$`]+"|'[^'\n]+'|[^\s<>|;&"'`$()]+)[ \t]*<<-?[ \t]*(['"])(\w+)\3)[ \t]*\n(?:[\s\S]*?\n)??[ \t]*\4[ \t]*(?=\n|$)/gm;
+const HEREDOC = /^([ \t]*(?:(?:cd|mkdir(?:[ \t]+-p)?)[ \t]+(?:"[^"\n$`]*"|'[^'\n]*'|[^\s;&|<>"'`$()]+)[ \t]*(?:&&|;)[ \t]*)*cat[ \t]*>{1,2}[ \t]*("[^"\n$`]+"|'[^'\n]+'|[^\s<>|;&"'`$()]+)[ \t]*<<-?[ \t]*(['"]?)(\w+)\3)[ \t]*\n(?:[\s\S]*?\n)??[ \t]*\4[ \t]*(?=\n|$)/gm;
+
+// Só olham o arquivo gravado, não o executam. Com pipe depois ("| sh") não vale.
+const SO_OLHA = /(^|[\n;&])[ \t]*(?:wc|ls|git[ \t]+(?:add|diff|status))\b[^\n;&|<>`$()]*(?=[ \t]*(?:\n|;|&&|$))/g;
 
 // Tira do comando o texto que ele só mostra, procura ou grava, para "echo 'rm -rf x'" não ser lido como um rm.
 // Só formas em que o texto com certeza não é executado; na dúvida devolve o comando como veio e a trava vale.
@@ -24,8 +27,10 @@ export function semDados(cmd, { busca = false } = {}) {
   const base = String(cmd || '')
     .replace(MENSAGEM_GIT, (m, antes, git, _aspa, fim, corpo, pos, todo) => (
       aspasFechadas(todo.slice(0, pos)) && !corpo.split('\n').some((l) => l.trim() === fim) ? `${antes}${git}""` : m))
-    .replace(HEREDOC, (m, cabeca, destino, _aspa, _fim, pos, todo) => {
-      const resto = todo.slice(0, pos) + todo.slice(pos + m.length);
+    .replace(HEREDOC, (m, cabeca, destino, aspa, _fim, pos, todo) => {
+      // Sem aspas o shell expande $ e crase: o corpo só é texto se não tiver nenhum.
+      if (!aspa && /[$`]/.test(m.slice(cabeca.length))) return m;
+      const resto = (todo.slice(0, pos) + todo.slice(pos + m.length)).replace(SO_OLHA, '$1');
       // Arquivo citado de novo no mesmo comando pode ser executado nele.
       return aspasFechadas(todo.slice(0, pos)) && !resto.includes(path.basename(destino.replace(/["']/g, ''))) ? cabeca : m;
     });
@@ -41,7 +46,9 @@ export function semDados(cmd, { busca = false } = {}) {
 }
 
 // shortcut: divide por espaço, vírgula e redirecionamento; não entende variável nem curinga. Trocar por parser de shell se escapar algo real.
-export const comandoTocaSegredo = (cmd) => semDados(cmd).split(/[\s,;|&<>()=`]+/).some(ehSegredo);
+// --exclude=.env deixa o arquivo de fora: não é tocar nele.
+export const segredoNoComando = (cmd) => semDados(cmd).replace(/--exclude(-dir)?=("[^"\n]*"|'[^'\n]*'|[^\s;&|<>]+)/g, '').split(/[\s,;|&<>()=`]+/).find(ehSegredo);
+export const comandoTocaSegredo = (cmd) => Boolean(segredoNoComando(cmd));
 
 function rmRf(cmd) {
   return cmd.split(/[;&|]+/).some((parte) => {

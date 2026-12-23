@@ -288,7 +288,9 @@ const COMANDOS = {
     try {
       const f = (args[0] || '').toLowerCase();
       dizer('OPENCODE (US$ por milhão: entrada/saída · esforços)');
-      for (const m of doOpencode().filter((x) => x.id.toLowerCase().includes(f))) dizer(`${m.id} · ${m.entrada ?? '?'}/${m.saida ?? '?'} · ${m.esforcos.join(',') || 'sem esforço'}`);
+      const lista = doOpencode();
+      if (!lista.length) dizer('lista vazia: o servidor do OpenCode ainda pode estar carregando. Rode de novo em alguns segundos');
+      for (const m of lista.filter((x) => x.id.toLowerCase().includes(f))) dizer(`${m.id} · ${m.entrada ?? '?'}/${m.saida ?? '?'} · ${m.esforcos.join(',') || 'sem esforço'}`);
     } catch {
       dizer('OpenCode não respondeu: instalado e com login?');
     }
