@@ -104,7 +104,7 @@ export function disjuntor(cfg, { taskId = null, estado = null } = {}) {
     }
   }
   if (!motivos.length) return null;
-  const texto = `DISJUNTOR DO KIT ATIVO (${motivos.join('; ')}). Pare o processo: antes de continuar, abra o repositório do kit e rode /kit-melhorias para corrigir o kit e resolver os itens${taskId ? ` (ou zere reprocessos com "rodadas ${taskId} --zerar")` : ''}.`;
+  const texto = `DISJUNTOR DO KIT ATIVO (${motivos.join('; ')}). Tente 1x "autocorrigir" no CLI do kit (ou abra o repositório do kit e rode /kit-melhorias para corrigir e resolver os itens${taskId ? `, ou zere reprocessos com "rodadas ${taskId} --zerar"` : ''}). Se continuar ativo, pare e avise o usuário.`;
   return { motivos, texto };
 }
 

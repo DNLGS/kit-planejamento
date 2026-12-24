@@ -51,10 +51,10 @@ Task de exclusão, instalação de lib ou comando fora do kit: você faz. Só pe
    - CI reprovou → corrija a causa, commit e repita: ele usa o mesmo PR. Falhou 3 vezes, falta aprovação ou permissão → deixe o PR aberto e dê o link no FIM. Nunca contorne a proteção da branch.
 
 ## PARE (só nestes casos)
-- Disjuntor do kit ativo (erros internos, bloqueios repetidos ou reprocessos excessivos) → pare imediatamente e avise o usuário para corrigir o kit (`/melhorias`) antes de continuar.
+- Disjuntor do kit ativo → tente 1x `{{KIT}} autocorrigir`. Se continuar ativo → pare imediatamente e avise o usuário para corrigir o kit (`/melhorias`) antes de continuar.
 - 3 rodadas reprovadas → mostre os achados.
 - Mudança crítica: apaga ou migra dados sem volta, ou muda contrato público já usado por terceiros → pergunte.
 
-NÃO PARE: plano contradiz o código, escopo diferente ou tarefa maior que o nível → ajuste o plano pela melhor opção, registre em DECISOES e siga.
+NÃO PARE: plano contradiz o código, arquivo auxiliar/referência faltando em `ARQ`/`LER` (ex.: `.lpi`, `.csproj`, índice, contrato), `comandosExtras`/`leituraLivre`/`comandos` faltando em `.kit/config.json`, agentes desatualizados (`sincronizar`) ou tarefa maior que o nível → ajuste autonomamente (revalidando com `validar` quando alterar task), registre em DECISOES e siga.
 
 FIM: feito por task · commit · PR (link, com merge ou por que não) · prova (saída da suíte) · arquivado · aprendizados aprovados · `manual:` para o usuário conferir · não verificado · próximo passo (se houver pendência).

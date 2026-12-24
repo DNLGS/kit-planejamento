@@ -111,7 +111,8 @@ export function instalar({ ias = Object.keys(IAS), simular = false } = {}) {
     if (!simular && ia) limparVazias(f, ia === 'antigravity' ? path.dirname(IAS[ia].dir()) : IAS[ia].dir());
   }
   const todos = [...arquivos, ...antes.arquivos.filter(deOutra)];
-  op.faz(`registro em ${registro()}`, () => fs.writeFileSync(registro(), JSON.stringify({ quando: new Date().toISOString(), ias: [...new Set([...antes.ias, ...ias])], arquivos: todos }, null, 2)));
+  const fonte = path.resolve(FONTE) !== path.resolve(INSTALADO()) ? path.resolve(FONTE) : (antes.fonte || '');
+  op.faz(`registro em ${registro()}`, () => fs.writeFileSync(registro(), JSON.stringify({ quando: new Date().toISOString(), ...(fonte ? { fonte } : {}), ias: [...new Set([...antes.ias, ...ias])], arquivos: todos }, null, 2)));
   return op.passos;
 }
 

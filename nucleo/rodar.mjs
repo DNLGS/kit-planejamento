@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { faltasDe } from './andamento.mjs';
+import { autocorrigirKit } from './autocorrigir.mjs';
 import { barras } from './caminhos.mjs';
 import { INSTALADO, lerJson } from './config.mjs';
 import { garantirPasta } from './estado.mjs';
@@ -112,6 +113,7 @@ export function promptDoLote(lote, { cli, semCommits = false } = {}) {
     `MODO AUTÔNOMO (sessão nova, contexto limpo). Execute SOMENTE este lote: ${lista}.`,
     'Regras adicionais desta execução:',
     '- Não peça confirmação ao usuário. Decisões não críticas: escolha a melhor opção (padrão do projeto > mais simples > mais reversível), registre em DECISOES e siga.',
+    '- Autonomia operacional no projeto: se um agente bater em bloqueio legítimo ou devolver `FALTA:` evidente (ex.: arquivo auxiliar como `.lpi`/`.csproj`/índice faltando em `ARQ`, contrato/referência faltando em `LER` ou `leituraLivre`, ou comando fixo documentado nas regras do projeto faltando em `comandosExtras` / `comandos` do `.kit/config.json`), corrija a task ou o `.kit/config.json` autonomamente (rode `sincronizar` se alterou agentes/modelos, revalide com `validar`) e re-delegue. Não transforme erro de config/escopo do projeto em `CRITICO:`.',
     '- Ao terminar o lote com a suíte verde, conclua as tasks e faça o commit e o `publicar` (PR, merge e pull) automaticamente, salvo se "sem commits" foi pedido.',
     '- Se alguma task exigir DECISÃO CRÍTICA (ação destrutiva/irreversível, dinheiro/produção/segurança com risco de dano, ambiguidade sem desempate ou 3 rodadas reprovadas):',
     '  1) NÃO execute nem chute essa task.',
@@ -216,7 +218,7 @@ export function formatarResumo({ concluidas, pendencias, aguardando, commits, ro
   return linhas.join('\n');
 }
 
-export function rodarFila(cfg, { ia = '', alvo = '', modelo = '', limite = 20, semCommits = false, simular = false, cli = 'kit', log = () => {}, executarSessao = executarSessaoCli, verificar = null } = {}) {
+export function rodarFila(cfg, { ia = '', alvo = '', modelo = '', limite = 20, semCommits = false, simular = false, semAutocorrigir = false, cli = 'kit', log = () => {}, executarSessao = executarSessaoCli, verificar = null, autocorrigir = null, sincronizarProjeto = null } = {}) {
   const escolhida = detectarIa(ia);
   const pular = new Set(lerPendencias(cfg.principal).map((p) => p.id));
   const concluidas = [];
@@ -237,14 +239,39 @@ export function rodarFila(cfg, { ia = '', alvo = '', modelo = '', limite = 20, s
   }
 
   const checar = verificar ?? (executarSessao === executarSessaoCli ? verificarIa : null);
+  const autoCfg = cfg.autocorrigir || { ativo: true, maxTentativas: 1 };
+  const maxAuto = semAutocorrigir || autoCfg.ativo === false ? 0 : Math.max(0, Number(autoCfg.maxTentativas ?? 1));
+  const fnAuto = autocorrigir ?? (executarSessao === executarSessaoCli && maxAuto > 0
+    ? (motivo) => autocorrigirKit({ cfg, ia: escolhida, modelo, cli, motivoDisjuntor: motivo, executarSessao, sincronizarProjeto, log })
+    : null);
+  let tentativasAuto = 0;
   let verificado = false;
   let interrompidoPorDisjuntor = '';
   let interrompidoPorErro = '';
+
+  const tentarCurarDisjuntor = (parada) => {
+    if (!fnAuto || tentativasAuto >= maxAuto) return false;
+    if (checar && !verificado) { checar(escolhida); verificado = true; }
+    tentativasAuto++;
+    log(`[autocorreção ${tentativasAuto}/${maxAuto}] Disjuntor disparou — tentando corrigir o kit automaticamente...`);
+    const r = fnAuto(parada.texto);
+    if (r?.ok && !disjuntor(cfg)) {
+      log(`[autocorreção] ${r.motivo || 'Kit corrigido e reinstalado.'} Retomando a fila.`);
+      return true;
+    }
+    interrompidoPorDisjuntor = `${parada.texto}\nAutocorreção não resolveu: ${r?.motivo || 'disjuntor continuou ativo'}`;
+    log(interrompidoPorDisjuntor);
+    return false;
+  };
+
   while (rodadas < limite) {
     const paradaAntes = disjuntor(cfg);
     if (paradaAntes) {
-      interrompidoPorDisjuntor = paradaAntes.texto;
-      log(paradaAntes.texto);
+      if (tentarCurarDisjuntor(paradaAntes)) continue;
+      if (!interrompidoPorDisjuntor) {
+        interrompidoPorDisjuntor = paradaAntes.texto;
+        log(paradaAntes.texto);
+      }
       break;
     }
     const lote = selecionarLote(cfg, { alvo, pular });
@@ -277,8 +304,11 @@ export function rodarFila(cfg, { ia = '', alvo = '', modelo = '', limite = 20, s
       }
     }
     if (paradaDepois) {
-      interrompidoPorDisjuntor = paradaDepois.texto;
-      log(paradaDepois.texto);
+      if (tentarCurarDisjuntor(paradaDepois)) continue;
+      if (!interrompidoPorDisjuntor) {
+        interrompidoPorDisjuntor = paradaDepois.texto;
+        log(paradaDepois.texto);
+      }
       break;
     }
     const erroSessao = naoConcluidas.some(({ t }) => !pendenciasAgora.has(t.id))

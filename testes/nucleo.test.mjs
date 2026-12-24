@@ -8,6 +8,7 @@ import { concluir, resumo } from '../nucleo/andamento.mjs';
 import { trocar } from '../nucleo/ansi.mjs';
 import { buscar, carregar, colher, concluirFila, enfileirar, lerFila, lerPendentes, migrar, pegarFila, resolverPendentes, termos } from '../nucleo/aprendizados.mjs';
 import { arquivar, candidatos } from '../nucleo/arquivo.mjs';
+import { autocorrigirKit } from '../nucleo/autocorrigir.mjs';
 import { comandoBuild, compilar, logDoBuild } from '../nucleo/build.mjs';
 import { ehTeste, lerLista } from '../nucleo/caminhos.mjs';
 import { lerConfig, lerModelo } from '../nucleo/config.mjs';
@@ -23,7 +24,7 @@ import { vault } from '../nucleo/obsidian.mjs';
 import { montar } from '../nucleo/pacote.mjs';
 import { comandoTocaSegredo, ehSegredo, perigo, semDados } from '../nucleo/seguranca.mjs';
 import { avisoRunner, criar, integrar, pastaDe, ver } from '../nucleo/paralelo.mjs';
-import { executarSessaoCli, lerPendencias, registrarPendencia, removerPendencia, rodarFila, verificarIa } from '../nucleo/rodar.mjs';
+import { executarSessaoCli, lerPendencias, promptDoLote, registrarPendencia, removerPendencia, rodarFila, verificarIa } from '../nucleo/rodar.mjs';
 import { acharTask, impeditivos, lerTasks, marcarFeitas, prontas, proximoId, validar } from '../nucleo/tarefas.mjs';
 import { lerJUnit, rodarSuite } from '../nucleo/testes.mjs';
 import { projeto, TASK } from './apoio.mjs';
@@ -1354,4 +1355,108 @@ test('escopo: comandosExtras alcança revisor, busca somente-leitura segura pass
   const pacRev = preparar({ cfg: p.cfg, agente: 'revisor', prompt: 'TASK: T-012', ia: 'antigravity', cli: 'kit' }).prompt;
   assert.match(pacRev, /informe StartLine e EndLine/);
   assert.match(pacRev, /busca: git grep -n/);
+});
+
+test('autocorrigir: recusa repo sujo, reverte se npm test falhar, reinstala quando verde e retoma rodarFila', (t) => {
+  const p = usar(t);
+  const git = (dir, ...a) => execFileSync('git', ['-C', dir, ...a], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+
+  // Cria um repositório git simulando o kit-agentes.
+  const repoKit = path.join(path.dirname(p.raiz), `kit-repo-${Date.now()}`);
+  fs.mkdirSync(repoKit, { recursive: true });
+  t.after(() => fs.rmSync(repoKit, { recursive: true, force: true }));
+  fs.writeFileSync(path.join(repoKit, 'package.json'), JSON.stringify({ name: 'kit-agentes', version: '2.1.0' }));
+  fs.writeFileSync(path.join(repoKit, 'ok.mjs'), 'export const v = 1;\n');
+  git(repoKit, 'init');
+  git(repoKit, 'config', 'user.email', 'teste@local');
+  git(repoKit, 'config', 'user.name', 'Teste');
+  git(repoKit, 'add', '.');
+  git(repoKit, 'commit', '-m', 'init');
+  const headInicial = git(repoKit, 'rev-parse', 'HEAD');
+
+  // Dispara disjuntor com 2 erros internos.
+  registrar(p.cfg, { tipo: 'erro', texto: 'PreToolUse A: boom 1' });
+  registrar(p.cfg, { tipo: 'erro', texto: 'PreToolUse B: boom 2' });
+  assert.ok(disjuntor(p.cfg));
+
+  // 1) Repo sujo é recusado sem chamar sessão.
+  fs.writeFileSync(path.join(repoKit, 'sujo.txt'), 'nao commitado\n');
+  let chamou = 0;
+  const rSujo = autocorrigirKit({ cfg: p.cfg, ia: 'antigravity', fonte: repoKit, executarSessao: () => { chamou++; return { status: 0, saida: '' }; } });
+  assert.equal(rSujo.ok, false);
+  assert.match(rSujo.motivo, /não commitadas/);
+  assert.equal(chamou, 0);
+  fs.rmSync(path.join(repoKit, 'sujo.txt'));
+
+  // 2) Se npm test falhar após a IA editar/commitar no kit, tudo é revertido para o HEAD anterior.
+  const rFalha = autocorrigirKit({
+    cfg: p.cfg,
+    ia: 'antigravity',
+    fonte: repoKit,
+    executarSessao() {
+      fs.writeFileSync(path.join(repoKit, 'ok.mjs'), 'export const v = 2;\n');
+      fs.writeFileSync(path.join(repoKit, 'novo.mjs'), 'x\n');
+      git(repoKit, 'add', 'ok.mjs');
+      git(repoKit, 'commit', '-m', 'quebrado');
+      return { status: 0, saida: 'corrigido' };
+    },
+    testarKit: () => ({ status: 1, saida: 'fail' }),
+  });
+  assert.equal(rFalha.ok, false);
+  assert.equal(rFalha.revertido, true);
+  assert.equal(git(repoKit, 'rev-parse', 'HEAD'), headInicial);
+  assert.equal(git(repoKit, 'status', '--porcelain'), '');
+  assert.equal(fs.readFileSync(path.join(repoKit, 'ok.mjs'), 'utf8').trim(), 'export const v = 1;');
+
+  // 3) Quando npm test passa, reinstala, sincroniza o projeto e libera o disjuntor.
+  let instalou = 0;
+  let sincronizou = 0;
+  const rOk = autocorrigirKit({
+    cfg: p.cfg,
+    ia: 'antigravity',
+    fonte: repoKit,
+    executarSessao() {
+      fs.writeFileSync(path.join(repoKit, 'ok.mjs'), 'export const v = 3;\n');
+      git(repoKit, 'add', 'ok.mjs');
+      git(repoKit, 'commit', '-m', 'fix');
+      resolverMelhorias(listarMelhorias({ projeto: path.basename(p.raiz) }).map((g) => g.chave));
+      return { status: 0, saida: 'ok' };
+    },
+    testarKit: () => ({ status: 0, saida: 'ok' }),
+    instalarKit: () => { instalou++; return { status: 0, saida: 'ok' }; },
+    sincronizarProjeto: () => { sincronizou++; },
+  });
+  assert.equal(rOk.ok, true);
+  assert.equal(rOk.alterado, true);
+  assert.equal(instalou, 1);
+  assert.equal(sincronizou, 1);
+  assert.equal(disjuntor(p.cfg), null);
+
+  // 4) rodarFila chama autocorrigir quando o disjuntor dispara e retoma concluindo a task.
+  registrar(p.cfg, { tipo: 'erro', texto: 'PreToolUse C: boom 3' });
+  registrar(p.cfg, { tipo: 'erro', texto: 'PreToolUse D: boom 4' });
+  let tentativas = 0;
+  const rFila = rodarFila(p.cfg, {
+    ia: 'antigravity',
+    autocorrigir() {
+      tentativas++;
+      resolverMelhorias(listarMelhorias({ projeto: path.basename(p.raiz) }).map((g) => g.chave));
+      return { ok: true, motivo: 'corrigido' };
+    },
+    executarSessao() {
+      const f = path.join(p.raiz, 'docs/planos/cfop.md');
+      fs.writeFileSync(f, marcarFeitas(fs.readFileSync(f, 'utf8'), ['T-012']).md);
+      return { status: 0, saida: 'T-012 concluída' };
+    },
+  });
+  assert.equal(tentativas, 1);
+  assert.equal(rFila.interrompidoPorDisjuntor, '');
+  assert.deepEqual(rFila.concluidas.map((x) => x.id), ['T-012']);
+  assert.deepEqual(lerPendencias(p.raiz), []);
+
+  // 5) promptDoLote dá autonomia explícita para corrigir config e escopo do projeto sem virar CRITICO.
+  const prompt = promptDoLote([{ id: 'T-012', titulo: 'teste' }], { cli: 'kit' });
+  assert.match(prompt, /comandosExtras/);
+  assert.match(prompt, /leituraLivre/);
+  assert.match(prompt, /ARQ/);
 });

@@ -91,6 +91,7 @@ test('instalar: simula sem escrever, preserva o que é do usuário, é repetíve
 
   const de_novo = c.rodar(c.dir, 'instalar').tudo;
   assert.doesNotMatch(de_novo, /backup|hooks em/);
+  assert.equal(JSON.parse(ler(c.p('.kit-agentes/instalado.json'))).fonte, path.resolve(import.meta.dirname, '..'));
   assert.equal(JSON.parse(ler(c.p('.claude/settings.json'))).hooks.PreToolUse.length, 2);
   const doutor = c.rodar(c.dir, 'doutor').tudo;
   assert.match(doutor, /Claude Code: hook bloqueia comando perigoso/);

@@ -10,6 +10,7 @@ import { concluir, resumo } from './nucleo/andamento.mjs';
 import { lerFaixa, trocar } from './nucleo/ansi.mjs';
 import { buscar, carregar, formatar, lerFila, lerPendentes, migrar as migrarAprendizados, resolverPendentes } from './nucleo/aprendizados.mjs';
 import { arquivar, candidatos } from './nucleo/arquivo.mjs';
+import { autocorrigirKit } from './nucleo/autocorrigir.mjs';
 import { comandoBuild, compilar } from './nucleo/build.mjs';
 import { barras, mesmo } from './nucleo/caminhos.mjs';
 import { gravarConfig, INSTALADO, lerConfig, lerJson, normalizar, PADRAO, PAPEIS } from './nucleo/config.mjs';
@@ -22,7 +23,7 @@ import { cheia, listarMelhorias, registrar, resolverMelhorias } from './nucleo/m
 import { definirVault, gravarNota, listarNotas, pastas, semFrente, vault } from './nucleo/obsidian.mjs';
 import { avisoRunner, criar, descartar, integrar, ver } from './nucleo/paralelo.mjs';
 import { publicar } from './nucleo/publicar.mjs';
-import { lerPendencias, registrarPendencia, removerPendencia, rodarFila } from './nucleo/rodar.mjs';
+import { detectarIa, executarSessaoCli, lerPendencias, registrarPendencia, removerPendencia, rodarFila, verificarIa } from './nucleo/rodar.mjs';
 import { acharTask, impeditivos, listarTasks, prontas, validar } from './nucleo/tarefas.mjs';
 import { rodarSuite } from './nucleo/testes.mjs';
 
@@ -35,7 +36,8 @@ const OPCOES = {
   conhecimento: ['--todos', '--projeto', '--fonte', '--geral', '--atualizar'],
   melhorias: ['--normal'],
   custo: ['--todos'],
-  rodar: ['--ia', '--modelo', '--limite', '--sem-commits', '--simular'],
+  rodar: ['--ia', '--modelo', '--limite', '--sem-commits', '--simular', '--sem-autocorrigir'],
+  autocorrigir: ['--ia', '--modelo', '--projeto', '--fonte'],
   sincronizar: ['--simular'],
   migrar: ['--simular'],
   instalar: ['--remover', '--ia', '--simular'],
@@ -289,11 +291,33 @@ const COMANDOS = {
     const semCommits = op('sem-commits') || /\bsem\s+commits?\b/i.test(args.join(' '));
     const alvo = args.join(' ').replace(/\bsem\s+commits?\b/gi, '').trim();
     const r = rodarFila(c, {
-      ia, alvo, modelo: valorDe('modelo'), limite: lim, semCommits, simular: op('simular'), cli: comandoCli(),
+      ia, alvo, modelo: valorDe('modelo'), limite: lim, semCommits, simular: op('simular'), semAutocorrigir: op('sem-autocorrigir'), cli: comandoCli(),
+      sincronizarProjeto: (raiz) => sincronizar(raiz),
       log: (m) => dizer(m),
     });
     dizer(r.texto);
     if (r.interrompidoPorDisjuntor || r.interrompidoPorErro) process.exitCode = 1;
+  },
+
+  autocorrigir() {
+    const iaArg = valorDe('ia');
+    if (iaArg && !IAS[iaArg]) throw new Error(`--ia aceita: ${Object.keys(IAS).join(', ')}`);
+    const ia = detectarIa(iaArg);
+    verificarIa(ia);
+    const c = lerConfig(process.cwd());
+    const r = autocorrigirKit({
+      cfg: c,
+      ia,
+      modelo: valorDe('modelo'),
+      cli: comandoCli(),
+      fonte: valorDe('fonte'),
+      projeto: valorDe('projeto'),
+      executarSessao: executarSessaoCli,
+      sincronizarProjeto: (raiz) => sincronizar(raiz),
+      log: (m) => dizer(m),
+    });
+    dizer(r.motivo);
+    if (!r.ok) process.exitCode = 1;
   },
 
   modelos() {
@@ -460,7 +484,8 @@ const AJUDA_CMD = {
   pendencias: 'uso: pendencias [registrar T-012 "<motivo>" ["<rec>"] | resolver T-012|todas | limpar]',
   melhorias: 'uso: melhorias [anotar "<texto>" | resolver <código,código|todas> [--normal]]',
   custo: 'uso: custo [T-012] [--todos]',
-  rodar: 'uso: rodar [alvo] [--ia antigravity|claude|opencode] [--modelo <m>] [--limite N] [--sem-commits] [--simular]',
+  rodar: 'uso: rodar [alvo] [--ia antigravity|claude|opencode] [--modelo <m>] [--limite N] [--sem-commits] [--simular] [--sem-autocorrigir]',
+  autocorrigir: 'uso: autocorrigir [--ia antigravity|claude|opencode] [--modelo <m>] [--projeto <nome>] [--fonte <dir>]',
   modelos: 'uso: modelos [filtro]',
   configurar: 'uso: configurar [<ia> <papel> <modelo#esforço|->]',
   especialidade: 'uso: especialidade <area> "<quando usar>"',

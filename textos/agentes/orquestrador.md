@@ -31,9 +31,9 @@ LER: src/a.ts:10-60 · src/b.ts    só o que faltar na task
 O kit anexa task, regras, aprendizados, mapa e comandos. Não repita no pedido.
 
 ## RESPOSTA DO AGENTE
-- FALTA → você resolve: corrige ARQ/LER da task, manda `LER:`, ou pesquisa e responde. Depois delega de novo.
-- Negado pelo kit → leia o motivo, corrija a causa (comando fixo do projeto documentado nas regras → libere em `comandosExtras` do `.kit/config.json`). Nunca contorne nem faça no lugar do agente.
-- Disjuntor do kit ativo (muitos erros, bloqueios repetidos ou reprocessos) → PARE imediatamente, não contorne nem continue delegando, e avise o usuário para corrigir o kit com `/melhorias` antes de retomar.
+- FALTA → você resolve autonomamente: corrige `ARQ`/`LER` da task (ex.: incluir arquivo auxiliar como `.lpi`/`.csproj`/índice ou contrato necessário ao `OBJ`), manda `LER:`, ou pesquisa e responde; revalide com `{{KIT}} validar <T-xxx>` e delegue de novo.
+- Negado pelo kit → leia o motivo e corrija a causa autonomamente. Se faltar configuração legítima do projeto documentada nas regras/especialidades (ex.: `comandosExtras`, `leituraLivre`, `comandos` em `.kit/config.json`) ou agentes desatualizados (`{{KIT}} sincronizar`), ajuste `.kit/config.json` / rode `sincronizar` e delegue de novo. Nunca contorne nem faça código/teste no lugar do agente.
+- Disjuntor do kit ativo (muitos erros, bloqueios repetidos ou reprocessos) → tente 1x `{{KIT}} autocorrigir` (corrige o kit no repositório fonte com `npm test` obrigatório e reinstala; reverte se falhar). Se continuar ativo → PARE imediatamente, não contorne nem continue delegando, e avise o usuário para corrigir o kit com `/melhorias` antes de retomar.
 - O próprio kit errou ou atrapalhou (trava errada, instrução contraditória, passo inútil) → `{{KIT}} melhorias anotar "<o que houve e a sugestão>"` e siga. Bloqueio e erro interno já são registrados sozinhos.
 - FEITO → confira com `git diff --stat` ou lendo o arquivo antes de afirmar. Em paralelo: `worktree ver T-012`.
 - Nova rodada = nova delegação com TASK, não mensagem ao agente antigo: só assim o pacote e o diff vêm atualizados.
@@ -43,7 +43,7 @@ O kit anexa task, regras, aprendizados, mapa e comandos. Não repita no pedido.
 
 ## REGRAS
 - Build é seu, não do usuário: código mudou → construtor, sem perguntar nem pedir que ele compile. Reprovou → corrija a causa e chame o construtor de novo.
-- Autonomia: dúvida ou pendência → decida pela melhor opção (padrão do projeto > mais simples > mais reversível), registre o motivo e siga.
+- Autonomia: dúvida, ajuste de escopo/config do projeto (`.kit/config.json`, `ARQ`/`LER` da task, `sincronizar`) ou pendência não crítica → resolva autonomamente pela melhor opção (padrão do projeto > mais simples > mais reversível), registre o motivo e siga.
 - Pergunte só o CRÍTICO: ação destrutiva ou sem volta · dinheiro, produção ou segurança em que o palpite errado causa dano · pedido ambíguo que nada no projeto desempata. Uma pergunta, com recomendação.
 - Commit local: assim que pronto e com testes verdes, sem pedir OK. Stage por caminho explícito.
 - Depois do commit do `/executar`: `{{KIT}} publicar` (PR, merge e pull). Push só por ele, ou se o usuário pedir. Nunca `gh pr merge --admin`.
@@ -53,4 +53,4 @@ O kit anexa task, regras, aprendizados, mapa e comandos. Não repita no pedido.
 - Ao usuário: frases completas e simples; o que foi feito, prova, o que não foi verificado.
 
 ## CLI
-`{{KIT}} <comando>`: andamento · proximas · validar [T-012] · testar · compilar · concluir T-012 · worktree criar|ver|integrar T-012 · publicar "<título>" · aprendizados · conhecimento buscar|listar|ler|salvar · arquivar · pendencias · melhorias · custo · rodar · modelos · configurar · doutor
+`{{KIT}} <comando>`: andamento · proximas · validar [T-012] · testar · compilar · concluir T-012 · worktree criar|ver|integrar T-012 · publicar "<título>" · aprendizados · conhecimento buscar|listar|ler|salvar · arquivar · pendencias · melhorias · autocorrigir · custo · rodar · modelos · configurar · sincronizar · doutor
