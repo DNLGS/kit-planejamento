@@ -6,10 +6,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { ehAnsi, TROCAS } from './ansi.mjs';
 import { buscar, carregar, formatar, pegarFila } from './aprendizados.mjs';
-import { comandosDe, perfilDe } from './escopo.mjs';
-import { barras, ehTeste, lerTexto } from './caminhos.mjs';
+import { comandosDe, perfilDe, tetoLeitura } from './escopo.mjs';
+import { barras, ehTeste, lerTexto, relativo } from './caminhos.mjs';
 import { mapa, textoDoMapa } from './mapa.mjs';
-import { direta, proximoId } from './tarefas.mjs';
+import { direta, proximoId, semTestador } from './tarefas.mjs';
 
 const MODELOS = path.join(import.meta.dirname, '..', 'textos', 'modelos');
 
@@ -61,6 +61,16 @@ function diff(raiz, arquivos) {
   }
 }
 
+// Se a task não couber no teto por causa de CONTRATO longo, move CONTRATO para o fim para preservar FAZER, TESTES e PRONTO.
+function priorizarTask(texto, limite) {
+  if (texto.length <= limite) return texto;
+  const m = texto.match(/^(- (?:\*\*)?CONTRATO\b[\s\S]*?)(?=\n- [^\s]|(?![\s\S]))/m);
+  if (!m) return texto;
+  const antes = texto.slice(0, m.index).trimEnd();
+  const depois = texto.slice(m.index + m[1].length).trimStart();
+  return depois ? `${antes}\n${depois}\n${m[1]}` : texto;
+}
+
 export function montar({ cfg, agente, task, worktree, liberados = [], cli, nivel }) {
   const perfil = perfilDe(agente);
   const raiz = worktree || cfg.raiz;
@@ -70,7 +80,9 @@ export function montar({ cfg, agente, task, worktree, liberados = [], cli, nivel
   const fixos = [];
   if (worktree) partes.push(`PASTA: ${worktree}\nTrabalhe só nela, com caminhos absolutos. Comandos: cd "${worktree}" && <comando>`);
 
+  let idxTask = -1;
   if (task && perfil.base !== 'escriba') {
+    idxTask = partes.length;
     partes.push(`# TASK\n${task.texto}`);
     const c = citados(cfg, task.texto);
     if (c) partes.push(`# REGRAS CITADAS\n${c}`);
@@ -90,7 +102,8 @@ export function montar({ cfg, agente, task, worktree, liberados = [], cli, nivel
       return textoDoMapa(`${a.caminho}${a.faixa ? `:${a.faixa.join('-')}` : ''}`, mapa(abs, { faixa: a.faixa }));
     }).filter(Boolean);
     if (mapas.length) partes.push(`# MAPA (linha: declaração)\n${mapas.join('\n')}`);
-    fixos.push(`LEITURA: até ${cfg.limites.linhasPorLeitura} linhas por vez. Arquivo maior: informe início e quantidade já na primeira leitura.`);
+    const tetoLinhas = tetoLeitura(cfg, perfil, { task, liberados, raiz });
+    fixos.push(`LEITURA: até ${cfg.limites.linhasPorLeitura} linhas por vez (teto: ${tetoLinhas}). Arquivo maior: informe início e quantidade.`);
     const ansi = [...new Set([...(task ? [...task.leitura, ...task.escrita] : []), ...liberados].map((a) => a.caminho))].filter((f) => ehAnsi(path.resolve(raiz, f)));
     if (ansi.length && cli) {
       const editar = perfil.escreve === 'codigo' || perfil.escreve === 'teste'
@@ -99,8 +112,12 @@ export function montar({ cfg, agente, task, worktree, liberados = [], cli, nivel
     }
   }
 
-  const escreveTudo = perfil.base === 'programador' && direta(task);
-  if (escreveTudo) fixos.push('# TASK DIRETA\nVocê escreve também o teste: primeiro ele, falhando, depois o código. Não enfraqueça teste que já existe.');
+  const escreveTudo = perfil.base === 'programador' && semTestador(task);
+  if (escreveTudo) {
+    fixos.push(direta(task)
+      ? '# TASK DIRETA\nVocê escreve também o teste: primeiro ele, falhando, depois o código. Não enfraqueça teste que já existe.'
+      : '# SEM TESTADOR (infra/config)\nVocê escreve também os testes listados em ARQ. Não enfraqueça teste que já existe.');
+  }
   if (task && (perfil.base === 'testador' || escreveTudo)) {
     const v = testeVizinho(raiz, task);
     if (v) partes.push(`# TESTE VIZINHO (copie o estilo): ${v.rel}\n${v.texto}`);
@@ -123,18 +140,24 @@ export function montar({ cfg, agente, task, worktree, liberados = [], cli, nivel
     if (ja.size) partes.push(`# JÁ NO OBSIDIAN (não repita)\n${[...ja.values()].slice(0, 10).map((r) => r.texto.slice(0, 300)).join('\n\n')}`);
   }
 
-  const comandos = Object.entries(comandosDe(perfil, { cfg, task, cli })).map(([k, c]) => `${k}: ${c}`);
+  const comandos = Object.entries(comandosDe(perfil, { cfg, task, cli, agente })).map(([k, c]) => `${k}: ${c}`);
   // A sessão pode estar numa subpasta, e o comando é relativo à raiz.
   const onde = worktree ? '' : `Rode na raiz: cd "${raiz}" && <comando>\n`;
-  if (comandos.length) fixos.push(`# COMANDOS PERMITIDOS (só estes, um por vez)\n${onde}${comandos.join('\n')}`);
-  if (['teste', 'codigo'].includes(perfil.escreve)) fixos.push('CÓPIA DE SEGURANÇA: não crie .bak nem copie arquivo, mesmo que uma regra peça. O git guarda o que foi commitado e o "trocar" do kit já salva uma cópia.');
+  if (comandos.length) fixos.push(`# COMANDOS PERMITIDOS (só estes, um por vez; nunca leia/edite por shell)\n${onde}${comandos.join('\n')}`);
+  if (['teste', 'codigo'].includes(perfil.escreve)) fixos.push('CÓPIA DE SEGURANÇA: não crie .bak nem copie arquivo (git e "trocar" já guardam).');
 
   if (perfil.suite && cfg.comandos.coverage) fixos.push(`COBERTURA MÍNIMA: ${cfg.coberturaMinima}%`);
 
-  let corpo = partes.join('\n\n');
   const fixo = fixos.join('\n\n');
   const cabe = Math.max(0, teto - fixo.length);
-  if (corpo.length > cabe) corpo = `${corpo.slice(0, cabe)}\n… pacote cortado em ${teto} caracteres`;
+  if (idxTask >= 0 && task) partes[idxTask] = `# TASK\n${priorizarTask(task.texto, cabe)}`;
+  let corpo = partes.join('\n\n');
+  if (corpo.length > cabe) {
+    const taskRel = task?.arquivo ? relativo(cfg.raiz, task.arquivo) : null;
+    const ondeTask = taskRel && task?.linha && task?.linhaFim ? `${taskRel}:${task.linha}-${task.linhaFim}` : taskRel;
+    const aviso = `\n… pacote cortado em ${teto} caracteres${ondeTask ? ` (resto da task: ${ondeTask})` : ''}`;
+    corpo = `${corpo.slice(0, Math.max(0, cabe - aviso.length))}${aviso}`;
+  }
   corpo = [corpo, fixo].filter(Boolean).join('\n\n');
 
   if (perfil.base === 'revisor') {

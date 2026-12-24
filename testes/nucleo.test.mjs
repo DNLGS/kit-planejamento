@@ -13,8 +13,8 @@ import { ehTeste, lerLista } from '../nucleo/caminhos.mjs';
 import { lerConfig, lerModelo } from '../nucleo/config.mjs';
 import { acharMarkitdown, converter, limparConvertidos } from '../nucleo/converter.mjs';
 import { conferir, encerrar, preparar, registrarEdicao, vincular } from '../nucleo/despacho.mjs';
-import { antes, pedirBuild, precisaTestar } from '../nucleo/eventos.mjs';
-import { comandosDe, decidir, perfilDe } from '../nucleo/escopo.mjs';
+import { antes, depoisDeEditar, pedirBuild, precisaTestar } from '../nucleo/eventos.mjs';
+import { comandosDe, decidir, perfilDe, tetoLeitura } from '../nucleo/escopo.mjs';
 import { atualizar, lerEstado } from '../nucleo/estado.mjs';
 import { custos } from '../nucleo/custo.mjs';
 import { mapa } from '../nucleo/mapa.mjs';
@@ -23,7 +23,7 @@ import { vault } from '../nucleo/obsidian.mjs';
 import { montar } from '../nucleo/pacote.mjs';
 import { comandoTocaSegredo, ehSegredo, perigo, semDados } from '../nucleo/seguranca.mjs';
 import { avisoRunner, criar, integrar, pastaDe, ver } from '../nucleo/paralelo.mjs';
-import { lerPendencias, registrarPendencia, removerPendencia, rodarFila } from '../nucleo/rodar.mjs';
+import { lerPendencias, registrarPendencia, removerPendencia, rodarFila, verificarIa } from '../nucleo/rodar.mjs';
 import { acharTask, impeditivos, lerTasks, marcarFeitas, prontas, proximoId, validar } from '../nucleo/tarefas.mjs';
 import { lerJUnit, rodarSuite } from '../nucleo/testes.mjs';
 import { projeto, TASK } from './apoio.mjs';
@@ -1108,4 +1108,121 @@ test('escopo: busca em pasta lista os arquivos, .bak é recusado, Select-Object 
   assert.equal(d('shell', { comando: 'npm test 2>&1 | Select-Object -Last 40' }), null);
   assert.ok(d('shell', { comando: 'npm test | Select-Object -Last 40; rm x' }));
   assert.equal(d('ler', { caminho: 'src/cte.mjs', linhasLidas: 1500 }), null);
+});
+
+// ---------- /kit-melhorias de 2026-12-23 ----------
+
+test('caminhos e tarefas: dotfiles longos em ARQ e manifestos Lazarus/Docker no validar', (t) => {
+  const l = lerLista('.prettierignore (novo) · .gitattributes (novo) · .editorconfig · .gitignore · ... · Dockerfile');
+  assert.deepEqual(l.map((x) => x.caminho), ['.prettierignore', '.gitattributes', '.editorconfig', '.gitignore']);
+
+  const taskDocker = TASK.replace('LIB: nenhuma', 'LIB: ACBr (na imagem); fcl-web')
+    .replace('src/cfop.mjs (novo)', '.prettierignore (novo) · .gitattributes (novo)');
+  const p = usar(t, { arquivos: {
+    'docs/planos/cfop.md': taskDocker,
+    'package.json': '{"dependencies":{"zod":"4"}}',
+    'infra/docker/emissor.Dockerfile': 'FROM debian\nRUN git clone acbr\n',
+    'apps/emissor/emissor.lpi': '<RequiredPackages><Item Name="fcl-web"/></RequiredPackages>',
+  } });
+  const task = acharTask(p.cfg, 'T-012');
+  assert.deepEqual(validar(p.cfg, task), []);
+  assert.equal(decidir({ cfg: p.cfg, agente: 'programador', task, acao: 'criar', caminho: '.prettierignore' }), null);
+  assert.equal(decidir({ cfg: p.cfg, agente: 'programador', task, acao: 'criar', caminho: '.gitattributes' }), null);
+  assert.equal(decidir({ cfg: p.cfg, agente: 'programador', task, acao: 'ler', caminho: 'infra/docker/emissor.Dockerfile' }), null);
+  assert.equal(decidir({ cfg: p.cfg, agente: 'programador', task, acao: 'ler', caminho: 'apps/emissor/emissor.lpi' }), null);
+});
+
+test('escopo: task infra/config sem testador libera testes de ARQ ao programador, mas mantém revisão', (t) => {
+  const infra = TASK.replace('TIPO: api', 'TIPO: infra');
+  const p = usar(t, { arquivos: { 'docs/planos/cfop.md': infra } });
+  const task = acharTask(p.cfg, 'T-012');
+  assert.equal(decidir({ cfg: p.cfg, agente: 'programador', task, acao: 'criar', caminho: 'tests/cfop.test.mjs' }), null);
+  assert.match(montar({ cfg: p.cfg, agente: 'programador', task }), /# SEM TESTADOR/);
+  atualizar(p.raiz, (e) => {
+    e.testes = { status: 'PASSOU', inicio: Date.now() + 1, raiz: p.raiz };
+    e.build = { status: 'PASSOU', inicio: Date.now() + 1, raiz: p.raiz };
+  });
+  assert.throws(() => concluir(p.cfg, 'T-012'), /sem revisão/);
+});
+
+test('escopo e pacote: teto soma arquivos inteiros de ARQ+LER e pacote preserva TESTES/FAZER', (t) => {
+  const gerado = Array.from({ length: 1900 }, (_, i) => `export const a${i} = ${i};`).join('\n');
+  const spec = Array.from({ length: 1100 }, (_, i) => `campo_${i}: string`).join('\n');
+  const contratoLongo = Array.from({ length: 400 }, (_, i) => `  campo_${i}: string; // detalhe longo`).join('\n');
+  const taskGrande = TASK.replace('src/cfop.mjs (novo)', 'src/gerado.ts')
+    .replace('src/grande.mjs:400-480 · src/cte.mjs', 'src/spec.yaml:1-300 · src/cte.mjs')
+    .replace('  export function validarCfop(cfop, ufOrig, ufDest) // string', contratoLongo);
+  const p = usar(t, { arquivos: { 'docs/planos/cfop.md': `# Plano\n\n${taskGrande}\n\n### T-099: Outra\n- [ ] Concluída\n- TIPO: api\n`, 'src/gerado.ts': gerado, 'src/spec.yaml': spec } });
+  const task = acharTask(p.cfg, 'T-012');
+  const teto = tetoLeitura(p.cfg, perfilDe('revisor'), { task, raiz: p.raiz });
+  assert.ok(teto >= 1500 + 1900 + 300, String(teto));
+  assert.equal(decidir({ cfg: p.cfg, agente: 'revisor', task, acao: 'ler', caminho: 'src/gerado.ts', faixa: { ini: 1, qtd: 300 }, linhasLidas: 2500 }), null);
+
+  const pac = montar({ cfg: p.cfg, agente: 'testador', task });
+  assert.match(pac, /teto: \d+/);
+  assert.match(pac, /- FAZER: 1\) primeiro dígito/);
+  assert.match(pac, /- TESTES: 5353 SP SP vazio/);
+  assert.match(pac, /resto da task: docs\/planos\/cfop\.md:\d+-\d+/);
+  assert.match(pac, /nunca leia\/edite por shell/);
+  // Agente pode ler as linhas da própria task em docs/planos/cfop.md, mas não outra task depois dela.
+  assert.equal(decidir({ cfg: p.cfg, agente: 'testador', task, acao: 'ler', caminho: 'docs/planos/cfop.md', faixa: { ini: task.linha, qtd: 20 } }), null);
+  assert.match(decidir({ cfg: p.cfg, agente: 'testador', task, acao: 'ler', caminho: 'docs/planos/cfop.md', faixa: { ini: task.linhaFim + 25, qtd: 5 } }), /leia só/);
+});
+
+test('escopo: pasta de testes, junit.xml, leituraLivre, comandosExtras e bloqueio de formatador em massa', (t) => {
+  const comFormat = TASK.replace('`npm test` verde', '`npm test` e `npm run format` verdes');
+  const p = usar(t, {
+    config: {
+      comandos: { test: 'npm test', format: 'npm run format' },
+      leituraLivre: ['dist/emissor/*.xml'],
+      comandosExtras: { 'programador-emissor': ['wsl docker run --rm emissor grep'], '*': ['rm -rf /'] },
+    },
+    arquivos: {
+      'docs/planos/cfop.md': comFormat,
+      'apps/emissor/testes/TesteCte.pas': 'unit TesteCte;\n',
+      'dist/emissor/junit.xml': '<testsuite/>',
+      'dist/emissor/saida.xml': '<cte/>',
+    },
+  });
+  const task = acharTask(p.cfg, 'T-012');
+  const d = (agente, acao, caminho, extra) => decidir({ cfg: p.cfg, agente, task, acao, caminho, ...extra });
+
+  assert.equal(d('programador-forte', 'buscar', 'apps/emissor/testes'), null);
+  assert.equal(d('testador', 'ler', 'dist/emissor/junit.xml'), null);
+  assert.equal(d('programador', 'ler', 'dist/emissor/saida.xml'), null);
+  assert.match(d('programador', 'editar', 'dist/emissor/saida.xml'), /fora de ARQ/);
+  assert.match(d('programador', 'ler', '.env'), /segredo/);
+
+  assert.equal(d('programador-emissor', 'shell', null, { comando: 'wsl docker run --rm emissor grep -rn InfCTe /opt/acbr' }), null);
+  assert.ok(d('programador', 'shell', null, { comando: 'wsl docker run --rm emissor grep -rn InfCTe /opt/acbr' }));
+  assert.ok(d('programador-emissor', 'shell', null, { comando: 'wsl docker run --rm emissor grep x; rm -rf .' }));
+  assert.ok(d('programador-emissor', 'shell', null, { comando: 'rm -rf /' }));
+  // Formatador em massa não entra em COMANDOS PERMITIDOS nem no hook depoisDeEditar.
+  assert.ok(d('programador', 'shell', null, { comando: 'npm run format' }));
+  assert.ok(d('testador', 'shell', null, { comando: 'npm run format' }));
+  assert.equal(depoisDeEditar(path.join(p.raiz, 'src/cte.mjs'), 's1'), null);
+
+  // Formatador por arquivo ausente antes do install é pulado em silêncio.
+  const p2 = usar(t, { config: { comandos: { test: 'npm test', format: 'formatador_que_nao_existe_xyz --write {file}' } } });
+  assert.equal(depoisDeEditar(path.join(p2.raiz, 'src/cte.mjs'), 's1'), null);
+});
+
+test('rodar: pré-checagem da IA falha antes do laço sem gravar pendência', (t) => {
+  const p = usar(t);
+  assert.throws(() => verificarIa('claude', { executar: () => ({ status: 1, stderr: 'not found' }) }), /não encontrada/);
+  assert.throws(() => verificarIa('claude', {
+    executar: (_bin, a) => (a[0] === '--version' ? { status: 0, stdout: '2.0.0' } : { status: 0, stdout: '{"loggedIn":false}' }),
+  }), /sem login ativo/);
+  assert.doesNotThrow(() => verificarIa('claude', {
+    executar: (_bin, a) => (a[0] === '--version' ? { status: 0, stdout: '2.0.0' } : { status: 0, stdout: '{"loggedIn":true}' }),
+  }));
+
+  let chamouSessao = 0;
+  assert.throws(() => rodarFila(p.cfg, {
+    ia: 'claude',
+    verificar: () => { throw new Error('CLI "claude" sem login ativo'); },
+    executarSessao: () => { chamouSessao++; return { status: 0, saida: '' }; },
+  }), /sem login ativo/);
+  assert.equal(chamouSessao, 0);
+  assert.deepEqual(lerPendencias(p.raiz), []);
 });

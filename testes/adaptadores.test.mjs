@@ -145,6 +145,9 @@ test('configurar e sincronizar: modelo por projeto nas duas IAs, sem estragar op
   assert.match(ler(path.join(p.raiz, '.agents/agents/programador.md')), /model: pro\nsubagent: true\nmainAgent: false/);
   assert.match(ler(path.join(p.raiz, '.agents/agents/programador-tributos.md')), /model: pro[\s\S]*ICMS usa tabela T/);
   assert.match(c.rodar(p.raiz, 'configurar', 'antigravity', 'programar', 'modelo-fake').tudo, /inválido no Antigravity/);
+  assert.match(c.rodar(p.raiz, 'configurar', 'antigravity', 'programar', 'gemini-4-neon-medium').tudo, /inválido no Antigravity/);
+  assert.match(c.rodar(p.raiz, 'configurar', 'antigravity', 'programar', 'Gemini Neon (High)').tudo, /inválido no Antigravity/);
+  assert.doesNotMatch(c.rodar(p.raiz, 'modelos').tudo, /agy models/);
   assert.match(c.rodar(p.raiz, 'configurar', 'antigravity', 'orquestrar', 'pro').tudo, /própria sessão/);
   c.rodar(p.raiz, 'configurar', 'antigravity', 'programar', '-');
   assert.equal(fs.existsSync(path.join(p.raiz, '.agents/agents/programador.md')), false);
@@ -262,6 +265,20 @@ test('hook do Claude: delega com pacote, fecha o escopo, colhe anotação e reag
   assert.match(pre('Write', { file_path: path.join(p.raiz, 'src/cte.mjs'), content: '' }, 'a1').permissionDecisionReason, /fora de ARQ/);
   assert.equal(pre('Edit', { file_path: path.join(p.raiz, 'tests/cfop.test.mjs') }, 'a1').permissionDecision, 'deny');
   for (const [f, i] of [['WebFetch', { url: 'x' }], ['mcp__x__y', {}], ['Agent', {}], ['Bash', { command: 'type src\\outro.mjs' }]]) assert.equal(pre(f, i, 'a1').permissionDecision, 'deny', f);
+  // Saída longa salva pelo Claude Code em tool-results da própria sessão pode ser lida, nunca escrita nem de outra sessão.
+  const trSaida = c.p('t/tool-results/out.txt');
+  fs.mkdirSync(path.dirname(trSaida), { recursive: true });
+  fs.writeFileSync(trSaida, 'build ok\n');
+  assert.equal(pre('Read', { file_path: trSaida }, 'a1'), undefined);
+  assert.equal(pre('Write', { file_path: trSaida, content: 'x' }, 'a1').permissionDecision, 'deny');
+  const outraSessao = c.p('.claude/projects/proj/outra/tool-results/out.txt');
+  fs.mkdirSync(path.dirname(outraSessao), { recursive: true });
+  fs.writeFileSync(outraSessao, 'segredo\n');
+  assert.match(pre('Read', { file_path: outraSessao }, 'a1').permissionDecisionReason, /fora de/);
+  const mesmaSessao = c.p('.claude/projects/proj/s/tool-results/out2.txt');
+  fs.mkdirSync(path.dirname(mesmaSessao), { recursive: true });
+  fs.writeFileSync(mesmaSessao, 'ok\n');
+  assert.equal(pre('Read', { file_path: mesmaSessao }, 'a1'), undefined);
 
   c.hook({ ...base, hook_event_name: 'SubagentStop', agent_id: 'a1', agent_type: 'programador', last_assistant_message: 'FEITO: x\nANOTAR: bug: emitir aceita CFOP vazio' });
   assert.match(ler(path.join(p.raiz, '.kit/fila/aprendizados.jsonl')), /CFOP vazio/);
@@ -518,4 +535,23 @@ test('melhorias: hook coleta bloqueio, erro, falta de veredito e sugestão; cli 
   assert.match(c.rodar(c.dir, 'custo', '--todos').stdout, /T-012/);
   c.rodar(p.raiz, 'instalar', '--remover');
   assert.ok(fs.existsSync(c.p('.kit-agentes/melhorias.jsonl')));
+});
+
+test('cli: --help/-h mostra uso sem executar e opção desconhecida falha', (t) => {
+  const c = casa(t);
+  const p = projeto();
+  t.after(p.fim);
+  for (const a of [['--help'], ['-h']]) {
+    const r = c.rodar(p.raiz, ...a);
+    assert.equal(r.status, 0, r.tudo);
+    assert.match(r.stdout, /^comandos:/);
+  }
+  for (const flag of ['--help', '-h']) {
+    const r = c.rodar(p.raiz, 'publicar', flag);
+    assert.equal(r.status, 0, r.tudo);
+    assert.match(r.stdout, /uso: publicar/);
+  }
+  const ruim = c.rodar(p.raiz, 'publicar', '--desconhecida');
+  assert.equal(ruim.status, 1);
+  assert.match(ruim.tudo, /opção desconhecida em publicar: --desconhecida/);
 });

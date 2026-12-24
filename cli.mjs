@@ -27,9 +27,22 @@ import { acharTask, impeditivos, listarTasks, prontas, validar } from './nucleo/
 import { rodarSuite } from './nucleo/testes.mjs';
 
 const [cmd = 'ajuda', ...resto] = process.argv.slice(2);
+const COM_VALOR = new Set(['--forcar', '--ia', '--modelo', '--limite', '--fonte', '--projeto']);
+const OPCOES = {
+  concluir: ['--forcar'],
+  rodadas: ['--zerar'],
+  worktree: ['--sim', '--forcar'],
+  conhecimento: ['--todos', '--projeto', '--fonte', '--geral', '--atualizar'],
+  melhorias: ['--normal'],
+  custo: ['--todos'],
+  rodar: ['--ia', '--modelo', '--limite', '--sem-commits', '--simular'],
+  sincronizar: ['--simular'],
+  migrar: ['--simular'],
+  instalar: ['--remover', '--ia', '--simular'],
+};
 const op = (nome) => resto.includes(`--${nome}`);
 const valorDe = (nome) => { const i = resto.indexOf(`--${nome}`); return i < 0 ? '' : resto[i + 1] || ''; };
-const args = resto.filter((a, i) => !a.startsWith('--') && !['--forcar', '--ia', '--modelo', '--limite', '--fonte', '--projeto'].includes(resto[i - 1]));
+const args = resto.filter((a, i) => !a.startsWith('--') && !COM_VALOR.has(resto[i - 1]));
 // Quem chamou, para a suíte e a edição contarem para a sessão certa.
 const sessao = process.env.KIT_SESSAO || process.env.CLAUDE_CODE_SESSION_ID;
 const dizer = (t) => process.stdout.write(`${t}\n`);
@@ -284,7 +297,7 @@ const COMANDOS = {
 
   modelos() {
     dizer('CLAUDE CODE: haiku · sonnet · opus · fable (ou id claude-...) · esforço low, medium, high, xhigh, max');
-    dizer('ANTIGRAVITY: inherit · flash_lite · flash · pro (ou rode "agy models" para nomes completos)');
+    dizer('ANTIGRAVITY: inherit · flash_lite · flash · pro');
     try {
       const f = (args[0] || '').toLowerCase();
       dizer('OPENCODE (US$ por milhão: entrada/saída · esforços)');
@@ -428,9 +441,51 @@ const COMANDOS = {
   ajuda: () => dizer(`comandos: ${Object.keys(COMANDOS).filter((x) => x !== 'ajuda').join(' · ')}`),
 };
 
+const AJUDA_CMD = {
+  andamento: 'uso: andamento',
+  proximas: 'uso: proximas',
+  validar: 'uso: validar [T-012 ...]',
+  ler: 'uso: ler <arquivo> [início-fim]',
+  trocar: 'uso: trocar <arquivo>',
+  testar: 'uso: testar',
+  compilar: 'uso: compilar',
+  concluir: 'uso: concluir T-012 [--forcar "<motivo>"]',
+  rodadas: 'uso: rodadas T-012 --zerar',
+  worktree: 'uso: worktree criar|ver|integrar|descartar T-012 [--sim] [--forcar "<motivo>"]',
+  publicar: 'uso: publicar ["<título do PR>"]',
+  aprendizados: 'uso: aprendizados [aprovar 1,3] [descartar 2]',
+  conhecimento: 'uso: conhecimento listar|buscar|ler|converter|salvar|limpar|migrar|vault [...]',
+  arquivar: 'uso: arquivar [nome ...]',
+  pendencias: 'uso: pendencias [registrar T-012 "<motivo>" ["<rec>"] | resolver T-012|todas | limpar]',
+  melhorias: 'uso: melhorias [anotar "<texto>" | resolver <código,código|todas> [--normal]]',
+  custo: 'uso: custo [T-012] [--todos]',
+  rodar: 'uso: rodar [alvo] [--ia antigravity|claude|opencode] [--modelo <m>] [--limite N] [--sem-commits] [--simular]',
+  modelos: 'uso: modelos [filtro]',
+  configurar: 'uso: configurar [<ia> <papel> <modelo#esforço|->]',
+  especialidade: 'uso: especialidade <area> "<quando usar>"',
+  sincronizar: 'uso: sincronizar [--simular]',
+  iniciar: 'uso: iniciar [docsDir]',
+  migrar: 'uso: migrar [--simular]',
+  instalar: 'uso: instalar [--ia <ia,...>] [--remover] [--simular]',
+  doutor: 'uso: doutor',
+};
+
 try {
-  if (!Object.hasOwn(COMANDOS, cmd)) throw new Error(`comando desconhecido: ${cmd}`);
-  COMANDOS[cmd]();
+  if (cmd === '--help' || cmd === '-h') {
+    COMANDOS.ajuda();
+  } else if (!Object.hasOwn(COMANDOS, cmd)) {
+    throw new Error(`comando desconhecido: ${cmd}`);
+  } else if (resto.includes('--help') || resto.includes('-h')) {
+    dizer(AJUDA_CMD[cmd] || `uso: ${cmd}`);
+  } else {
+    const permitidas = new Set(OPCOES[cmd] || []);
+    for (let i = 0; i < resto.length; i++) {
+      const a = resto[i];
+      if (COM_VALOR.has(resto[i - 1])) continue;
+      if (/^--?[a-zA-Z][\w-]*$/.test(a) && !permitidas.has(a)) throw new Error(`opção desconhecida em ${cmd}: ${a}`);
+    }
+    COMANDOS[cmd]();
+  }
 } catch (e) {
   process.stderr.write(`ERRO: ${e.message}\n`);
   process.exitCode = 1;

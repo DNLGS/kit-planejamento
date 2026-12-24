@@ -53,6 +53,13 @@ function motivoDe(a) {
   return a.acao === 'ler' && !a.sub ? leituraGrande(a.caminho, a.faixa) : null;
 }
 
+// Formatador do projeto inteiro (ex.: "npm run format" ou "prettier --write ."): não pode rodar em cada edição nem no shell do subagente.
+export const ehFormatadorGlobal = (cmd) => {
+  const c = String(cmd || '').trim();
+  if (!c || /\{(file|arquivo)\}/.test(c)) return false;
+  return /^(npm|pnpm|yarn|bun)\s+(run\s+)?[\w:-]+$/i.test(c) || /\s\.(\s|$)/.test(c);
+};
+
 // Depois de editar: marca que falta testar e formata. Devolve um aviso para o agente, se houver.
 export function depoisDeEditar(caminho, sessao) {
   const cfg = lerConfig(path.dirname(caminho));
@@ -64,13 +71,16 @@ export function depoisDeEditar(caminho, sessao) {
   }
   registrarEdicao(cfg, caminho, sessao);
   const { format } = cfg.comandos;
-  if (!format) return null;
+  if (!format || ehFormatadorGlobal(format)) return null;
   const alvo = `"${rel}"`;
   try {
     execSync(/\{(file|arquivo)\}/.test(format) ? format.replace(/\{(file|arquivo)\}/g, alvo) : `${format} ${alvo}`, { cwd: cfg.raiz, stdio: 'pipe', timeout: 60000, windowsHide: true });
     return null;
   } catch (e) {
-    return `formatador falhou em ${rel}: ${String(e.stderr || e.message).slice(0, 300)}`;
+    const msg = String(e.stderr || e.message);
+    // Antes do primeiro install, o formatador pode ainda não existir: pule sem poluir cada escrita.
+    if (e.code === 'ENOENT' || e.status === 127 || e.status === 9009 || /n.o .+ reconhecido|is not recognized|command not found|ENOENT/i.test(msg)) return null;
+    return `formatador falhou em ${rel}: ${msg.slice(0, 300)}`;
   }
 }
 

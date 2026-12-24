@@ -40,7 +40,10 @@ const NOME_TESTE = /[._](test|spec)\.\w+$|(^|\/)test_[^/]+$|_test\.\w+$|(^|\/)(T
 export const ehTeste = (rel) => PASTA_TESTE.test(barras(rel)) || NOME_TESTE.test(barras(rel));
 
 // Dependências e scripts do projeto: pequeno, não é código, e todo agente precisa às vezes.
-export const ehManifesto = (rel) => /(^|\/)(package\.json|requirements[\w-]*\.txt|pyproject\.toml|go\.mod|pom\.xml|build\.gradle(\.kts)?|Directory\.Packages\.props|[^/]+\.(csproj|dproj))$/i.test(barras(rel));
+export const ehManifesto = (rel) => /(^|\/)(package\.json|requirements[\w-]*\.txt|pyproject\.toml|go\.mod|pom\.xml|build\.gradle(\.kts)?|Directory\.Packages\.props|([^/]+\.)?Dockerfile(\.[^/]+)?|[^/]+\.(csproj|dproj|lpi|lpk))$/i.test(barras(rel));
+
+// Relatórios de saída de testes (JUnit XML, relatório do próprio kit): somente leitura para diagnosticar falhas.
+export const ehRelatorioTeste = (rel) => /(^|\/)(junit[\w.-]*\.xml|test-results\/.+\.xml|\.kit\/relatorio-testes\.md)$/i.test(barras(rel));
 
 // Config do runner e do compilador: pequena, e sem ela o agente não sabe como o teste é achado.
 export const ehConfigDeTeste = (rel) => /(^|\/)((vite|vitest|jest|playwright|cypress|karma|babel)\.config\.\w+|tsconfig[\w.-]*\.json|\.mocharc(\.\w+)?|pytest\.ini|tox\.ini|setup\.cfg|conftest\.py|phpunit\.xml(\.dist)?|Directory\.Build\.(props|targets)|[\w.-]+\.runsettings)$/i.test(barras(rel));
@@ -74,8 +77,8 @@ export function lerLista(texto) {
     const notas = (m[3] || m[5] || '').toLowerCase();
     const f = cru.match(/:(\d+)(?:-(\d+))?$/);
     if (f) cru = cru.slice(0, f.index);
-    // Só o que parece caminho: tem barra ou extensão, e não é URL, "node:fs" nem número de versão.
-    if (!/[\\/]|\.[A-Za-z]\w{0,9}$/.test(cru) || /^\w{2,}:/.test(cru) || /^[\\/]+$/.test(cru)) continue;
+    // Só o que parece caminho: tem barra, começa por ponto (.prettierignore) ou tem extensão, e não é URL, "node:fs" nem versão.
+    if (!/[\\/]|^\.[A-Za-z][\w.-]+$|\.[A-Za-z]\w{0,9}$/.test(cru) || /^\w{2,}:/.test(cru) || /^[\\/]+$/.test(cru)) continue;
     const caminho = barras(cru).replace(/^\.\//, '');
     itens.push({
       caminho,

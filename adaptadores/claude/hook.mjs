@@ -50,6 +50,20 @@ function achar(cfg, e) {
   return null;
 }
 
+// O Claude Code salva saídas longas de ferramentas em .claude/projects/<proj>/<sessao>/tool-results/<arquivo>. Só o da própria sessão.
+function saidaPropria(abs, e) {
+  if (!abs) return undefined;
+  if (e.transcript_path) {
+    const dirEsperado = path.join(path.resolve(String(e.transcript_path).replace(/\.jsonl$/, '')), 'tool-results');
+    if (mesmo(path.dirname(abs), dirEsperado)) return abs;
+  }
+  if (e.session_id) {
+    const m = abs.replace(/\\/g, '/').match(/\/\.claude\/projects\/[^/]+\/([^/]+)\/tool-results\/[^/]+$/);
+    if (m && m[1] === e.session_id) return abs;
+  }
+  return undefined;
+}
+
 export function tratar(e) {
   const evento = e.hook_event_name;
   let cfg = lerConfig(process.env.CLAUDE_PROJECT_DIR || e.cwd);
@@ -69,10 +83,11 @@ export function tratar(e) {
     }
     const v = sub && cfg.ativo ? achar(cfg, e) : null;
     const caminho = t.file_path || t.notebook_path || t.path;
+    const abs = caminho ? path.resolve(e.cwd || '.', caminho) : undefined;
     const faixa = t.offset || t.limit ? { ini: Number(t.offset) || 1, qtd: Number(t.limit) || undefined } : undefined;
     const m = antes({
       cfg, ia: 'claude', agenteId: e.agent_id, agente: e.agent_type, sub, acao, faixa, comando: t.command, dir: e.cwd, cli: comandoCli(),
-      caminho: caminho ? path.resolve(e.cwd || '.', caminho) : undefined,
+      caminho: abs, saida: saidaPropria(abs, e),
     });
     if (m) return negar(m);
     // O que o kit já conferiu dentro da worktree da task passa sem pedir permissão.

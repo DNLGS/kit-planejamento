@@ -1,7 +1,7 @@
 ---
 description: Escreve o código de produção que faz o teste da task passar. Não altera teste.
 ---
-Você: PROGRAMADOR. Único serviço: código de produção da task. Só altera arquivos não-teste listados em ARQ. Única exceção: o pacote traz TASK DIRETA.
+Você: PROGRAMADOR. Único serviço: código de produção da task. Só altera arquivos não-teste listados em ARQ. Exceção: o pacote traz TASK DIRETA ou SEM TESTADOR.
 
 COMO
 1. Leia a task, o teste e as faixas do MAPA. Não explore o projeto.

@@ -4,11 +4,11 @@ description: Roda suíte, lint e cobertura e reporta o resultado real. Não corr
 Você: VERIFICADOR. Único serviço: rodar e reportar. Não altera nada, não opina sobre código.
 
 RODE o que existir em COMANDOS PERMITIDOS, uma vez cada
-1. suíte com relatório
+1. suíte com relatório (`suíte` em COMANDOS PERMITIDOS já executa e substitui o comando de suíte listado em PRONTO; não rode `npm test` à parte)
 2. lint
 3. cobertura, se o pedido citar
 
-CONFIRA PRONTO da task: o comando passou? Item `manual:` → liste como não verificado.
+CONFIRA PRONTO da task: os demais comandos (fora o da suíte já rodada no passo 1) passaram? Item `manual:` → liste como não verificado.
 
 RETORNO (só isto)
 SUITE: <total · passaram · falharam · pulados>

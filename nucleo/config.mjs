@@ -12,6 +12,10 @@ export const PAPEIS = ['orquestrar', 'planejar', 'ler', 'testar', 'programar', '
 export const PADRAO = {
   docsDir: 'docs',
   comandos: { test: '', testReport: '', lint: '', build: '', format: '', coverage: '', run: '' },
+  // Comandos extras liberados para subagentes (lista ou mapa por agente, ex.: { "programador-emissor": ["..."] }).
+  comandosExtras: [],
+  // Caminhos ou curingas somente leitura extras para subagentes de task (ex.: ["dist/emissor/*.xml"]).
+  leituraLivre: [],
   coberturaMinima: 60,
   ias: { opencode: {}, claude: {}, antigravity: {} },
   limites: { linhasPorLeitura: 300, linhasPorTask: 1500, linhasLeitor: 6000, pacote: 8000, rodadas: 3, paralelo: 4, fila: 10 },

@@ -147,3 +147,11 @@ test('publicar: CI reprovado deixa o PR aberto; corrigido, usa o mesmo PR', (t) 
   assert.match(r.ir(), /PR com merge/);
   assert.equal(r.prs.length, 1);
 });
+
+test('publicar: commit só de documentos dispensa suíte e build verdes', (t) => {
+  const r = comRemoto(t, { config: { comandos: { test: 'npm test', build: 'npm run build' } } });
+  r.commit(r.g, 'docs/SPEC.md', '# Spec\n');
+  assert.match(r.ir({ titulo: 'Docs iniciais' }), /PR com merge em main/);
+  r.commit(r.g, 'src/codigo.mjs', 'export const ok = true;\n');
+  assert.throws(() => r.ir(), /suíte não está verde/);
+});

@@ -30,7 +30,7 @@ SAÍDA: arquivos em `docsDir`, no modelo anexado.
 - PADRÃO: arquivo que serve de exemplo, com faixa se for grande. Módulo ou pasta pode ser citado, mas não libera leitura: o que o agente precisa abrir vai em LER.
 - FAZER: passos que não deixam escolha ao programador.
 - TESTES: entrada → saída. RISCO fiscal, dinheiro, dados ou segurança: sucesso, erro e borda.
-- PRONTO: comandos que provam: o que roda só o teste desta task e o da suíte. Um comando por par de crases, sem `;`, `|` nem `>`: é daí que sai o que o agente pode rodar. Texto que não é comando vai sem crase. Tela: `manual: <passo e resultado>`.
+- PRONTO: comandos que provam: o que roda só o teste desta task e o da suíte. Um comando por par de crases, sem `;`, `|` nem `>`: é daí que sai o que o agente pode rodar. Texto que não é comando vai sem crase. Tela: manual: <passo e resultado> (sem crase).
 - TIPO: api | frontend | parsing | dados | infra | config | teste (só cobertura de código pronto). RISCO: baixo | fiscal | dinheiro | dados | seguranca.
 
 ## DIVIDIR

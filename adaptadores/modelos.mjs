@@ -4,7 +4,7 @@ import { lerModelo } from '../nucleo/config.mjs';
 
 const CLAUDE = /^(haiku|sonnet|opus|fable|inherit|claude-[\w.-]+)$/;
 const ESFORCOS_CLAUDE = ['low', 'medium', 'high', 'xhigh', 'max'];
-const ANTIGRAVITY = /^(inherit|flash_lite|flash|pro|gemini-[\w.-]+|claude-[\w.-]+|(?:Gemini|Claude|Orchestrator)\s.+)$/;
+const ANTIGRAVITY = /^(inherit|flash_lite|flash|pro)$/;
 
 let cache;
 export function doOpencode() {
@@ -31,8 +31,8 @@ export function conferirModelo(ia, papel, valor, atuais = {}) {
   }
   if (ia === 'antigravity') {
     if (papel === 'orquestrar') return { erro: 'no Antigravity o orquestrador é a própria sessão: troque o modelo com /model ou --model' };
-    if (!ANTIGRAVITY.test(modelo)) return { erro: `modelo "${modelo}" inválido no Antigravity. Use inherit, flash_lite, flash, pro ou um modelo de "agy models"` };
-    if (esforco) return { erro: 'no Antigravity o esforço já faz parte do nome do modelo (ex.: "Gemini Neon (High)")' };
+    if (!ANTIGRAVITY.test(modelo)) return { erro: `modelo "${modelo}" inválido no Antigravity. Use inherit, flash_lite, flash ou pro` };
+    if (esforco) return { erro: 'no Antigravity o frontmatter de subagente não usa esforço; use apenas inherit, flash_lite, flash ou pro' };
     return { avisos: [] };
   }
   const lista = doOpencode();

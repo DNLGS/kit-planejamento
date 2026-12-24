@@ -82,7 +82,9 @@ export function publicar(cfg, { titulo = '', sessao, gh = ghReal, pausa = 5000 }
 
   const commits = git('rev-list', '--reverse', '--topo-order', '--no-merges', `${remota}..HEAD`).split('\n').filter(Boolean);
   if (!commits.length) return `Nada para publicar: ${base} já tem tudo${antes === git('rev-parse', 'HEAD') ? '' : ', e este checkout foi atualizado'}`;
-  const falta = faltaVerde(cfg);
+  const tocados = git('diff', '--name-only', '--relative', '-z', `${remota}..HEAD`).split('\0').filter(Boolean);
+  const soDocs = tocados.length > 0 && tocados.every((f) => ehDocumento(f, cfg.docsDir));
+  const falta = soDocs ? [] : faltaVerde(cfg);
   if (falta.length) throw new Error(`não publicado: ${falta.join('; ')}. Resolva e repita publicar`);
   // Olha cada commit, não só o resultado: segredo apagado depois continua no histórico.
   const segredos = [...new Set(git('log', '--format=', '--name-only', '--diff-filter=d', '-z', `${remota}..HEAD`).split('\0').map((f) => f.trim()).filter(ehSegredo))];

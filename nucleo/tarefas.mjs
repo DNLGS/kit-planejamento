@@ -73,7 +73,7 @@ export function lerTasks(md, arquivo = '') {
     const campos = lerCampos(corpo);
     const caixa = corpo.find((l) => /^\s*- \[[ xX]\]/.test(l)) || '';
     tasks.push({
-      id: m[1], titulo: m[2].trim(), grupo, nivel, arquivo, linha: i + 1,
+      id: m[1], titulo: m[2].trim(), grupo, nivel, arquivo, linha: i + 1, linhaFim: fim,
       antiga: corpo.some((l) => /^- \*{0,2}(Arquivos \(escopo\)|Testes TDD|Pronto quando)/i.test(l)),
       feita: /\[[xX]\]/.test(caixa),
       dep: (campos.DEP || '').match(/T-\d+[a-z]?/g) || [],
@@ -128,6 +128,9 @@ export function marcarFeitas(md, ids) {
 // Plano direto sem risco alto: o programador escreve também o teste e não há revisão (regra do /executar).
 export const direta = (t) => t?.nivel === 'direto' && !RISCO_ALTO.test(t.campos.RISCO || '');
 
+// Tasks sem etapa de testador (direta ou TIPO infra/config): o programador escreve também os testes listados em ARQ.
+export const semTestador = (t) => direta(t) || /^\s*(infra|config)\b/i.test(t?.campos?.TIPO || '');
+
 export const sobrepoe = (a, b) => a.escrita.some((x) => b.escrita.some((y) => casa(x.caminho, y.caminho) || casa(y.caminho, x.caminho)));
 
 // Próximas executáveis: dependências prontas e sem arquivo em comum entre elas.
@@ -148,7 +151,7 @@ function manifestos(raiz) {
   try {
     arquivos = execFileSync('git', ['-C', raiz, 'ls-files', '--cached', '--others', '--exclude-standard'], { encoding: 'utf8', maxBuffer: 50e6, stdio: ['ignore', 'pipe', 'ignore'] }).split('\n');
   } catch {
-    arquivos = fs.readdirSync(raiz);
+    arquivos = fs.readdirSync(raiz, { recursive: true }).map(String).filter((f) => !/(^|[\\/])(node_modules|\.git|\.worktrees)[\\/]/.test(f));
   }
   return arquivos.filter((f) => ehManifesto(f) && !/\.dproj$/i.test(f))
     .map((f) => { try { return fs.readFileSync(path.join(raiz, f), 'utf8'); } catch { return ''; } }).join('\n').toLowerCase();
@@ -208,7 +211,7 @@ export function validar(cfg, t) {
   if (pronto && !/`[^`]+`|manual/i.test(pronto) && !Object.values(cfg.comandos).some((c) => c && pronto.includes(c))) p.push('aviso: PRONTO sem comando que prove (ou "manual: ...")');
   for (const c of comandosDoPronto(t).barrados) p.push(`aviso: PRONTO \`${c}\`: o agente não vai poder rodar. Um comando por par de crases, sem encadear, redirecionar nem expandir; $ e {} só em busca (Select-String, grep), entre aspas simples`);
 
-  const libs = (t.campos.LIB || '').split(/\s*;\s*/).filter((l) => l && !/instalar|nenhuma|nativ|padr[aã]o/i.test(l)).map((l) => l.replace(/`/g, '').match(/^@?[^\s@(·]+/)?.[0]).filter(Boolean);
+  const libs = (t.campos.LIB || '').split(/\s*;\s*/).filter((l) => l && !/instalar|nenhuma|nativ|padr[aã]o|na imagem/i.test(l)).map((l) => l.replace(/`/g, '').match(/^@?[^\s@(·]+/)?.[0]).filter(Boolean);
   const m = libs.length ? manifestos(cfg.raiz) : '';
   // Sem manifesto conhecido (Delphi, por exemplo) não há como conferir.
   if (m) for (const l of libs) if (!m.includes(l.toLowerCase())) p.push(`LIB ${l}: não está no manifesto; marque (instalar) ou corrija`);

@@ -120,6 +120,26 @@ export function promptDoLote(lote, { cli, semCommits = false } = {}) {
   ].join('\n');
 }
 
+// Confere antes do laço se a CLI da IA está no PATH e (no Claude) com login ativo: falha de ambiente não vira pendência da task.
+export function verificarIa(ia, { executar = spawnSync } = {}) {
+  const win = process.platform === 'win32';
+  const bin = { antigravity: 'agy', claude: 'claude', opencode: 'opencode' }[ia];
+  if (!bin) throw new Error(`IA não suportada em rodar: ${ia}. Use: antigravity, claude ou opencode`);
+  const ver = executar(bin, ['--version'], { shell: win && bin !== 'agy', encoding: 'utf8', timeout: 15000, windowsHide: true });
+  if (ver.error || ver.status !== 0) {
+    throw new Error(`CLI "${bin}" não encontrada ou indisponível no PATH. Instale a CLI de ${ia} ou rode com outra IA (--ia antigravity|claude|opencode).`);
+  }
+  if (ia === 'claude') {
+    const auth = executar('claude', ['auth', 'status'], { shell: win, encoding: 'utf8', timeout: 15000, windowsHide: true });
+    const saida = `${auth.stdout || ''}${auth.stderr || ''}`.trim();
+    let deslogado = auth.error || auth.status !== 0;
+    if (!deslogado) {
+      try { deslogado = JSON.parse(saida).loggedIn === false; } catch { deslogado = /"loggedIn"\s*:\s*false|\bnot\s+logged\s+in\b/i.test(saida); }
+    }
+    if (deslogado) throw new Error('CLI "claude" sem login ativo (auth status loggedIn: false). Rode "claude auth login" no terminal e tente novamente.');
+  }
+}
+
 export function executarSessaoCli({ ia, prompt, cwd, modelo = '' }) {
   const env = { ...process.env };
   delete env.CLAUDECODE;
@@ -182,7 +202,7 @@ export function formatarResumo({ concluidas, pendencias, aguardando, commits, ro
   return linhas.join('\n');
 }
 
-export function rodarFila(cfg, { ia = '', alvo = '', modelo = '', limite = 20, semCommits = false, simular = false, cli = 'kit', log = () => {}, executarSessao = executarSessaoCli } = {}) {
+export function rodarFila(cfg, { ia = '', alvo = '', modelo = '', limite = 20, semCommits = false, simular = false, cli = 'kit', log = () => {}, executarSessao = executarSessaoCli, verificar = null } = {}) {
   const escolhida = detectarIa(ia);
   const pular = new Set(lerPendencias(cfg.principal).map((p) => p.id));
   const concluidas = [];
@@ -202,9 +222,12 @@ export function rodarFila(cfg, { ia = '', alvo = '', modelo = '', limite = 20, s
     };
   }
 
+  const checar = verificar ?? (executarSessao === executarSessaoCli ? verificarIa : null);
+  let verificado = false;
   while (rodadas < limite) {
     const lote = selecionarLote(cfg, { alvo, pular });
     if (!lote.length) break;
+    if (checar && !verificado) { checar(escolhida); verificado = true; }
     rodadas++;
     log(`[sessão ${rodadas}/${limite} · ${escolhida}] ${lote.map((t) => t.id).join(', ')}`);
     const prompt = promptDoLote(lote, { cli, semCommits });

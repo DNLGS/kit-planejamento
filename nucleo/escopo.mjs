@@ -3,9 +3,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { TROCAS } from './ansi.mjs';
 import { logDoBuild } from './build.mjs';
-import { barras, casa, contarLinhas, ehConfigDeTeste, ehDocumento, ehManifesto, ehTeste, mesmo, relativo } from './caminhos.mjs';
+import { barras, casa, contarLinhas, ehConfigDeTeste, ehDocumento, ehManifesto, ehRelatorioTeste, ehTeste, mesmo, relativo } from './caminhos.mjs';
 import { ehSegredo, perigo } from './seguranca.mjs';
-import { comandosDoPronto, direta, META } from './tarefas.mjs';
+import { comandosDoPronto, META, semTestador } from './tarefas.mjs';
 
 // le: task (ARQ+LER) | projeto (código) | docs · escreve: teste | codigo | docs | null · shell: comandos do config
 // busca: procura no projeto inteiro, mas só abre o que está no escopo
@@ -13,7 +13,7 @@ export const PERFIS = {
   leitor: { le: 'projeto', escreve: null, shell: [] },
   planejador: { le: 'docs', escreve: 'docs', shell: [] },
   testador: { le: 'task', escreve: 'teste', shell: ['test', 'lint'] },
-  programador: { le: 'task', escreve: 'codigo', shell: ['test', 'lint', 'build', 'format'] },
+  programador: { le: 'task', escreve: 'codigo', shell: ['test', 'lint', 'build'] },
   revisor: { le: 'task', escreve: null, shell: [], busca: true },
   verificador: { le: 'task', escreve: null, shell: ['lint', 'coverage'], suite: true },
   // Só pelo CLI: é ele que grava o resultado no estado.
@@ -34,7 +34,38 @@ const COPIA = /\b(cp|copy|Copy-Item)\b[^\n]*\.bak\b/i;
 const FALTA = 'Não contorne. Devolva ao orquestrador: FALTA: <arquivo> — <motivo>';
 
 function permitidos(ctx) {
-  return [...(ctx.task ? [...ctx.task.escrita, ...ctx.task.leitura] : []), ...(ctx.liberados || [])];
+  const propria = [];
+  if (ctx.task?.arquivo) {
+    const rel = relativo(ctx.cfg.raiz, ctx.task.arquivo);
+    if (rel) propria.push({ caminho: rel, faixa: ctx.task.linha && ctx.task.linhaFim ? [ctx.task.linha, ctx.task.linhaFim] : null });
+  }
+  return [...(ctx.task ? [...ctx.task.escrita, ...ctx.task.leitura] : []), ...propria, ...(ctx.liberados || [])];
+}
+
+// Soma o tamanho real (ou faixa) de ARQ, LER e liberados ao teto da task: o escopo da própria task nunca pode faltar.
+export function tetoLeitura(cfg, perfil, { task, liberados = [], raiz } = {}) {
+  if (perfil.base === 'leitor') return cfg.limites.linhasLeitor;
+  const base = raiz || cfg.raiz;
+  const porArquivo = new Map();
+  for (const r of [...(task ? [...task.escrita, ...task.leitura] : []), ...(liberados || [])]) {
+    if (!r?.caminho || /[*?]/.test(r.caminho)) continue;
+    const k = process.platform === 'win32' ? barras(r.caminho).toLowerCase() : barras(r.caminho);
+    const atual = porArquivo.get(k);
+    if (atual === null) continue;
+    if (!r.faixa) porArquivo.set(k, null);
+    else {
+      const lista = atual || [];
+      const chaveFaixa = `${r.faixa[0]}-${r.faixa[1]}`;
+      if (!lista.some((f) => `${f[0]}-${f[1]}` === chaveFaixa)) lista.push(r.faixa);
+      porArquivo.set(k, lista);
+    }
+  }
+  let doEscopo = 0;
+  for (const [caminho, faixas] of porArquivo) {
+    if (faixas === null) doEscopo += contarLinhas(path.resolve(base, caminho)) || 0;
+    else doEscopo += faixas.reduce((s, [a, b]) => s + Math.max(0, b - a + 1), 0);
+  }
+  return cfg.limites.linhasPorTask + doEscopo;
 }
 
 // Caminho → relativo à pasta de trabalho. Task com worktree só enxerga a worktree, nunca o checkout principal.
@@ -58,8 +89,11 @@ function ler(ctx, perfil) {
 function conferirLeitura(ctx, perfil, rel, abs, regras) {
   const { cfg } = ctx;
   const emDocs = casa(cfg.docsDir, rel);
-  // Manifesto e config de teste servem a todos; teste pronto serve de exemplo e mostra quem usa o que muda.
-  const livre = ehManifesto(rel) || ehConfigDeTeste(rel) || (perfil.le === 'task' && ehTeste(rel)) || (ctx.acao === 'buscar' && perfil.busca);
+  const livreConfig = Array.isArray(cfg.leituraLivre) && cfg.leituraLivre.some((p) => p && casa(p, rel));
+  // Manifesto e config de teste servem a todos; teste pronto, relatórios e pasta de teste servem na task.
+  const livre = ehManifesto(rel) || ehConfigDeTeste(rel)
+    || (perfil.le === 'task' && (ehTeste(rel) || ehRelatorioTeste(rel) || livreConfig || (ctx.acao === 'buscar' && ehTeste(`${rel}/`))))
+    || (ctx.acao === 'buscar' && perfil.busca);
   if (!regras.length && !livre) {
     // Busca em pasta mostraria arquivo fora do escopo: diz em quais procurar.
     if (ctx.acao === 'buscar' && perfil.le !== 'projeto') {
@@ -83,9 +117,7 @@ function conferirLeitura(ctx, perfil, rel, abs, regras) {
     return `${rel}: leia só ${[...new Set(janela.map((f) => f.join('-')))].join(' ou ')} (use início e quantidade de linhas)`;
   }
   if (qtd > max) return `${rel}: ${total} linhas. Leia por faixa de até ${max}; use as linhas do MAPA no pacote ou busque o termo`;
-  // As faixas do LER somam ao teto: o que a task mandou ler não pode faltar no fim.
-  const doLer = [...(ctx.task?.leitura || []), ...(ctx.liberados || [])].reduce((s, r) => s + (r.faixa ? r.faixa[1] - r.faixa[0] + 1 : 0), 0);
-  const teto = perfil.base === 'leitor' ? cfg.limites.linhasLeitor : cfg.limites.linhasPorTask + doLer;
+  const teto = tetoLeitura(cfg, perfil, { task: ctx.task, liberados: ctx.liberados, raiz: ctx.worktree || cfg.raiz });
   if ((ctx.linhasLidas || 0) + qtd > teto) return `teto de ${teto} linhas lidas nesta task. Devolva o que já tem e diga o que falta: FALTA: <trecho> — <motivo>`;
   ctx.linhas = qtd;
   return null;
@@ -108,7 +140,7 @@ function escrever(ctx, perfil) {
   if (!alvo) return /\.bak$/i.test(rel) ? `${rel}: ${SEM_COPIA}` : `${rel}: fora de ARQ da ${task.id}. ${FALTA}`;
   const teste = mesmo(alvo.caminho, rel) ? alvo.teste : ehTeste(rel);
   if (perfil.escreve === 'teste' && !teste) return `${rel}: testador só escreve teste. Código é com o programador`;
-  if (perfil.escreve === 'codigo' && teste && !direta(task)) return `${rel}: programador não altera teste. Teste errado? Devolva: FALTA: ${rel} — <por que está errado>`;
+  if (perfil.escreve === 'codigo' && teste && !semTestador(task)) return `${rel}: programador não altera teste. Teste errado? Devolva: FALTA: ${rel} — <por que está errado>`;
   if (ctx.acao === 'criar' && !pedido && fs.existsSync(abs) && fs.statSync(abs).size > 0) return `${rel} já existe: altere com Edit, não reescreva o arquivo inteiro`;
   return null;
 }
@@ -121,8 +153,16 @@ function partesDe(comando) {
   return p.some(presa) ? [comando] : p;
 }
 
+// Formatador do projeto inteiro em PRONTO não entra no shell de subagente: reformataria arquivos fora de ARQ.
+const ehFormatadorEmMassa = (cmd, cfg) => {
+  const c = String(cmd || '').trim();
+  if (!c) return false;
+  if (cfg.comandos.format && c === cfg.comandos.format.trim()) return true;
+  return /^(npm|pnpm|yarn|bun)\s+(run\s+)?format(?::[\w-]+)?$/i.test(c) || /\b(prettier|biome)\b.*\s\.(\s|$)/i.test(c);
+};
+
 // Comandos que o perfil pode rodar: { rótulo: comando }. A task também libera o que ela mesma exige em PRONTO.
-export function comandosDe(perfil, { cfg, task, cli }) {
+export function comandosDe(perfil, { cfg, task, cli, agente } = {}) {
   const r = {};
   if (perfil.suite && cli) r.suíte = `${cli} testar`;
   if (perfil.build && cli) r.build = `${cli} compilar`;
@@ -130,7 +170,20 @@ export function comandosDe(perfil, { cfg, task, cli }) {
     if (cfg.comandos[k]?.trim()) partesDe(cfg.comandos[k].trim()).forEach((c, i, { length }) => { r[length > 1 ? `${k}${i + 1}` : k] = c; });
   }
   if (perfil.shell.length) {
-    for (const c of comandosDoPronto(task).livres) if (!Object.values(r).includes(c) && !(perfil.suite && c === cfg.comandos.test)) r[`pronto${Object.keys(r).length}`] = c;
+    for (const c of comandosDoPronto(task).livres) {
+      if (ehFormatadorEmMassa(c, cfg)) continue;
+      if (!Object.values(r).includes(c) && !(perfil.suite && c === cfg.comandos.test)) r[`pronto${Object.keys(r).length}`] = c;
+    }
+    const extrasCfg = cfg.comandosExtras;
+    const extras = Array.isArray(extrasCfg)
+      ? (['teste', 'codigo'].includes(perfil.escreve) ? extrasCfg : [])
+      : (extrasCfg && typeof extrasCfg === 'object'
+        ? [...(extrasCfg['*'] || []), ...(extrasCfg[perfil.base] || []), ...(agente && agente !== perfil.base ? extrasCfg[agente] || [] : [])]
+        : []);
+    for (const raw of extras) {
+      const c = String(raw || '').trim();
+      if (c && !perigo(c) && !Object.values(r).includes(c)) r[`extra${Object.keys(r).length}`] = c;
+    }
   }
   return r;
 }
