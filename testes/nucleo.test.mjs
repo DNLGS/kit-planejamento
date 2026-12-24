@@ -1303,3 +1303,49 @@ test('disjuntor: interrompe delegacao e rodarFila com erros, bloqueios repetidos
   assert.match(preparar({ cfg: p.cfg, agente: 'testador', prompt: 'TASK: T-012', ia: 'claude', cli: 'kit' }).negar, /T-012 com 8 reprocessos/);
   assert.equal(disjuntor({ ...p.cfg, disjuntor: { ...p.cfg.disjuntor, ativo: false } }, { taskId: 'T-012' }), null);
 });
+
+test('escopo: comandosExtras alcança revisor, busca somente-leitura segura passa no revisor/leitor e faixa cita StartLine/EndLine no Antigravity', (t) => {
+  const grande = `${Array.from({ length: 350 }, (_, i) => `linha ${i + 1}`).join('\n')}\n`;
+  const p = usar(t, {
+    config: {
+      comandosExtras: {
+        revisor: ['wsl docker run --rm --entrypoint grep donds-emissor:testes'],
+        'programador-emissor': ['wsl docker run --rm --entrypoint grep donds-emissor:testes'],
+      },
+    },
+    arquivos: {
+      'src/grande.mjs': grande,
+      'docs/planos/cfop.md': `${TASK.replace('src/cte.mjs:1-120', 'src/grande.mjs:1-55')}`,
+    },
+  });
+  const task = acharTask(p.cfg, 'T-012');
+  const d = (agente, acao, caminho, extra) => decidir({ cfg: p.cfg, agente, task, acao, caminho, ...extra });
+
+  // comandosExtras funciona para revisor (mesmo com shell: []) e aceita alternação regex entre aspas seguras.
+  assert.equal(d('revisor', 'shell', null, { comando: 'wsl docker run --rm --entrypoint grep donds-emissor:testes -rn "TManifesto|TMDFe" /opt/acbr' }), null);
+  assert.equal(d('programador-emissor', 'shell', null, { comando: 'wsl docker run --rm --entrypoint grep donds-emissor:testes -rn "TManifesto|TMDFe" /opt/acbr' }), null);
+  assert.ok(d('revisor', 'shell', null, { comando: 'wsl docker run --rm --entrypoint grep donds-emissor:testes -rn "$(whoami)" /opt/acbr' }));
+
+  // Busca somente-leitura segura passa no revisor e leitor; encadeamento, expansão, flags perigosas, segredo e fora da raiz são barrados.
+  assert.equal(d('revisor', 'shell', null, { comando: 'git grep -n "PrepararCte\\|PrepararMdfe"' }), null);
+  assert.equal(d('revisor', 'shell', null, { comando: 'Select-String -Path src/*.mjs -Pattern "foo|bar"' }), null);
+  assert.equal(d('leitor', 'shell', null, { comando: 'rg -n "foo|bar" src/' }), null);
+  for (const c of [
+    'git status -s; git grep -n "foo"',
+    'git grep -n "foo"; rm -rf .',
+    'git grep -n "$(whoami)"',
+    'git grep --no-index "foo" /etc/passwd',
+    'rg --pre sh "foo"',
+    'grep "SECRET" .env',
+    'Select-String -Path "../fora.txt" -Pattern "foo"',
+    'Select-String -Path "C:/Windows/win.ini" -Pattern "foo"',
+  ]) assert.ok(d('revisor', 'shell', null, { comando: c }), c);
+
+  // Programador não tem busca livre no projeto inteiro via shell.
+  assert.match(d('programador', 'shell', null, { comando: 'git grep -n "foo"' }), /comandosExtras/);
+
+  // Mensagem de faixa cita StartLine e EndLine no Antigravity.
+  assert.match(d('revisor', 'ler', 'src/grande.mjs', { ia: 'antigravity', faixa: { ini: 1, qtd: 200 } }), /StartLine e EndLine/);
+  assert.match(d('revisor', 'ler', 'src/grande.mjs', { ia: 'antigravity' }), /StartLine e EndLine/);
+  assert.match(d('revisor', 'ler', 'src/grande.mjs', { ia: 'claude', faixa: { ini: 1, qtd: 200 } }), /início e quantidade de linhas/);
+});

@@ -4,7 +4,7 @@ import path from 'node:path';
 import { TROCAS } from './ansi.mjs';
 import { logDoBuild } from './build.mjs';
 import { barras, casa, contarLinhas, ehConfigDeTeste, ehDocumento, ehManifesto, ehRelatorioTeste, ehTeste, mesmo, relativo } from './caminhos.mjs';
-import { ehSegredo, perigo } from './seguranca.mjs';
+import { comandoTocaSegredo, ehSegredo, perigo } from './seguranca.mjs';
 import { comandosDoPronto, META, semTestador } from './tarefas.mjs';
 
 // le: task (ARQ+LER) | projeto (código) | docs · escreve: teste | codigo | docs | null · shell: comandos do config
@@ -113,10 +113,11 @@ function conferirLeitura(ctx, perfil, rel, abs, regras) {
   const ini = ctx.faixa?.ini || 1;
   const qtd = Math.min(ctx.faixa?.qtd || total, Math.max(0, total - ini + 1));
   const janela = regras.length && regras.every((r) => r.faixa) ? regras.map((r) => r.faixa) : null;
+  const dicaFaixa = ctx.ia === 'antigravity' ? 'use StartLine e EndLine' : 'use início e quantidade de linhas';
   if (janela && total > max && !janela.some(([a, b]) => ini >= a - 20 && ini + qtd - 1 <= b + 20)) {
-    return `${rel}: leia só ${[...new Set(janela.map((f) => f.join('-')))].join(' ou ')} (use início e quantidade de linhas)`;
+    return `${rel}: leia só ${[...new Set(janela.map((f) => f.join('-')))].join(' ou ')} (${dicaFaixa})`;
   }
-  if (qtd > max) return `${rel}: ${total} linhas. Leia por faixa de até ${max}; use as linhas do MAPA no pacote ou busque o termo`;
+  if (qtd > max) return `${rel}: ${total} linhas. Leia por faixa de até ${max}${ctx.ia === 'antigravity' ? ' (StartLine e EndLine)' : ''}; use as linhas do MAPA no pacote ou busque o termo`;
   const teto = tetoLeitura(cfg, perfil, { task: ctx.task, liberados: ctx.liberados, raiz: ctx.worktree || cfg.raiz });
   if ((ctx.linhasLidas || 0) + qtd > teto) return `teto de ${teto} linhas lidas nesta task. Devolva o que já tem e diga o que falta: FALTA: <trecho> — <motivo>`;
   ctx.linhas = qtd;
@@ -174,22 +175,45 @@ export function comandosDe(perfil, { cfg, task, cli, agente } = {}) {
       if (ehFormatadorEmMassa(c, cfg)) continue;
       if (!Object.values(r).includes(c) && !(perfil.suite && c === cfg.comandos.test)) r[`pronto${Object.keys(r).length}`] = c;
     }
-    const extrasCfg = cfg.comandosExtras;
-    const extras = Array.isArray(extrasCfg)
-      ? (['teste', 'codigo'].includes(perfil.escreve) ? extrasCfg : [])
-      : (extrasCfg && typeof extrasCfg === 'object'
-        ? [...(extrasCfg['*'] || []), ...(extrasCfg[perfil.base] || []), ...(agente && agente !== perfil.base ? extrasCfg[agente] || [] : [])]
-        : []);
-    for (const raw of extras) {
-      const c = String(raw || '').trim();
-      if (c && !perigo(c) && !Object.values(r).includes(c)) r[`extra${Object.keys(r).length}`] = c;
-    }
+  }
+  const extrasCfg = cfg.comandosExtras;
+  const extras = Array.isArray(extrasCfg)
+    ? (['teste', 'codigo'].includes(perfil.escreve) ? extrasCfg : [])
+    : (extrasCfg && typeof extrasCfg === 'object'
+      ? [...(extrasCfg['*'] || []), ...(extrasCfg[perfil.base] || []), ...(agente && agente !== perfil.base ? extrasCfg[agente] || [] : [])]
+      : []);
+  for (const raw of extras) {
+    const c = String(raw || '').trim();
+    if (c && !perigo(c) && !Object.values(r).includes(c)) r[`extra${Object.keys(r).length}`] = c;
   }
   return r;
 }
 
 // "tests\\rodar.bat" e "tests/rodar.bat" são o mesmo comando; "rtk" na frente só resume a saída.
 const normal = (c) => barras(c).replace(/(?<!:)\/{2,}/g, '/').replace(/^rtk\s+(proxy\s+)?/, '');
+// Literais seguros de busca ('...' ou "..." sem $ nem `) permitem alternação regex (A|B) sem liberar pipe ou expansão.
+const semLiteralBusca = (s) => s.replace(/'[^'\r\n]*'|"[^"$`\r\n]*"/g, "''");
+const EH_BUSCA = /\b(grep|rg|select-string)\b/i;
+const BUSCA_SHELL = /^(git\s+grep|rg|grep|select-string)\s+/i;
+const BUSCA_PERIGOSA = /(?:^|\s)(--pre(?:-glob)?|--no-index|--open-files-in-pager|-O)(?:=|\s|$)/i;
+const FLAG_PADRAO = /^(-e|--regexp|-Pattern)$/i;
+
+// Perfis com busca livre (revisor, leitor, construtor) podem rodar busca somente-leitura no projeto quando a IA só tem shell.
+function ehBuscaLivreSegura(ctx, perfil, cmd) {
+  if (!perfil.busca && perfil.le !== 'projeto') return false;
+  if (!BUSCA_SHELL.test(cmd) || BUSCA_PERIGOSA.test(cmd)) return false;
+  if (META.test(semLiteralBusca(cmd)) || comandoTocaSegredo(cmd)) return false;
+  const raiz = path.resolve(ctx.worktree || ctx.cfg.raiz);
+  const gitGrep = /^git\s+grep\s+/i.test(cmd);
+  const tokens = cmd.match(/"[^"]*"|'[^']*'|\S+/g) || [];
+  for (let i = 1; i < tokens.length; i++) {
+    const t = tokens[i].replace(/^["']|["']$/g, '');
+    if (/^\.\.(?:[\\/]|$)|[\\/]\.\.(?:[\\/]|$)/.test(t)) return false;
+    if (gitGrep || FLAG_PADRAO.test(tokens[i - 1])) continue;
+    if ((/^[a-zA-Z]:[\\/]/.test(t) || /^\/[^/\s]/.test(t)) && relativo(raiz, path.resolve(ctx.dir || raiz, t)) === null) return false;
+  }
+  return true;
+}
 
 // "kit ler" e "kit trocar" seguem as mesmas travas das ferramentas de leitura e edição. undefined = não é um deles.
 function rodarKit(ctx, perfil, cmd, dir) {
@@ -220,9 +244,15 @@ function rodar(ctx, perfil) {
   cmd = normal(cmd);
   const doKit = rodarKit(ctx, perfil, cmd, dir);
   if (doKit !== undefined) return doKit;
-  if ([...lista, ...inteiros].map(normal).some((c) => cmd === c || (cmd.startsWith(`${c} `) && !META.test(cmd.slice(c.length))))) return null;
+  if (ehBuscaLivreSegura({ ...ctx, dir }, perfil, cmd)) return null;
+  if ([...lista, ...inteiros].map(normal).some((c) => {
+    if (cmd === c) return true;
+    if (!cmd.startsWith(`${c} `)) return false;
+    const resto = cmd.slice(c.length);
+    return !META.test(EH_BUSCA.test(c) ? semLiteralBusca(resto) : resto);
+  })) return null;
   if (COPIA.test(cmd)) return `${perfil.base}: ${SEM_COPIA}`;
-  return `${perfil.base} só roda, um por vez e sem juntar com outro: ${lista.join(' | ') || 'nada (nenhum comando em .kit/config.json)'}. Para ler arquivo use a ferramenta de leitura`;
+  return `${perfil.base} só roda, um por vez e sem juntar com outro: ${lista.join(' | ') || 'nada (nenhum comando em .kit/config.json)'}. Para ler arquivo use a ferramenta de leitura; comando fixo do projeto entra em comandosExtras no .kit/config.json`;
 }
 
 const BLOQUEADAS = {

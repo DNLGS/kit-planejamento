@@ -117,12 +117,12 @@ export function vincular(cfg, agenteId, agente, texto) {
 
 // acao: ler | buscar | listar | editar | criar | shell | web | mcp | delegar | outra. Devolve null ou o motivo do bloqueio.
 // saida: arquivo fora do projeto em que a IA guardou a saída de um comando deste mesmo agente.
-export function conferir({ cfg, agenteId, agente, acao, caminho, faixa, comando, dir, cli, saida }) {
+export function conferir({ cfg, ia, agenteId, agente, acao, caminho, faixa, comando, dir, cli, saida }) {
   if (!doKit(agente) && cfg.agentesLiberados.includes(agente)) return null;
   const v = lerEstado(cfg.principal).agentes[agenteId];
   if (!v) return 'subagente sem pacote do kit. Devolva ao orquestrador: FALTA: refazer a delegação com TASK: T-xxx';
   const ctx = {
-    cfg, agente: v.agente, task: v.task ? acharTask(cfg, v.task) : null, liberados: [...v.liberados, ...(saida ? [{ caminho: saida, faixa: null }] : [])], worktree: v.worktree,
+    cfg, ia: ia || v.ia, agente: v.agente, task: v.task ? acharTask(cfg, v.task) : null, liberados: [...v.liberados, ...(saida ? [{ caminho: saida, faixa: null }] : [])], worktree: v.worktree,
     dir, linhasLidas: v.linhas, cli, acao, caminho, faixa, comando,
   };
   const motivo = decidir(ctx);
