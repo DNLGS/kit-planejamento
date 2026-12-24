@@ -60,9 +60,14 @@ function prepararPedido({ cfg, agente, prompt, ia, cli, sessao }) {
   if (id && !task) return { negar: `${id} não existe em ${cfg.docsDir}/` };
   if (!task && ['teste', 'codigo'].includes(perfil.escreve)) return { negar: `${perfil.base} só trabalha com task. Comece o pedido com "TASK: T-xxx" (crie a task antes, mesmo em correção pequena)` };
 
-  if (!task && perfil.base === 'revisor') {
-    const citada = (texto.match(/\bT-\d+[a-z]?\b/g) || []).find((x) => acharTask(cfg, x)?.feita === false);
-    if (citada) return { negar: `o pedido cita ${citada} sem o campo TASK, e o veredito não seria gravado. Comece com "TASK: ${citada}"; se não é revisão de task, tire o ID do texto` };
+  if (!task && ['revisor', 'verificador'].includes(perfil.base)) {
+    const citadas = [...new Set(texto.match(/\bT-\d+[a-z]?\b/g) || [])].filter((x) => acharTask(cfg, x)?.feita === false);
+    if (perfil.base === 'revisor' && citadas.length) {
+      return { negar: `o pedido cita ${citadas[0]} sem o campo TASK, e o veredito não seria gravado. Comece com "TASK: ${citadas[0]}"; se não é revisão de task, tire o ID do texto` };
+    }
+    if (perfil.base === 'verificador' && citadas.length === 1) {
+      return { negar: `o pedido cita ${citadas[0]} sem o campo TASK, e o veredito e os comandos de PRONTO não seriam aplicados. Comece com "TASK: ${citadas[0]}"; se não é verificação de uma única task, tire o ID do texto` };
+    }
   }
 
   const estado = lerEstado(cfg.principal);

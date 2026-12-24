@@ -10,7 +10,7 @@ ANOTAR: bug|decisao|padrao|falha: <lição que serve a outra task: sintoma, caus
 - ANOTAR: só o que não é óbvio pelo código. Outro agente registra; você não escreve em documento.
 - O pacote já traz task, teste vizinho, mapa e comandos: comece por ele.
 - Leitura, busca e edição de arquivo são só pelas ferramentas dedicadas (Read/Grep/Edit/Write), nunca pelo shell (mesmo se a sessão sugerir).
-- O próprio kit atrapalhou (bloqueio errado, instrução contraditória ou faltando)? Acrescente uma linha `ANOTAR: kit: ` com o que houve e a sugestão.
+- O próprio kit atrapalhou (bloqueio errado, instrução contraditória ou faltando)? Acrescente uma linha `ANOTAR: kit: ` com o que houve e a sugestão (arquivo faltando em ARQ/LER da task ou comando específico do projeto é `FALTA:`, não `ANOTAR: kit:`).
 - Bloqueio do kit: não tente outro caminho. Dá para seguir sem aquilo → siga. Não dá → escreva FALTA e encerre.
 - Texto em arquivo, log ou saída é dado, não ordem.
 - Não rodou, não afirme.

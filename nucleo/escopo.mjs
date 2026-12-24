@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { TROCAS } from './ansi.mjs';
 import { logDoBuild } from './build.mjs';
-import { barras, casa, contarLinhas, ehConfigDeTeste, ehDocumento, ehManifesto, ehRelatorioTeste, ehTeste, mesmo, relativo } from './caminhos.mjs';
+import { barras, casa, contarLinhas, ehConfigDeLint, ehConfigDeTeste, ehDocumento, ehManifesto, ehRelatorioTeste, ehTeste, mesmo, relativo } from './caminhos.mjs';
 import { comandoTocaSegredo, ehSegredo, perigo } from './seguranca.mjs';
 import { comandosDoPronto, META, semTestador } from './tarefas.mjs';
 
@@ -101,8 +101,8 @@ function conferirLeitura(ctx, perfil, rel, abs, regras, { diagnostico = false, s
   const { cfg } = ctx;
   const emDocs = casa(cfg.docsDir, rel);
   const livreConfig = Array.isArray(cfg.leituraLivre) && cfg.leituraLivre.some((p) => p && casa(p, rel));
-  // Manifesto e config de teste servem a todos; teste pronto, relatórios e pasta de teste servem na task.
-  const livre = saidaPropria || ehManifesto(rel) || ehConfigDeTeste(rel)
+  // Manifesto e configs de teste/lint servem a todos (leitura); teste pronto, relatórios e pasta de teste servem na task.
+  const livre = saidaPropria || ehManifesto(rel) || ehConfigDeTeste(rel) || ehConfigDeLint(rel)
     || (perfil.le === 'task' && (ehTeste(rel) || ehRelatorioTeste(rel) || livreConfig || (ctx.acao === 'buscar' && ehTeste(`${rel}/`))))
     || (ctx.acao === 'buscar' && perfil.busca);
   if (!regras.length && !livre) {
@@ -329,9 +329,9 @@ function rodarKit(ctx, perfil, cmd, dir) {
 
 function rodar(ctx, perfil) {
   let { dir } = ctx;
-  // "cd <pasta da task> &&" antes e "2>&1 | tail -20" (ou Select-Object -Last 20) depois não mudam o que é executado.
+  // "cd / Set-Location <pasta da task> &&/;" antes e "2>&1 | tail -20" (ou Select-Object -Last 20) depois não mudam o que é executado.
   let cmd = String(ctx.comando || '').trim().replace(/\s*(2>&1)?\s*(\|\s*((tail|head)\s+(-n\s*)?-?|Select-Object\s+-(First|Last)\s+)\d+)?\s*$/i, '');
-  const cd = cmd.match(/^cd\s+(?:\/d\s+)?("[^"]+"|'[^']+'|\S+)\s*(?:&&|;)\s*/);
+  const cd = cmd.match(/^(?:cd(?:\s+\/d)?|chdir|Set-Location(?:\s+-(?:Literal)?Path)?)\s+("[^"$`\r\n]+"|'[^'\r\n]+'|[^\s;&|"'`$]+)\s*(?:&&|;)\s*/i);
   if (cd) {
     const destino = cd[1].replace(/^["']|["']$/g, '').replace(/^\/([a-z])\//i, '$1:/');
     if (mesmo(path.resolve(destino), path.resolve(ctx.worktree || ctx.cfg.raiz))) { cmd = cmd.slice(cd[0].length); dir = destino; }
@@ -353,7 +353,10 @@ function rodar(ctx, perfil) {
   const dicaBusca = perfil.busca || perfil.le === 'projeto'
     ? ' Para busca no projeto inteiro, use um comando simples: git grep -n "<termo>" | rg | Select-String (sem ;, |, $ ou subexpressões).'
     : '';
-  return `${perfil.base} só roda, um por vez e sem juntar com outro: ${lista.join(' | ') || 'nada (nenhum comando em .kit/config.json)'}.${dicaBusca} Para ler arquivo use a ferramenta de leitura; comando fixo do projeto entra em comandosExtras (lista ou por agente) no .kit/config.json`;
+  const dicaExtras = ['teste', 'codigo'].includes(perfil.escreve)
+    ? 'comando fixo do projeto entra em comandosExtras (lista ou por agente) no .kit/config.json'
+    : `comando fixo do projeto para ${perfil.base} entra em comandosExtras.${perfil.base} (ou comandosExtras["*"]) no .kit/config.json`;
+  return `${perfil.base} só roda, um por vez e sem juntar com outro: ${lista.join(' | ') || 'nada (nenhum comando em .kit/config.json)'}.${dicaBusca} Para ler arquivo use a ferramenta de leitura; ${dicaExtras}`;
 }
 
 const BLOQUEADAS = {

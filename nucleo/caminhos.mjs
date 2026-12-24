@@ -48,6 +48,9 @@ export const ehRelatorioTeste = (rel) => /(^|\/)(junit[\w.-]*\.xml|test-results\
 // Config do runner e do compilador: pequena, e sem ela o agente não sabe como o teste é achado.
 export const ehConfigDeTeste = (rel) => /(^|\/)((vite|vitest|jest|playwright|cypress|karma|babel)\.config\.\w+|tsconfig[\w.-]*\.json|\.mocharc(\.\w+)?|pytest\.ini|tox\.ini|setup\.cfg|conftest\.py|phpunit\.xml(\.dist)?|Directory\.Build\.(props|targets)|[\w.-]+\.runsettings)$/i.test(barras(rel));
 
+// Config do linter/formatador: pequena e somente leitura; necessária quando o agente roda lint na task.
+export const ehConfigDeLint = (rel) => /(^|\/)(eslint\.config\.[mc]?[jt]s|\.eslintrc(\.(js|cjs|mjs|json|ya?ml))?|biome\.jsonc?|\.prettierrc(\.(js|cjs|mjs|json|ya?ml))?|prettier\.config\.[mc]?js|ruff\.toml|\.flake8|\.golangci\.ya?ml|\.editorconfig)$/i.test(barras(rel));
+
 const DOCUMENTO = /\.(md|mdx|pdf|docx?|odt|rtf|pptx?|xlsx?)$/i;
 export const ehDocumento = (rel, docsDir) => DOCUMENTO.test(rel) || casa(docsDir, rel);
 

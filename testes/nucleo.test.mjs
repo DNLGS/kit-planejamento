@@ -1529,3 +1529,57 @@ test('escopo: manifesto em pasta de testes (sem (teste)), saída/junit fora do t
     'grep -n "foo" src/cte.mjs; rm -rf .',
   ]) assert.ok(d('programador-emissor', 'shell', null, { comando: c }), c);
 });
+
+test('escopo e despacho: Set-Location no PowerShell, configs de lint somente leitura, verificador sem TASK e dica comandosExtras por perfil', (t) => {
+  const taskExtra = TASK.replace('`npm test` verde', '`npm test` e `node scripts/repetir.mjs` verdes');
+  const p = usar(t, {
+    arquivos: {
+      'docs/planos/cfop.md': `${taskExtra}\n\n${TASK.replace('T-012', 'T-013').replaceAll('cfop.', 'uf.')}`,
+      'eslint.config.mjs': 'export default [];\n',
+      'apps/web/biome.json': '{}\n',
+      '.editorconfig': 'root = true\n',
+    },
+  });
+  const task = acharTask(p.cfg, 'T-012');
+  const d = (agente, acao, caminho, extra) => decidir({ cfg: p.cfg, agente, task, acao, caminho, ...extra });
+
+  // 1) Set-Location / chdir / CD apontando para a raiz (ou worktree) funciona; outro diretório, worktree errado ou injeção bloqueiam.
+  for (const c of [
+    `Set-Location "${p.raiz}"; npm test`,
+    `Set-Location -LiteralPath '${p.raiz}'; npm test`,
+    `set-location -Path "${p.raiz}" && npm test`,
+    `CD /d "${p.raiz}"; npm test`,
+    `chdir "${p.raiz}" && npm test`,
+  ]) assert.equal(d('testador', 'shell', null, { comando: c }), null, c);
+
+  const outraPasta = path.dirname(p.raiz);
+  for (const c of [
+    `Set-Location "${outraPasta}"; npm test`,
+    `Set-Location "${p.raiz}"; npm test; rm -rf .`,
+    `Set-Location "$(whoami)"; npm test`,
+  ]) assert.ok(d('testador', 'shell', null, { comando: c }), c);
+
+  // Isolamento de worktree: Set-Location para o checkout principal é bloqueado quando há worktree ativa.
+  const wt = path.join(p.raiz, '.worktrees', 'T-012');
+  assert.equal(d('testador', 'shell', null, { worktree: wt, comando: `Set-Location "${wt}"; npm test` }), null);
+  assert.ok(d('testador', 'shell', null, { worktree: wt, comando: `Set-Location "${p.raiz}"; npm test` }));
+
+  // 2) Configs de lint/formatador são somente leitura; escrita fora de ARQ continua bloqueada.
+  for (const f of ['eslint.config.mjs', 'apps/web/biome.json', '.editorconfig']) {
+    assert.equal(d('programador', 'ler', f), null, f);
+    assert.equal(d('testador', 'ler', f), null, f);
+    assert.match(d('programador', 'editar', f), /fora de ARQ/, f);
+  }
+  assert.match(d('programador', 'ler', '.env'), /segredo/);
+
+  // 3) verificador citando uma única task aberta sem TASK: é recusado; lote com 2 tasks ou sem task passa; com TASK: recebe PRONTO.
+  assert.match(pedir(p, 'verificador', 'Verifique a T-012 e rode node scripts/repetir.mjs').negar, /TASK: T-012/);
+  assert.ok(pedir(p, 'verificador', 'Verifique o lote T-012 e T-013').prompt);
+  assert.ok(pedir(p, 'verificador', 'Rode suíte e lint').prompt);
+  assert.equal(d('verificador', 'shell', null, { comando: 'node scripts/repetir.mjs', cli: 'kit' }), null);
+
+  // 4) Dica de comandosExtras para revisor/verificador indica a chave do perfil (não lista simples).
+  assert.match(d('verificador', 'shell', null, { comando: 'node outro.mjs', cli: 'kit' }), /comandosExtras\.verificador/);
+  assert.match(d('revisor', 'shell', null, { comando: 'wsl docker run --rm x', cli: 'kit' }), /comandosExtras\.revisor/);
+  assert.match(d('programador', 'shell', null, { comando: 'node outro.mjs', cli: 'kit' }), /comandosExtras \(lista ou por agente\)/);
+});

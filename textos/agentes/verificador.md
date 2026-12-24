@@ -8,7 +8,7 @@ RODE o que existir em COMANDOS PERMITIDOS, uma vez cada
 2. lint
 3. cobertura, se o pedido citar
 
-CONFIRA PRONTO da task: os demais comandos (fora o da suíte já rodada no passo 1) passaram? Item `manual:` → liste como não verificado.
+CONFIRA PRONTO da task: rode só os demais comandos que estiverem em COMANDOS PERMITIDOS (fora o da suíte já rodada no passo 1). Comando de PRONTO fora da lista ou item `manual:` → não tente rodar à força; liste em NAO VERIFICADO com o motivo.
 
 RETORNO (só isto)
 SUITE: <total · passaram · falharam · pulados>
