@@ -93,7 +93,7 @@ function prepararPedido({ cfg, agente, prompt, ia, cli, sessao }) {
     id: randomBytes(4).toString('hex'), agente, ia, sessao: sessao || null, task: id || null, worktree: worktree || null, liberados,
     escreve: ['teste', 'codigo'].includes(perfil.escreve), quando: Date.now(),
   };
-  const pacote = montar({ cfg, agente, task, worktree, liberados, cli, nivel: campo(texto, 'NIVEL') });
+  const pacote = montar({ cfg, ia, agente, task, worktree, liberados, cli, nivel: campo(texto, 'NIVEL') });
   atualizar(cfg.principal, (e) => {
     e.despachos = [...e.despachos.filter((d) => Date.now() - d.quando < DIA), despacho];
     if (id && despacho.escreve) e.reprocessos[id] = (e.reprocessos[id] || 0) + 1;

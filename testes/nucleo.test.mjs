@@ -1348,4 +1348,10 @@ test('escopo: comandosExtras alcança revisor, busca somente-leitura segura pass
   assert.match(d('revisor', 'ler', 'src/grande.mjs', { ia: 'antigravity', faixa: { ini: 1, qtd: 200 } }), /StartLine e EndLine/);
   assert.match(d('revisor', 'ler', 'src/grande.mjs', { ia: 'antigravity' }), /StartLine e EndLine/);
   assert.match(d('revisor', 'ler', 'src/grande.mjs', { ia: 'claude', faixa: { ini: 1, qtd: 200 } }), /início e quantidade de linhas/);
+
+  // Mensagem de bloqueio do revisor informa busca simples permitida; pacote do Antigravity traz StartLine/EndLine e busca.
+  assert.match(d('revisor', 'shell', null, { comando: 'Select-String -Path (Get-ChildItem).FullName -Pattern foo' }), /git grep -n/);
+  const pacRev = preparar({ cfg: p.cfg, agente: 'revisor', prompt: 'TASK: T-012', ia: 'antigravity', cli: 'kit' }).prompt;
+  assert.match(pacRev, /informe StartLine e EndLine/);
+  assert.match(pacRev, /busca: git grep -n/);
 });

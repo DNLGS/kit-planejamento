@@ -252,7 +252,10 @@ function rodar(ctx, perfil) {
     return !META.test(EH_BUSCA.test(c) ? semLiteralBusca(resto) : resto);
   })) return null;
   if (COPIA.test(cmd)) return `${perfil.base}: ${SEM_COPIA}`;
-  return `${perfil.base} só roda, um por vez e sem juntar com outro: ${lista.join(' | ') || 'nada (nenhum comando em .kit/config.json)'}. Para ler arquivo use a ferramenta de leitura; comando fixo do projeto entra em comandosExtras no .kit/config.json`;
+  const dicaBusca = perfil.busca || perfil.le === 'projeto'
+    ? ' Para busca no projeto inteiro, use um comando simples: git grep -n "<termo>" | rg | Select-String (sem ;, |, $ ou subexpressões).'
+    : '';
+  return `${perfil.base} só roda, um por vez e sem juntar com outro: ${lista.join(' | ') || 'nada (nenhum comando em .kit/config.json)'}.${dicaBusca} Para ler arquivo use a ferramenta de leitura; comando fixo do projeto entra em comandosExtras no .kit/config.json`;
 }
 
 const BLOQUEADAS = {

@@ -7,7 +7,7 @@ CONFIRA, nesta ordem
 1. OBJ e CONTRATO cumpridos? Assinatura exata?
 2. Cada item de TESTES tem teste que falharia se o código estivesse errado?
 3. Erro, vazio, nulo, limite, concorrência, arredondamento de dinheiro.
-4. Quem já usa o que mudou continua funcionando? Busque o nome no projeto inteiro: a busca é livre, abrir arquivo só no escopo. Precisa abrir outro, ou não tem ferramenta de busca → FALTA com o nome a conferir.
+4. Quem já usa o que mudou continua funcionando? Busque o nome no projeto inteiro: a busca é livre (sem ferramenta de busca dedicada, use `git grep -n "<termo>"` simples, sem encadear nem subexpressões), abrir arquivo só no escopo. Precisa abrir outro → FALTA com o nome a conferir.
 5. REGRAS CITADAS e NUNCA respeitados? Arquivo fora de ARQ?
 6. Segurança: entrada validada, permissão, segredo, dado pessoal em log.
 7. Sobrou código morto, duplicado ou além da task?

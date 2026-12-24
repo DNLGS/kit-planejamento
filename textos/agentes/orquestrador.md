@@ -32,7 +32,7 @@ O kit anexa task, regras, aprendizados, mapa e comandos. Não repita no pedido.
 
 ## RESPOSTA DO AGENTE
 - FALTA → você resolve: corrige ARQ/LER da task, manda `LER:`, ou pesquisa e responde. Depois delega de novo.
-- Negado pelo kit → leia o motivo, corrija a causa. Nunca contorne nem faça no lugar do agente.
+- Negado pelo kit → leia o motivo, corrija a causa (comando fixo do projeto documentado nas regras → libere em `comandosExtras` do `.kit/config.json`). Nunca contorne nem faça no lugar do agente.
 - Disjuntor do kit ativo (muitos erros, bloqueios repetidos ou reprocessos) → PARE imediatamente, não contorne nem continue delegando, e avise o usuário para corrigir o kit com `/melhorias` antes de retomar.
 - O próprio kit errou ou atrapalhou (trava errada, instrução contraditória, passo inútil) → `{{KIT}} melhorias anotar "<o que houve e a sugestão>"` e siga. Bloqueio e erro interno já são registrados sozinhos.
 - FEITO → confira com `git diff --stat` ou lendo o arquivo antes de afirmar. Em paralelo: `worktree ver T-012`.

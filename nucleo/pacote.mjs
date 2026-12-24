@@ -71,7 +71,7 @@ function priorizarTask(texto, limite) {
   return depois ? `${antes}\n${depois}\n${m[1]}` : texto;
 }
 
-export function montar({ cfg, agente, task, worktree, liberados = [], cli, nivel }) {
+export function montar({ cfg, ia, agente, task, worktree, liberados = [], cli, nivel }) {
   const perfil = perfilDe(agente);
   const raiz = worktree || cfg.raiz;
   const teto = cfg.limites.pacote;
@@ -103,7 +103,8 @@ export function montar({ cfg, agente, task, worktree, liberados = [], cli, nivel
     }).filter(Boolean);
     if (mapas.length) partes.push(`# MAPA (linha: declaração)\n${mapas.join('\n')}`);
     const tetoLinhas = tetoLeitura(cfg, perfil, { task, liberados, raiz });
-    fixos.push(`LEITURA: até ${cfg.limites.linhasPorLeitura} linhas por vez (teto: ${tetoLinhas}). Arquivo maior: informe início e quantidade.`);
+    const dicaFaixa = ia === 'antigravity' ? 'StartLine e EndLine' : 'início e quantidade';
+    fixos.push(`LEITURA: até ${cfg.limites.linhasPorLeitura} linhas por vez (teto: ${tetoLinhas}). Arquivo maior: informe ${dicaFaixa}.`);
     const ansi = [...new Set([...(task ? [...task.leitura, ...task.escrita] : []), ...liberados].map((a) => a.caminho))].filter((f) => ehAnsi(path.resolve(raiz, f)));
     if (ansi.length && cli) {
       const editar = perfil.escreve === 'codigo' || perfil.escreve === 'teste'
@@ -141,6 +142,9 @@ export function montar({ cfg, agente, task, worktree, liberados = [], cli, nivel
   }
 
   const comandos = Object.entries(comandosDe(perfil, { cfg, task, cli, agente })).map(([k, c]) => `${k}: ${c}`);
+  if (perfil.busca || perfil.le === 'projeto') {
+    comandos.push('busca: git grep -n "<termo>" (ou rg / Select-String simples, sem ;, |, $ ou subexpressões)');
+  }
   // A sessão pode estar numa subpasta, e o comando é relativo à raiz.
   const onde = worktree ? '' : `Rode na raiz: cd "${raiz}" && <comando>\n`;
   if (comandos.length) fixos.push(`# COMANDOS PERMITIDOS (só estes, um por vez; nunca leia/edite por shell)\n${onde}${comandos.join('\n')}`);

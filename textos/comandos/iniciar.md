@@ -16,6 +16,7 @@ META: `.kit/config.json` correto + `AGENTS.md` curto + `doutor` verde.
    - Vitest ou Jest: exclua `.worktrees/` na config do runner (o kit cria ali as worktrees das tasks em paralelo).
    - Rode cada um uma vez. Não funcionou → deixe vazio e diga.
    - `build`: deixe vazio se `{{KIT}} compilar` já acha sozinho (script `build` do package.json, .NET, Delphi com um `.dproj` na raiz). Rode-o uma vez para provar. Monorepo ou caso especial → preencha com um comando que só compila; nunca script que publica.
+   - `comandosExtras`: se o projeto ou especialidade exigir comando fixo extra (ex.: consulta em container/ferramenta da área), libere por papel/agente em `.kit/config.json` (ex.: `{ "programador-emissor": ["..."], "revisor": ["..."] }`).
 3. AGENTS.md: até 200 linhas, modelo abaixo. Já existe → acrescente só o que falta.
    CLAUDE.md: só `@AGENTS.md`. CLAUDE.md com conteúdo → mova para AGENTS.md (guarde cópia `CLAUDE.md.bak`) e deixe só `@AGENTS.md`.
 4. Projeto com código e sem docs: peça ao leitor um mapa por módulo (entrada, regra, dados, integração, risco). Não gere SPEC do legado inteiro: documente o módulo quando for mexer nele.
