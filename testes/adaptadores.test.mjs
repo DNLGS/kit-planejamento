@@ -266,11 +266,13 @@ test('hook do Claude: delega com pacote, fecha o escopo, colhe anotação e reag
   assert.match(pre('Write', { file_path: path.join(p.raiz, 'src/cte.mjs'), content: '' }, 'a1').permissionDecisionReason, /fora de ARQ/);
   assert.equal(pre('Edit', { file_path: path.join(p.raiz, 'tests/cfop.test.mjs') }, 'a1').permissionDecision, 'deny');
   for (const [f, i] of [['WebFetch', { url: 'x' }], ['mcp__x__y', {}], ['Agent', {}], ['Bash', { command: 'type src\\outro.mjs' }]]) assert.equal(pre(f, i, 'a1').permissionDecision, 'deny', f);
-  // Saída longa salva pelo Claude Code em tool-results da própria sessão pode ser lida, nunca escrita nem de outra sessão.
+  // Saída longa salva pelo Claude Code em tool-results da própria sessão pode ser lida, nunca escrita nem de outra sessão, e não consome linhas do teto.
   const trSaida = c.p('t/tool-results/out.txt');
   fs.mkdirSync(path.dirname(trSaida), { recursive: true });
-  fs.writeFileSync(trSaida, 'build ok\n');
+  fs.writeFileSync(trSaida, `${Array.from({ length: 250 }, (_, i) => `log ${i}`).join('\n')}\n`);
+  const linhasAntes = JSON.parse(ler(path.join(p.raiz, '.kit/estado.json'))).agentes.a1.linhas;
   assert.equal(pre('Read', { file_path: trSaida }, 'a1'), undefined);
+  assert.equal(JSON.parse(ler(path.join(p.raiz, '.kit/estado.json'))).agentes.a1.linhas, linhasAntes);
   assert.equal(pre('Write', { file_path: trSaida, content: 'x' }, 'a1').permissionDecision, 'deny');
   const outraSessao = c.p('.claude/projects/proj/outra/tool-results/out.txt');
   fs.mkdirSync(path.dirname(outraSessao), { recursive: true });

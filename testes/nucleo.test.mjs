@@ -1460,3 +1460,72 @@ test('autocorrigir: recusa repo sujo, reverte se npm test falhar, reinstala quan
   assert.match(prompt, /leituraLivre/);
   assert.match(prompt, /ARQ/);
 });
+
+test('escopo: manifesto em pasta de testes (sem (teste)), saída/junit fora do teto e busca escopada por shell', (t) => {
+  const longo = `${Array.from({ length: 400 }, (_, i) => `linha ${i + 1}`).join('\n')}\n`;
+  const taskManif = TASK
+    .replace('src/cfop.mjs (novo) · tests/cfop.test.mjs (novo, teste)', 'src/cfop.mjs (novo) · apps/emissor/testes/suite.lpi · apps/emissor/testes/so-testador.lpi (teste) · apps/emissor/testes/TesteCteMontar.pas');
+  const p = usar(t, {
+    arquivos: {
+      'docs/planos/cfop.md': taskManif,
+      'apps/emissor/testes/suite.lpi': '<CONFIG/>\n',
+      'apps/emissor/testes/so-testador.lpi': '<CONFIG/>\n',
+      'apps/emissor/testes/outro.lpi': '<CONFIG/>\n',
+      'apps/emissor/testes/TesteCteMontar.pas': 'unit TesteCteMontar;\n// AcentosEECComercial\n',
+      'dist/emissor/junit.xml': '<testsuite tests="10"/>\n',
+      'dist/emissor/junit-grande.xml': longo,
+      'packages/contratos/emissor.yaml': 'openapi: 3.0.0\n',
+    },
+  });
+  const saidaExt = path.join(path.dirname(p.raiz), `saida-step-${Date.now()}.txt`);
+  fs.writeFileSync(saidaExt, longo);
+  t.after(() => fs.rmSync(saidaExt, { force: true }));
+
+  const task = acharTask(p.cfg, 'T-012');
+  const d = (agente, acao, caminho, extra) => decidir({ cfg: p.cfg, agente, task, acao, caminho, ...extra });
+
+  // 1) Manifesto em testes/ listado em ARQ sem (teste): testador E programador podem editar.
+  assert.equal(d('programador-emissor', 'editar', 'apps/emissor/testes/suite.lpi'), null);
+  assert.equal(d('testador', 'editar', 'apps/emissor/testes/suite.lpi'), null);
+  // Marcado explicitamente com (teste): só testador edita.
+  assert.match(d('programador-emissor', 'editar', 'apps/emissor/testes/so-testador.lpi'), /programador não altera teste/);
+  assert.equal(d('testador', 'editar', 'apps/emissor/testes/so-testador.lpi'), null);
+  // Manifesto fora de ARQ e código de teste real continuam bloqueados ao programador.
+  assert.match(d('programador-emissor', 'editar', 'apps/emissor/testes/outro.lpi'), /fora de ARQ/);
+  assert.match(d('programador-emissor', 'editar', 'apps/emissor/testes/TesteCteMontar.pas'), /programador não altera teste/);
+
+  // 2) Saída truncada de comando e junit.xml não consomem nem são barrados pelo teto de leitura de código.
+  const ctxSaida = { cfg: p.cfg, agente: 'programador-emissor', task, acao: 'ler', caminho: saidaExt, saida: saidaExt, faixa: { ini: 201, qtd: 200 }, linhasLidas: 99999 };
+  assert.equal(decidir(ctxSaida), null);
+  assert.equal(ctxSaida.linhas, undefined);
+  // Ainda exige faixa <= 300 em saída grande, com dica adequada a arquivo de saída (sem citar MAPA).
+  const bloqSaida = decidir({ cfg: p.cfg, ia: 'antigravity', agente: 'programador-emissor', task, acao: 'ler', caminho: saidaExt, saida: saidaExt });
+  assert.match(bloqSaida, /StartLine e EndLine/);
+  assert.match(bloqSaida, /prefira o fim do arquivo/);
+  const ctxJunit = { cfg: p.cfg, agente: 'programador-emissor', task, acao: 'ler', caminho: 'dist/emissor/junit.xml', linhasLidas: 99999 };
+  assert.equal(decidir(ctxJunit), null);
+  assert.equal(ctxJunit.linhas, undefined);
+  // Código comum continua respeitando o teto normalmente.
+  assert.match(d('programador-emissor', 'ler', 'src/cte.mjs', { linhasLidas: 99999 }), /teto de/);
+  // Segredo continua bloqueado mesmo se passado como saída.
+  assert.match(d('programador-emissor', 'ler', '.env', { saida: path.join(p.raiz, '.env') }), /segredo/);
+
+  // 3) Busca escopada por shell (Select-String / rg / grep) só em arquivos já permitidos na leitura da task.
+  assert.equal(d('testador', 'shell', null, { comando: 'Select-String -Path "apps\\emissor\\testes\\TesteCteMontar.pas" -Pattern "AcentosEECComercial"' }), null);
+  assert.equal(d('programador-emissor', 'shell', null, { comando: 'rg -n "validar|emitir" src/cte.mjs' }), null);
+  assert.equal(d('programador-emissor', 'shell', null, { comando: 'grep -ni "cte" src/cte.mjs' }), null);
+  // Bloqueia fora do escopo, curinga, pasta, recursivo, vírgula, flag perigosa, segredo e injeção.
+  for (const c of [
+    'Select-String -Path "packages\\contratos\\emissor.yaml" -Pattern "openapi"',
+    'Select-String -Path "apps\\emissor\\testes\\*.pas" -Pattern "Acentos"',
+    'Select-String -Path "apps\\emissor\\testes" -Pattern "Acentos"',
+    'Select-String -Path "apps\\emissor\\testes\\TesteCteMontar.pas,.env" -Pattern "x"',
+    'Select-String -Path ".env" -Pattern "KEY"',
+    'Select-String -Path "../fora.txt" -Pattern "x"',
+    'Select-String -Path "src/cte.mjs" -Pattern "$(whoami)"',
+    'rg -rn "foo" src/',
+    'grep -f .env "foo" src/cte.mjs',
+    'grep -n "foo" packages/contratos/emissor.yaml',
+    'grep -n "foo" src/cte.mjs; rm -rf .',
+  ]) assert.ok(d('programador-emissor', 'shell', null, { comando: c }), c);
+});

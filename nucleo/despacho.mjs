@@ -122,7 +122,7 @@ export function conferir({ cfg, ia, agenteId, agente, acao, caminho, faixa, coma
   const v = lerEstado(cfg.principal).agentes[agenteId];
   if (!v) return 'subagente sem pacote do kit. Devolva ao orquestrador: FALTA: refazer a delegação com TASK: T-xxx';
   const ctx = {
-    cfg, ia: ia || v.ia, agente: v.agente, task: v.task ? acharTask(cfg, v.task) : null, liberados: [...v.liberados, ...(saida ? [{ caminho: saida, faixa: null }] : [])], worktree: v.worktree,
+    cfg, ia: ia || v.ia, agente: v.agente, task: v.task ? acharTask(cfg, v.task) : null, liberados: v.liberados, saida, worktree: v.worktree,
     dir, linhasLidas: v.linhas, cli, acao, caminho, faixa, comando,
   };
   const motivo = decidir(ctx);

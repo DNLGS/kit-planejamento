@@ -80,11 +80,13 @@ export function lerLista(texto) {
     // Só o que parece caminho: tem barra, começa por ponto (.prettierignore) ou tem extensão, e não é URL, "node:fs" nem versão.
     if (!/[\\/]|^\.[A-Za-z][\w.-]+$|\.[A-Za-z]\w{0,9}$/.test(cru) || /^\w{2,}:/.test(cru) || /^[\\/]+$/.test(cru)) continue;
     const caminho = barras(cru).replace(/^\.\//, '');
+    const testeExplicito = /\btestes?\b/.test(notas);
     itens.push({
       caminho,
       faixa: f ? [Number(f[1]), Number(f[2] || f[1])] : null,
       novo: /\bnov[oa]\b/.test(notas),
-      teste: /\btestes?\b/.test(notas) || ehTeste(caminho),
+      teste: testeExplicito || ehTeste(caminho),
+      ...(testeExplicito ? { testeExplicito: true } : {}),
     });
   }
   return itens;
