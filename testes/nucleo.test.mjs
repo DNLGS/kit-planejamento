@@ -23,7 +23,7 @@ import { vault } from '../nucleo/obsidian.mjs';
 import { montar } from '../nucleo/pacote.mjs';
 import { comandoTocaSegredo, ehSegredo, perigo, semDados } from '../nucleo/seguranca.mjs';
 import { avisoRunner, criar, integrar, pastaDe, ver } from '../nucleo/paralelo.mjs';
-import { lerPendencias, registrarPendencia, removerPendencia, rodarFila, verificarIa } from '../nucleo/rodar.mjs';
+import { executarSessaoCli, lerPendencias, registrarPendencia, removerPendencia, rodarFila, verificarIa } from '../nucleo/rodar.mjs';
 import { acharTask, impeditivos, lerTasks, marcarFeitas, prontas, proximoId, validar } from '../nucleo/tarefas.mjs';
 import { lerJUnit, rodarSuite } from '../nucleo/testes.mjs';
 import { projeto, TASK } from './apoio.mjs';
@@ -695,6 +695,38 @@ test('rodar: sessão que encerra sem concluir guarda o que o concluir recusaria,
   const r = rodarFila(p.cfg, { ia: 'claude', executarSessao: () => ({ status: 0, saida: 'Implementei.\n**Aprendizados:** a fila tem 11 itens.' }) });
   assert.match(r.pendencias[0].motivo, /sem concluir a task: .*suíte não está verde.*sem revisão/);
   assert.doesNotMatch(r.pendencias[0].motivo, /Aprendizados/);
+});
+
+test('rodar: antigravity passa --dangerously-skip-permissions e erro de permissão ou saída vazia não grava pendência falsa', (t) => {
+  let chamado;
+  executarSessaoCli({
+    ia: 'antigravity',
+    prompt: 'oi',
+    cwd: process.cwd(),
+    modelo: 'pro',
+    executar(bin, args) { chamado = { bin, args }; return { status: 0, stdout: 'ok', stderr: '' }; },
+  });
+  assert.equal(chamado.bin, 'agy');
+  assert.ok(chamado.args.includes('--dangerously-skip-permissions'));
+  assert.deepEqual(chamado.args.slice(0, 5), ['-p', 'oi', '--mode', 'auto', '--dangerously-skip-permissions']);
+  assert.deepEqual(chamado.args.slice(5), ['--model', 'pro']);
+
+  const p1 = usar(t);
+  const rPerm = rodarFila(p1.cfg, {
+    ia: 'antigravity',
+    executarSessao: () => ({ status: 0, saida: 'permission check failed: user denied permission to run command' }),
+  });
+  assert.match(rPerm.interrompidoPorErro, /CLI negou permissão/);
+  assert.match(rPerm.texto, /⚠️ CLI negou permissão/);
+  assert.deepEqual(lerPendencias(p1.raiz), []);
+
+  const p2 = usar(t);
+  const rVazio = rodarFila(p2.cfg, {
+    ia: 'antigravity',
+    executarSessao: () => ({ status: 0, saida: '   ' }),
+  });
+  assert.match(rVazio.interrompidoPorErro, /saída vazia/);
+  assert.deepEqual(lerPendencias(p2.raiz), []);
 });
 
 // ---------- falsos bloqueios corrigidos ----------

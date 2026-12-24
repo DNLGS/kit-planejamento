@@ -293,7 +293,7 @@ const COMANDOS = {
       log: (m) => dizer(m),
     });
     dizer(r.texto);
-    if (r.interrompidoPorDisjuntor) process.exitCode = 1;
+    if (r.interrompidoPorDisjuntor || r.interrompidoPorErro) process.exitCode = 1;
   },
 
   modelos() {

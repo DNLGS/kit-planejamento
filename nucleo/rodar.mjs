@@ -141,7 +141,7 @@ export function verificarIa(ia, { executar = spawnSync } = {}) {
   }
 }
 
-export function executarSessaoCli({ ia, prompt, cwd, modelo = '' }) {
+export function executarSessaoCli({ ia, prompt, cwd, modelo = '', executar = spawnSync }) {
   const env = { ...process.env };
   delete env.CLAUDECODE;
   delete env.CLAUDE_CODE_ENTRYPOINT;
@@ -150,13 +150,13 @@ export function executarSessaoCli({ ia, prompt, cwd, modelo = '' }) {
   const win = process.platform === 'win32';
 
   if (ia === 'antigravity') {
-    const args = ['-p', prompt, '--mode', 'auto', ...(modelo ? ['--model', modelo] : [])];
-    const r = spawnSync('agy', args, { cwd, env, encoding: 'utf8', maxBuffer: 20e6 });
+    const args = ['-p', prompt, '--mode', 'auto', '--dangerously-skip-permissions', ...(modelo ? ['--model', modelo] : [])];
+    const r = executar('agy', args, { cwd, env, encoding: 'utf8', maxBuffer: 20e6 });
     return { status: r.status ?? (r.error ? 1 : 0), saida: `${r.stdout || ''}${r.stderr || ''}${r.error ? `\n${r.error.message}` : ''}` };
   }
   if (ia === 'claude') {
     const args = ['-p', '--permission-mode', 'auto', ...(modelo ? ['--model', modelo] : [])];
-    const r = spawnSync('claude', args, { cwd, env, input: prompt, shell: win, encoding: 'utf8', maxBuffer: 20e6 });
+    const r = executar('claude', args, { cwd, env, input: prompt, shell: win, encoding: 'utf8', maxBuffer: 20e6 });
     return { status: r.status ?? (r.error ? 1 : 0), saida: `${r.stdout || ''}${r.stderr || ''}${r.error ? `\n${r.error.message}` : ''}` };
   }
   if (ia === 'opencode') {
@@ -164,13 +164,24 @@ export function executarSessaoCli({ ia, prompt, cwd, modelo = '' }) {
     fs.writeFileSync(tmp, prompt);
     try {
       const args = ['run', '--agent', 'orquestrador', '--auto', ...(modelo ? ['--model', modelo] : []), '--file', tmp, 'Siga exatamente as instrucoes do arquivo anexado.'];
-      const r = spawnSync('opencode', args, { cwd, env, shell: win, encoding: 'utf8', maxBuffer: 20e6 });
+      const r = executar('opencode', args, { cwd, env, shell: win, encoding: 'utf8', maxBuffer: 20e6 });
       return { status: r.status ?? (r.error ? 1 : 0), saida: `${r.stdout || ''}${r.stderr || ''}${r.error ? `\n${r.error.message}` : ''}` };
     } finally {
       try { fs.rmSync(tmp, { force: true }); } catch { /* ok */ }
     }
   }
   throw new Error(`IA não suportada em rodar: ${ia}. Use: antigravity, claude ou opencode`);
+}
+
+const ERRO_PERMISSAO = /permission check failed|user denied permission/i;
+
+function erroAmbienteSessao(res, { concluiuNoLote = false } = {}) {
+  const texto = String(res.saida || '').trim();
+  const linhas = texto.split(/\r?\n/).filter((l) => l.trim());
+  const perm = linhas.find((l) => ERRO_PERMISSAO.test(l));
+  if (perm) return `CLI negou permissão na sessão não-interativa: ${perm.trim().slice(0, 240)}`;
+  if (!res.status && !texto && !concluiuNoLote) return 'CLI encerrou com código 0 e saída vazia sem executar a task.';
+  return '';
 }
 
 function headAtual(raiz) {
@@ -184,9 +195,10 @@ function commitsDesde(raiz, antes) {
   } catch { return []; }
 }
 
-export function formatarResumo({ concluidas, pendencias, aguardando, commits, rodadas, limite, interrompidoPorLimite, interrompidoPorDisjuntor, cli }) {
+export function formatarResumo({ concluidas, pendencias, aguardando, commits, rodadas, limite, interrompidoPorLimite, interrompidoPorDisjuntor, interrompidoPorErro, cli }) {
   const linhas = ['# RESUMO DA EXECUÇÃO AUTÔNOMA'];
   if (interrompidoPorDisjuntor) linhas.push(`⚠️ ${interrompidoPorDisjuntor}`);
+  if (interrompidoPorErro) linhas.push(`⚠️ ${interrompidoPorErro}`);
   linhas.push(`Sessões executadas: ${rodadas}${interrompidoPorLimite ? ` (parou no limite de ${limite})` : ''}`);
   linhas.push(`Concluídas: ${concluidas.length}${concluidas.length ? ` — ${concluidas.map((t) => `${t.id} (${t.titulo})`).join(' · ')}` : ''}`);
   if (commits.length) linhas.push(`Commits:\n${commits.map((c) => `- ${c}`).join('\n')}`);
@@ -199,7 +211,7 @@ export function formatarResumo({ concluidas, pendencias, aguardando, commits, ro
     if (aguardando.length) linhas.push(`Tasks aguardando essas decisões: ${aguardando.map((t) => t.id).join(', ')}`);
     linhas.push(`Depois de decidir: ${cli} pendencias resolver <T-xxx> (ou "todas") e rode novamente.`);
   } else {
-    linhas.push('\n## DECISÕES CRÍTICAS PENDENTES\nNenhuma. Tudo pronto.');
+    linhas.push(`\n## DECISÕES CRÍTICAS PENDENTES\n${interrompidoPorErro || interrompidoPorDisjuntor ? 'Nenhuma (execução interrompida antes de concluir a fila).' : 'Nenhuma. Tudo pronto.'}`);
   }
   return linhas.join('\n');
 }
@@ -227,6 +239,7 @@ export function rodarFila(cfg, { ia = '', alvo = '', modelo = '', limite = 20, s
   const checar = verificar ?? (executarSessao === executarSessaoCli ? verificarIa : null);
   let verificado = false;
   let interrompidoPorDisjuntor = '';
+  let interrompidoPorErro = '';
   while (rodadas < limite) {
     const paradaAntes = disjuntor(cfg);
     if (paradaAntes) {
@@ -251,14 +264,32 @@ export function rodarFila(cfg, { ia = '', alvo = '', modelo = '', limite = 20, s
 
     const paradaDepois = disjuntor(cfg);
     const pendenciasAgora = new Set(lerPendencias(cfg.principal).map((p) => p.id));
+    let concluiuNoLote = false;
+    const naoConcluidas = [];
     for (const t of lote) {
       const atual = acharTask(cfg, t.id);
       if (!atual || atual.feita) {
         concluidas.push(t);
         removerPendencia(cfg.principal, t.id);
-        continue;
+        concluiuNoLote = true;
+      } else {
+        naoConcluidas.push({ t, atual });
       }
-      if (paradaDepois) continue;
+    }
+    if (paradaDepois) {
+      interrompidoPorDisjuntor = paradaDepois.texto;
+      log(paradaDepois.texto);
+      break;
+    }
+    const erroSessao = naoConcluidas.some(({ t }) => !pendenciasAgora.has(t.id))
+      ? erroAmbienteSessao(res, { concluiuNoLote })
+      : '';
+    if (erroSessao) {
+      interrompidoPorErro = erroSessao;
+      log(`⚠️ ${erroSessao}`);
+      break;
+    }
+    for (const { t, atual } of naoConcluidas) {
       pular.add(t.id);
       if (!pendenciasAgora.has(t.id)) {
         // A recusa do concluir diz o que falta; o fim da resposta costuma falar de outra coisa.
@@ -272,18 +303,13 @@ export function rodarFila(cfg, { ia = '', alvo = '', modelo = '', limite = 20, s
         });
       }
     }
-    if (paradaDepois) {
-      interrompidoPorDisjuntor = paradaDepois.texto;
-      log(paradaDepois.texto);
-      break;
-    }
   }
 
-  const interrompidoPorLimite = !interrompidoPorDisjuntor && rodadas >= limite && selecionarLote(cfg, { alvo, pular }).length > 0;
+  const interrompidoPorLimite = !interrompidoPorDisjuntor && !interrompidoPorErro && rodadas >= limite && selecionarLote(cfg, { alvo, pular }).length > 0;
   const pendencias = lerPendencias(cfg.principal);
   const bloqueadas = new Set([...pular, ...pendencias.map((p) => p.id)]);
   const aguardando = dependentesDe(cfg, bloqueadas, alvo);
   const commits = commitsDesde(cfg.raiz, headInicial);
-  const texto = formatarResumo({ concluidas, pendencias, aguardando, commits, rodadas, limite, interrompidoPorLimite, interrompidoPorDisjuntor, cli });
-  return { concluidas, pendencias, aguardando, commits, rodadas, interrompidoPorLimite, interrompidoPorDisjuntor, texto };
+  const texto = formatarResumo({ concluidas, pendencias, aguardando, commits, rodadas, limite, interrompidoPorLimite, interrompidoPorDisjuntor, interrompidoPorErro, cli });
+  return { concluidas, pendencias, aguardando, commits, rodadas, interrompidoPorLimite, interrompidoPorDisjuntor, interrompidoPorErro, texto };
 }
