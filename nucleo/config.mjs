@@ -19,6 +19,8 @@ export const PADRAO = {
   coberturaMinima: 60,
   ias: { opencode: {}, claude: {}, antigravity: {} },
   limites: { linhasPorLeitura: 300, linhasPorTask: 1500, linhasLeitor: 6000, pacote: 8000, rodadas: 3, paralelo: 4, fila: 10 },
+  // Interrompe a execução quando o kit acumula erros, bloqueios repetidos, atritos ou reprocessos: pede para corrigir o kit antes de continuar.
+  disjuntor: { ativo: true, erros: 2, bloqueiosRepetidos: 8, atritos: 15, reprocessos: 8 },
   // Segredos: bloqueados para o orquestrador no Claude e Antigravity; no OpenCode ficam a critério do usuário. Subagente nunca lê segredo.
   segredos: { claude: true, opencode: false, antigravity: true },
   // vault vazio = o único que o Obsidian conhece nesta máquina. projeto vazio = nome da pasta.

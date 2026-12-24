@@ -3,7 +3,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
-const VAZIO = { sujo: {}, editou: {}, semBuild: {}, cobrouBuild: {}, build: null, agentes: {}, rodadas: {}, vereditos: {}, despachos: [], testes: null };
+const VAZIO = { sujo: {}, editou: {}, semBuild: {}, cobrouBuild: {}, build: null, agentes: {}, rodadas: {}, reprocessos: {}, vereditos: {}, despachos: [], testes: null };
 const IGNORAR = 'estado.json\n*.lock\n*.tmp\nfila/\nrelatorio-testes.md\nerros.log\npendencias.json\n';
 const pasta = (raiz) => path.join(raiz, '.kit');
 

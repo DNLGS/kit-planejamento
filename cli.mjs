@@ -122,7 +122,7 @@ const COMANDOS = {
   rodadas() {
     const c = projeto();
     const t = id(args[0]);
-    if (op('zerar')) atualizar(c.principal, (e) => { delete e.rodadas[t]; });
+    if (op('zerar')) atualizar(c.principal, (e) => { delete e.rodadas[t]; delete e.reprocessos[t]; });
     dizer(op('zerar') ? `${t}: rodadas zeradas` : 'use --zerar');
   },
 
@@ -293,6 +293,7 @@ const COMANDOS = {
       log: (m) => dizer(m),
     });
     dizer(r.texto);
+    if (r.interrompidoPorDisjuntor) process.exitCode = 1;
   },
 
   modelos() {

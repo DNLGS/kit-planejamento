@@ -50,7 +50,8 @@ Task de exclusão, instalação de lib ou comando fora do kit: você faz. Só pe
    - Conflito → junte a base, resolva os arquivos deste trabalho, passo 5 e repita. Conflito em arquivo de outra pessoa que você não sabe desempatar → deixe o commit local e avise.
    - CI reprovou → corrija a causa, commit e repita: ele usa o mesmo PR. Falhou 3 vezes, falta aprovação ou permissão → deixe o PR aberto e dê o link no FIM. Nunca contorne a proteção da branch.
 
-## PARE (só nestes dois casos)
+## PARE (só nestes casos)
+- Disjuntor do kit ativo (erros internos, bloqueios repetidos ou reprocessos excessivos) → pare imediatamente e avise o usuário para corrigir o kit (`/melhorias`) antes de continuar.
 - 3 rodadas reprovadas → mostre os achados.
 - Mudança crítica: apaga ou migra dados sem volta, ou muda contrato público já usado por terceiros → pergunte.
 

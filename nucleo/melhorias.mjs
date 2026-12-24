@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { INSTALADO, lerJson } from './config.mjs';
-import { garantirPasta, travar } from './estado.mjs';
+import { garantirPasta, lerEstado, travar } from './estado.mjs';
 import { mascarar } from './seguranca.mjs';
 
 const CHEIO = 1024 * 1024;
@@ -64,15 +64,48 @@ const lerLinhas = () => (fs.existsSync(arquivo()) ? fs.readFileSync(arquivo(), '
 });
 
 // Um grupo por problema, com o caso mais recente de exemplo. voltou = data em que tinha sido dado como corrigido.
-export function listarMelhorias() {
+export function listarMelhorias({ projeto = '' } = {}) {
   const grupos = new Map();
   const linhas = lerLinhas();
   const corrigido = new Map(linhas.filter((x) => x.tipo === RESOLVIDO).map((x) => [x.chave, x.quando]));
-  for (const { linha, projeto, ...x } of linhas.filter((l) => l.tipo !== RESOLVIDO)) {
+  for (const { linha, projeto: proj, ...x } of linhas.filter((l) => l.tipo !== RESOLVIDO && (!projeto || l.projeto === projeto))) {
     const g = grupos.get(x.chave) || { vezes: 0, projetos: [] };
-    grupos.set(x.chave, { ...x, voltou: corrigido.get(x.chave), vezes: g.vezes + 1, projetos: [...new Set([...g.projetos, projeto])] });
+    grupos.set(x.chave, { ...x, voltou: corrigido.get(x.chave), vezes: g.vezes + 1, projetos: [...new Set([...g.projetos, proj])] });
   }
   return [...grupos.values()].sort((a, b) => Boolean(b.voltou) - Boolean(a.voltou) || ORDEM.indexOf(a.tipo) - ORDEM.indexOf(b.tipo) || b.vezes - a.vezes);
+}
+
+// Disjuntor: interrompe a execução quando o kit acumula erros, bloqueios repetidos, atritos ou reprocessos.
+// Devolve null (saudável) ou { motivos, texto } mandando corrigir o kit antes de continuar.
+export function disjuntor(cfg, { taskId = null, estado = null } = {}) {
+  const lim = cfg?.disjuntor;
+  if (!cfg?.ativo || !lim || lim.ativo === false) return null;
+  const proj = path.basename(cfg.principal || cfg.raiz);
+  const grupos = listarMelhorias({ projeto: proj });
+  const motivos = [];
+
+  const erros = grupos.filter((g) => g.tipo === 'erro').reduce((s, g) => s + g.vezes, 0);
+  if (lim.erros > 0 && erros >= lim.erros) motivos.push(`${erros} erro(s) interno(s) do kit`);
+
+  const bloqRep = grupos.find((g) => g.tipo === 'bloqueio' && lim.bloqueiosRepetidos > 0 && g.vezes >= lim.bloqueiosRepetidos);
+  if (bloqRep) motivos.push(`bloqueio repetido ${bloqRep.vezes}x [${bloqRep.chave}]`);
+
+  const totalAtritos = grupos.reduce((s, g) => s + g.vezes, 0);
+  if (lim.atritos > 0 && totalAtritos >= lim.atritos) motivos.push(`${totalAtritos} atritos abertos do kit (${grupos.length} tipos)`);
+
+  if (lim.reprocessos > 0) {
+    const repMapa = (estado || lerEstado(cfg.principal)).reprocessos || {};
+    if (taskId) {
+      const n = repMapa[taskId] || 0;
+      if (n >= lim.reprocessos) motivos.push(`${taskId} com ${n} reprocessos`);
+    } else {
+      const estouros = Object.entries(repMapa).filter(([, n]) => n >= lim.reprocessos);
+      if (estouros.length) motivos.push(estouros.map(([id, n]) => `${id} com ${n} reprocessos`).join(', '));
+    }
+  }
+  if (!motivos.length) return null;
+  const texto = `DISJUNTOR DO KIT ATIVO (${motivos.join('; ')}). Pare o processo: antes de continuar, abra o repositório do kit e rode /kit-melhorias para corrigir o kit e resolver os itens${taskId ? ` (ou zere reprocessos com "rodadas ${taskId} --zerar")` : ''}.`;
+  return { motivos, texto };
 }
 
 // Tira da caixa o que já foi tratado e lembra a data, para avisar se voltar. normal = trava que funcionou: pode voltar sem aviso.

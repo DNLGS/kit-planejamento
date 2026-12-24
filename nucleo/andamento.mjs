@@ -5,7 +5,7 @@ import { candidatos } from './arquivo.mjs';
 import { faltaBuild } from './build.mjs';
 import { mesmo, noCheckout } from './caminhos.mjs';
 import { atualizar, lerEstado } from './estado.mjs';
-import { listarMelhorias } from './melhorias.mjs';
+import { disjuntor, listarMelhorias } from './melhorias.mjs';
 import { vault } from './obsidian.mjs';
 import { lerPendencias } from './rodar.mjs';
 import { acharTask, direta, listarTasks, marcarFeitas, prontas } from './tarefas.mjs';
@@ -16,6 +16,8 @@ export function resumo(cfg, { curto = false } = {}) {
   const abertas = t.filter((x) => !x.feita);
   const l = [];
   if (cfg.erro) l.push(`CONFIG COM ERRO (valendo o padrão): ${cfg.erro}`);
+  const parada = disjuntor(cfg, { estado: e });
+  if (parada) l.push(parada.texto);
   if (cfg.legado) l.push('Config do kit antigo (.claude/sdd.json). Para migrar: kit migrar');
   if (!cfg.comandos.test) l.push('Sem comando de teste no config: rode /iniciar');
   l.push(`Tasks: ${t.length - abertas.length}/${t.length} concluídas`);
@@ -85,6 +87,6 @@ export function concluir(cfg, id, { forcar = '' } = {}) {
   const { md, marcadas } = marcarFeitas(fs.readFileSync(t.arquivo, 'utf8'), [id]);
   if (!marcadas.length) throw new Error(`${id}: falta a linha "- [ ] Concluída" na task`);
   fs.writeFileSync(t.arquivo, md);
-  atualizar(cfg.principal, (x) => { delete x.rodadas[id]; delete x.vereditos[id]; });
+  atualizar(cfg.principal, (x) => { delete x.rodadas[id]; delete x.reprocessos[id]; delete x.vereditos[id]; });
   return `${id} concluída${faltas.length ? ` (forçada: ${forcar}; pendências: ${faltas.join('; ')})` : ''}`;
 }

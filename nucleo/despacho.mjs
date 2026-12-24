@@ -10,7 +10,7 @@ import { raizPrincipal } from './config.mjs';
 import { registrarExecucao } from './custo.mjs';
 import { decidir, PERFIS, perfilDe } from './escopo.mjs';
 import { atualizar, lerEstado } from './estado.mjs';
-import { registrar } from './melhorias.mjs';
+import { disjuntor, registrar } from './melhorias.mjs';
 import { vault } from './obsidian.mjs';
 import { montar } from './pacote.mjs';
 import { acharTask, impeditivos, validar } from './tarefas.mjs';
@@ -43,7 +43,7 @@ function alterados(raiz) {
 // Valida e completa o pedido feito a um subagente. Devolve { prompt } ou { negar: motivo }.
 export function preparar(pedido) {
   const r = prepararPedido(pedido);
-  if (r.negar) registrar(pedido.cfg, { tipo: 'bloqueio', texto: r.negar, alvo: `delegar ${pedido.agente}`, ia: pedido.ia });
+  if (r.negar && !r.disjuntor) registrar(pedido.cfg, { tipo: 'bloqueio', texto: r.negar, alvo: `delegar ${pedido.agente}`, ia: pedido.ia });
   return r;
 }
 
@@ -66,6 +66,8 @@ function prepararPedido({ cfg, agente, prompt, ia, cli, sessao }) {
   }
 
   const estado = lerEstado(cfg.principal);
+  const parada = disjuntor(cfg, { taskId: id, estado });
+  if (parada) return { negar: parada.texto, disjuntor: true };
   if (task && ['teste', 'codigo'].includes(perfil.escreve)) {
     const p = impeditivos(validar(cfg, task));
     if (p.length) return { negar: `${id} não está pronta para executar:\n- ${p.join('\n- ')}\nCorrija a task e tente de novo` };
@@ -92,7 +94,10 @@ function prepararPedido({ cfg, agente, prompt, ia, cli, sessao }) {
     escreve: ['teste', 'codigo'].includes(perfil.escreve), quando: Date.now(),
   };
   const pacote = montar({ cfg, agente, task, worktree, liberados, cli, nivel: campo(texto, 'NIVEL') });
-  atualizar(cfg.principal, (e) => { e.despachos = [...e.despachos.filter((d) => Date.now() - d.quando < DIA), despacho]; });
+  atualizar(cfg.principal, (e) => {
+    e.despachos = [...e.despachos.filter((d) => Date.now() - d.quando < DIA), despacho];
+    if (id && despacho.escreve) e.reprocessos[id] = (e.reprocessos[id] || 0) + 1;
+  });
   return { prompt: `${texto}\n\n[kit:${despacho.id}]\n${pacote}` };
 }
 
@@ -156,6 +161,7 @@ export function encerrar(cfg, agenteId, resposta) {
     (e.vereditos[v.task] ||= {})[base] = { veredito, quando: Date.now() };
     if (reprovadoAgora) {
       e.rodadas[v.task] = (e.rodadas[v.task] || 0) + 1;
+      e.reprocessos[v.task] = (e.reprocessos[v.task] || 0) + 1;
       a.contado = true;
     }
   });

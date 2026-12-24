@@ -18,7 +18,7 @@ import { comandosDe, decidir, perfilDe, tetoLeitura } from '../nucleo/escopo.mjs
 import { atualizar, lerEstado } from '../nucleo/estado.mjs';
 import { custos } from '../nucleo/custo.mjs';
 import { mapa } from '../nucleo/mapa.mjs';
-import { listarMelhorias, registrar, resolverMelhorias } from '../nucleo/melhorias.mjs';
+import { disjuntor, listarMelhorias, registrar, resolverMelhorias } from '../nucleo/melhorias.mjs';
 import { vault } from '../nucleo/obsidian.mjs';
 import { montar } from '../nucleo/pacote.mjs';
 import { comandoTocaSegredo, ehSegredo, perigo, semDados } from '../nucleo/seguranca.mjs';
@@ -1225,4 +1225,49 @@ test('rodar: pré-checagem da IA falha antes do laço sem gravar pendência', (t
   }), /sem login ativo/);
   assert.equal(chamouSessao, 0);
   assert.deepEqual(lerPendencias(p.raiz), []);
+});
+
+test('disjuntor: interrompe delegacao e rodarFila com erros, bloqueios repetidos, atritos ou reprocessos', (t) => {
+  const p = usar(t);
+  assert.equal(disjuntor(p.cfg), null);
+
+  // 1) Erros internos do kit (>= 2): bloqueia delegação sem se auto-registrar e limpa após resolver.
+  registrar(p.cfg, { tipo: 'erro', texto: 'PreToolUse Read: falha A' });
+  assert.equal(disjuntor(p.cfg), null);
+  registrar(p.cfg, { tipo: 'erro', texto: 'PreToolUse Read: falha B' });
+  const rErro = preparar({ cfg: p.cfg, agente: 'programador', prompt: 'TASK: T-012', ia: 'claude', cli: 'kit' });
+  assert.match(rErro.negar, /DISJUNTOR DO KIT ATIVO.*2 erro\(s\) interno\(s\).*\/kit-melhorias/);
+  assert.match(resumo(p.cfg, { curto: true }), /DISJUNTOR DO KIT ATIVO/);
+  // Não inflou a caixa com um bloqueio próprio.
+  assert.equal(listarMelhorias({ projeto: path.basename(p.raiz) }).filter((g) => g.tipo === 'bloqueio').length, 0);
+
+  // Em rodarFila: para antes da sessão e não cria pendência.
+  let rodou = 0;
+  const filaAntes = rodarFila(p.cfg, { ia: 'claude', executarSessao: () => { rodou++; return { status: 0, saida: '' }; } });
+  assert.equal(rodou, 0);
+  assert.match(filaAntes.interrompidoPorDisjuntor, /DISJUNTOR DO KIT ATIVO/);
+  assert.deepEqual(lerPendencias(p.raiz), []);
+
+  // Resolver os itens libera o disjuntor.
+  resolverMelhorias(listarMelhorias({ projeto: path.basename(p.raiz) }).map((g) => g.chave));
+  assert.equal(disjuntor(p.cfg), null);
+
+  // 2) Bloqueio repetido (>= 8x no mesmo motivo) durante sessão no rodarFila para sem registrar pendência falsa.
+  const filaMeio = rodarFila(p.cfg, {
+    ia: 'claude',
+    executarSessao: () => {
+      rodou++;
+      for (let i = 0; i < 8; i++) registrar(p.cfg, { tipo: 'bloqueio', texto: 'teto de 1500 linhas lidas nesta task' });
+      return { status: 0, saida: '' };
+    },
+  });
+  assert.equal(rodou, 1);
+  assert.match(filaMeio.interrompidoPorDisjuntor, /bloqueio repetido 8x/);
+  assert.deepEqual(lerPendencias(p.raiz), []);
+  resolverMelhorias(listarMelhorias({ projeto: path.basename(p.raiz) }).map((g) => g.chave));
+
+  // 3) Reprocesso excessivo na mesma task (>= 8) interrompe delegação; desativar disjuntor libera.
+  atualizar(p.raiz, (e) => { e.reprocessos['T-012'] = 8; });
+  assert.match(preparar({ cfg: p.cfg, agente: 'testador', prompt: 'TASK: T-012', ia: 'claude', cli: 'kit' }).negar, /T-012 com 8 reprocessos/);
+  assert.equal(disjuntor({ ...p.cfg, disjuntor: { ...p.cfg.disjuntor, ativo: false } }, { taskId: 'T-012' }), null);
 });

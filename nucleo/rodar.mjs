@@ -7,6 +7,7 @@ import { faltasDe } from './andamento.mjs';
 import { barras } from './caminhos.mjs';
 import { INSTALADO, lerJson } from './config.mjs';
 import { garantirPasta } from './estado.mjs';
+import { disjuntor } from './melhorias.mjs';
 import { acharTask, listarTasks, sobrepoe } from './tarefas.mjs';
 
 const arquivoPendencias = (raiz) => path.join(raiz, '.kit', 'pendencias.json');
@@ -183,8 +184,9 @@ function commitsDesde(raiz, antes) {
   } catch { return []; }
 }
 
-export function formatarResumo({ concluidas, pendencias, aguardando, commits, rodadas, limite, interrompidoPorLimite, cli }) {
+export function formatarResumo({ concluidas, pendencias, aguardando, commits, rodadas, limite, interrompidoPorLimite, interrompidoPorDisjuntor, cli }) {
   const linhas = ['# RESUMO DA EXECUÇÃO AUTÔNOMA'];
+  if (interrompidoPorDisjuntor) linhas.push(`⚠️ ${interrompidoPorDisjuntor}`);
   linhas.push(`Sessões executadas: ${rodadas}${interrompidoPorLimite ? ` (parou no limite de ${limite})` : ''}`);
   linhas.push(`Concluídas: ${concluidas.length}${concluidas.length ? ` — ${concluidas.map((t) => `${t.id} (${t.titulo})`).join(' · ')}` : ''}`);
   if (commits.length) linhas.push(`Commits:\n${commits.map((c) => `- ${c}`).join('\n')}`);
@@ -224,7 +226,14 @@ export function rodarFila(cfg, { ia = '', alvo = '', modelo = '', limite = 20, s
 
   const checar = verificar ?? (executarSessao === executarSessaoCli ? verificarIa : null);
   let verificado = false;
+  let interrompidoPorDisjuntor = '';
   while (rodadas < limite) {
+    const paradaAntes = disjuntor(cfg);
+    if (paradaAntes) {
+      interrompidoPorDisjuntor = paradaAntes.texto;
+      log(paradaAntes.texto);
+      break;
+    }
     const lote = selecionarLote(cfg, { alvo, pular });
     if (!lote.length) break;
     if (checar && !verificado) { checar(escolhida); verificado = true; }
@@ -240,6 +249,7 @@ export function rodarFila(cfg, { ia = '', alvo = '', modelo = '', limite = 20, s
       }
     }
 
+    const paradaDepois = disjuntor(cfg);
     const pendenciasAgora = new Set(lerPendencias(cfg.principal).map((p) => p.id));
     for (const t of lote) {
       const atual = acharTask(cfg, t.id);
@@ -248,6 +258,7 @@ export function rodarFila(cfg, { ia = '', alvo = '', modelo = '', limite = 20, s
         removerPendencia(cfg.principal, t.id);
         continue;
       }
+      if (paradaDepois) continue;
       pular.add(t.id);
       if (!pendenciasAgora.has(t.id)) {
         // A recusa do concluir diz o que falta; o fim da resposta costuma falar de outra coisa.
@@ -261,13 +272,18 @@ export function rodarFila(cfg, { ia = '', alvo = '', modelo = '', limite = 20, s
         });
       }
     }
+    if (paradaDepois) {
+      interrompidoPorDisjuntor = paradaDepois.texto;
+      log(paradaDepois.texto);
+      break;
+    }
   }
 
-  const interrompidoPorLimite = rodadas >= limite && selecionarLote(cfg, { alvo, pular }).length > 0;
+  const interrompidoPorLimite = !interrompidoPorDisjuntor && rodadas >= limite && selecionarLote(cfg, { alvo, pular }).length > 0;
   const pendencias = lerPendencias(cfg.principal);
   const bloqueadas = new Set([...pular, ...pendencias.map((p) => p.id)]);
   const aguardando = dependentesDe(cfg, bloqueadas, alvo);
   const commits = commitsDesde(cfg.raiz, headInicial);
-  const texto = formatarResumo({ concluidas, pendencias, aguardando, commits, rodadas, limite, interrompidoPorLimite, cli });
-  return { concluidas, pendencias, aguardando, commits, rodadas, interrompidoPorLimite, texto };
+  const texto = formatarResumo({ concluidas, pendencias, aguardando, commits, rodadas, limite, interrompidoPorLimite, interrompidoPorDisjuntor, cli });
+  return { concluidas, pendencias, aguardando, commits, rodadas, interrompidoPorLimite, interrompidoPorDisjuntor, texto };
 }
