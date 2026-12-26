@@ -125,11 +125,14 @@ function conferirLeitura(ctx, perfil, rel, abs, regras, { diagnostico = false, s
   // Manifesto e configs de teste/lint servem a todos (leitura); teste pronto, relatórios e pasta de teste servem na task.
   const livre = saidaPropria || ehManifesto(rel) || ehConfigDeTeste(rel) || ehConfigDeLint(rel)
     || (perfil.le === 'task' && (ehTeste(rel) || ehRelatorioTeste(rel) || livreConfig || (ctx.acao === 'buscar' && ehTeste(`${rel}/`))))
-    || (ctx.acao === 'buscar' && perfil.busca);
+    || (ctx.acao === 'buscar' && perfil.busca)
+    // Quem lê docs/ inteira também busca nela: LER com arquivo de docs não pode estreitar a busca. Arquivo morto continua fora.
+    || (ctx.acao === 'buscar' && perfil.le === 'docs' && emDocs && !casa(`${cfg.docsDir}/arquivo`, rel));
   if (!regras.length && !livre) {
     // Busca em pasta mostraria arquivo fora do escopo: diz em quais procurar.
     if (ctx.acao === 'buscar' && perfil.le !== 'projeto') {
-      const dentro = [...new Set(permitidos(ctx).map((p) => p.caminho).filter((c) => (rel === '.' || c.startsWith(`${rel}/`)) && !/[*?]/.test(c)))];
+      const dentro = [...new Set(permitidos(ctx).map((p) => p.caminho).filter((c) => (rel === '.' || c.startsWith(`${rel}/`)) && !/[*?]/.test(c))
+        .map((c) => (perfil.le === 'docs' && casa(cfg.docsDir, c) ? `${cfg.docsDir}/` : c)))];
       if (dentro.length) return `${rel}: pasta fora do escopo de busca. Busque em um arquivo por vez: ${dentro.join(' · ')}`;
     }
     if (casa(`${cfg.docsDir}/arquivo`, rel)) return `${rel}: arquivo morto. ${FALTA}`;

@@ -42,6 +42,8 @@ LIB: nome versão · assinatura · exemplo · link
 ONDE: arquivo:linha — o que tem
 FORA: ...
 ```
+LER traz também o código que as tasks vão citar: o planejador só enxerga docsDir e LER. Banco → as migrações que criam ou mudam as tabelas do pedido, uma curta de exemplo e os arquivos de apoio dos testes.
+
 COMPLETO: SPEC → DESIGN → PLAN → TASKS em sequência, sem esperar aprovação entre as etapas; confira cada uma com `validar` antes da próxima.
 
 ## 5. CONFERIR

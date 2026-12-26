@@ -210,6 +210,21 @@ test('escopo: programador e testador só no que a task lista', (t) => {
   for (const a of ['web', 'mcp', 'delegar']) assert.ok(d('programador', a), a);
 });
 
+test('escopo: LER com arquivo de docs não estreita a busca do planejador em docs', (t) => {
+  const p = usar(t, { arquivos: { 'docs/arquivo/velho.md': 'x' } });
+  const liberados = [{ caminho: 'docs/planos/cfop.md', faixa: [1, 5] }, { caminho: 'src/cte.mjs', faixa: null }];
+  const d = (acao, caminho, agente = 'planejador') => decidir({ cfg: p.cfg, agente, acao, caminho, liberados });
+  for (const c of ['docs', 'docs/planos', 'docs/planos/cfop.md', 'src/cte.mjs']) assert.equal(d('buscar', c), null, c);
+  // Fora de docs a trava continua: pasta, projeto inteiro, arquivo não liberado, arquivo morto e escrita.
+  assert.match(d('buscar', '.'), /um arquivo por vez: docs\/ · src\/cte\.mjs$/);
+  assert.match(d('buscar', 'src'), /um arquivo por vez: src\/cte\.mjs$/);
+  assert.match(d('buscar', 'src/outro.mjs'), /só lê docs/);
+  assert.match(d('buscar', 'docs/arquivo'), /arquivo morto/);
+  assert.match(d('editar', 'src/cte.mjs'), /só escreve em docs/);
+  assert.match(d('buscar', 'docs', 'programador'), /fora do escopo/);
+  assert.match(montar({ cfg: p.cfg, ia: 'claude', agente: 'planejador', liberados }), /Busca: docs\/ inteira; fora dela, só os arquivos de LER/);
+});
+
 test('escopo: leitor, planejador, escriba, revisor, verificador e construtor', (t) => {
   const p = usar(t, { arquivos: { 'docs/arquivo/velho.md': 'x', 'README.md': 'x' } });
   const d = (agente, acao, caminho, extra) => decidir({ cfg: p.cfg, agente, acao, caminho, ...extra });
@@ -1049,7 +1064,7 @@ test('trava: dono morto sai na hora; dono vivo segura, e a mensagem diz quem é'
 test('leitura: faixa da task maior que o limite já vem dividida, e cada pedaço passa', (t) => {
   const p = usar(t, { arquivos: { 'docs/planos/cfop.md': TASK.replace('src/grande.mjs:400-480', 'src/grande.mjs:1-52 · :400-800') } });
   const task = acharTask(p.cfg, 'T-012');
-  assert.match(montar({ cfg: p.cfg, ia: 'claude', agente: 'revisor', task }), /SÓ COM FAIXA: src\/grande\.mjs \(900 linhas\): 1-52, 400-699, 700-800\n/);
+  assert.match(montar({ cfg: p.cfg, ia: 'claude', agente: 'revisor', task }), /SÓ COM FAIXA[^:]*: src\/grande\.mjs \(900 linhas\): 1-52, 400-699, 700-800\n/);
   const ler = (ini, qtd) => decidir({ cfg: p.cfg, agente: 'revisor', task, acao: 'ler', caminho: 'src/grande.mjs', faixa: { ini, qtd } });
   assert.match(ler(100, 50), /leia só 1-52 ou 400-699 ou 700-800/);
   assert.equal(ler(400, 300), null);
@@ -1060,7 +1075,7 @@ test('leitura: faixas da task que se encostam valem como um trecho só, sem libe
   const faixas = (f) => TASK.replace('src/grande.mjs:400-480', f);
   const p = usar(t, { arquivos: { 'docs/planos/cfop.md': faixas('src/grande.mjs:118-252 · :47-117 · :500-560') } });
   const task = acharTask(p.cfg, 'T-012');
-  assert.match(montar({ cfg: p.cfg, ia: 'claude', agente: 'programador', task }), /SÓ COM FAIXA: src\/grande\.mjs \(900 linhas\): 47-252, 500-560\n/);
+  assert.match(montar({ cfg: p.cfg, ia: 'claude', agente: 'programador', task }), /SÓ COM FAIXA[^:]*: src\/grande\.mjs \(900 linhas\): 47-252, 500-560\n/);
   const ler = (ini, qtd) => decidir({ cfg: p.cfg, agente: 'programador', task, acao: 'ler', caminho: 'src/grande.mjs', faixa: { ini, qtd } });
   assert.equal(ler(47, 206), null);
   assert.equal(ler(118, 135), null);
@@ -1696,7 +1711,7 @@ test('pacote: avisa arquivo grande com as faixas, busca por arquivo e wsl fora d
   const p = usar(t, { config: { comandosExtras: [wsl] } });
   const task = acharTask(p.cfg, 'T-012');
   const s = montar({ cfg: p.cfg, ia: 'claude', agente: 'programador', task });
-  assert.match(s, /SÓ COM FAIXA: src\/grande\.mjs \(900 linhas\): 400-480\n/);
+  assert.match(s, /SÓ COM FAIXA[^:]*: src\/grande\.mjs \(900 linhas\): 400-480\n/);
   assert.match(s, /Busca: um arquivo do escopo por vez/);
   assert.match(s, /wsl com caminho Linux.*PowerShell/);
   assert.doesNotMatch(montar({ cfg: p.cfg, ia: 'antigravity', agente: 'programador', task }), /Git Bash/);

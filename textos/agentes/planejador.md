@@ -25,7 +25,7 @@ SAÍDA: arquivos em `docsDir`, no modelo anexado.
 ```
 - ARQ: tudo que pode ser alterado. Caminho exato, sem curinga. Arquivo que ainda não existe leva `(novo)`, inclusive o de teste: `(novo, teste)`. Arquivo existente que precisa mudar também entra.
 - LER: só leitura. Mais de 300 linhas → com faixa `arquivo:ini-fim`. Várias do mesmo arquivo: `a.sql:1-52 · :118-252`.
-- LER de migração de banco: a migração anterior que cria o que esta muda (busque o nome da tabela, com faixa), a faixa de todo objeto que o Down recria (tabela, índice, política, grant, função) e os arquivos de apoio que o teste usa. PADRÃO: uma migração existente curta (ou com faixa), para mostrar o formato Up/Down.
+- LER de migração de banco: a migração anterior que cria o que esta muda (ache pelo nome da tabela nas migrações liberadas em LER, com faixa; não veio → FALTA), a faixa de todo objeto que o Down recria (tabela, índice, política, grant, função) e os arquivos de apoio que o teste usa. PADRÃO: uma migração existente curta (ou com faixa), para mostrar o formato Up/Down.
 - LER de código que usa o banco (API, repositório, tipos de tabela): a faixa das tabelas e funções usadas em cada migração que as cria ou muda, não só o modelo em docs, e os arquivos de apoio que o teste usa.
 - Arquivo que OBJ, CONTRATO ou FAZER manda usar, seguir ou conferir vai em LER ou PADRÃO: só citado no texto, o agente não consegue abrir.
 - LIB: `nenhuma`, `(já no projeto)` ou `(instalar)`. Assinatura conferida no DOSSIE; não invente.
