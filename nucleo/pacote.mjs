@@ -7,7 +7,7 @@ import path from 'node:path';
 import { ehAnsi, TROCAS } from './ansi.mjs';
 import { buscar, carregar, formatar, pegarFila } from './aprendizados.mjs';
 import { comandosDe, perfilDe, tetoLeitura } from './escopo.mjs';
-import { barras, ehTeste, lerTexto, relativo } from './caminhos.mjs';
+import { barras, contarLinhas, ehTeste, lerTexto, relativo } from './caminhos.mjs';
 import { mapa, textoDoMapa } from './mapa.mjs';
 import { direta, proximoId, semTestador } from './tarefas.mjs';
 
@@ -71,6 +71,21 @@ function priorizarTask(texto, limite) {
   return depois ? `${antes}\n${depois}\n${m[1]}` : texto;
 }
 
+// Arquivos do escopo que não cabem numa leitura, com as faixas da task: sem isto o agente abre inteiro e é barrado.
+function grandes(raiz, itens, max) {
+  const porArquivo = new Map();
+  for (const { caminho, faixa } of itens) {
+    if (/[*?]/.test(caminho)) continue;
+    const faixas = porArquivo.get(caminho) || new Set();
+    if (faixa) faixas.add(faixa.join('-'));
+    porArquivo.set(caminho, faixas);
+  }
+  return [...porArquivo].flatMap(([caminho, faixas]) => {
+    const total = contarLinhas(path.resolve(raiz, caminho));
+    return total > max ? [`${caminho} (${total} linhas)${faixas.size ? `: ${[...faixas].join(', ')}` : ''}`] : [];
+  });
+}
+
 export function montar({ cfg, ia, agente, task, worktree, liberados = [], cli, nivel }) {
   const perfil = perfilDe(agente);
   const raiz = worktree || cfg.raiz;
@@ -104,7 +119,8 @@ export function montar({ cfg, ia, agente, task, worktree, liberados = [], cli, n
     if (mapas.length) partes.push(`# MAPA (linha: declaração)\n${mapas.join('\n')}`);
     const tetoLinhas = tetoLeitura(cfg, perfil, { task, liberados, raiz });
     const dicaFaixa = ia === 'antigravity' ? 'StartLine e EndLine' : 'início e quantidade';
-    fixos.push(`LEITURA: até ${cfg.limites.linhasPorLeitura} linhas por vez (teto: ${tetoLinhas}). Arquivo maior: informe ${dicaFaixa}.`);
+    const lista = grandes(raiz, [...(task ? [...task.leitura, ...task.escrita] : []), ...liberados], cfg.limites.linhasPorLeitura);
+    fixos.push(`LEITURA: até ${cfg.limites.linhasPorLeitura} linhas por vez (teto: ${tetoLinhas}). Arquivo maior: informe ${dicaFaixa}.${lista.length ? `\nSÓ COM FAIXA: ${lista.join(' · ')}` : ''}${perfil.le === 'task' && !perfil.busca ? '\nBusca: um arquivo do escopo por vez, não pasta.' : ''}`);
     const ansi = [...new Set([...(task ? [...task.leitura, ...task.escrita] : []), ...liberados].map((a) => a.caminho))].filter((f) => ehAnsi(path.resolve(raiz, f)));
     if (ansi.length && cli) {
       const editar = perfil.escreve === 'codigo' || perfil.escreve === 'teste'
@@ -145,6 +161,8 @@ export function montar({ cfg, ia, agente, task, worktree, liberados = [], cli, n
   if (perfil.busca || perfil.le === 'projeto') {
     comandos.push('busca: git grep -n "<termo>" (ou rg / Select-String simples, sem ;, |, $ ou subexpressões)');
   }
+  // O Git Bash reescreve "/opt/x" para "C:/Program Files/Git/opt/x" antes de chamar o programa.
+  if (ia !== 'antigravity' && comandos.some((c) => /: wsl\s/i.test(c))) comandos.push('wsl com caminho Linux (/opt/...): rode pela ferramenta PowerShell; o Git Bash troca o caminho.');
   // A sessão pode estar numa subpasta, e o comando é relativo à raiz.
   const onde = worktree ? '' : `Rode na raiz: cd "${raiz}" && <comando>\n`;
   if (comandos.length) fixos.push(`# COMANDOS PERMITIDOS (só estes, um por vez; nunca leia/edite por shell)\n${onde}${comandos.join('\n')}`);

@@ -33,6 +33,9 @@ const SEM_COPIA = 'não faça cópia: o git guarda o que foi commitado e o "troc
 const COPIA = /\b(cp|copy|Copy-Item)\b[^\n]*\.bak\b/i;
 const FALTA = 'Não contorne. Devolva ao orquestrador: FALTA: <arquivo> — <motivo>';
 
+// Única forma de encurtar a saída que rodar() aceita.
+const SAIDA_LONGA = 'Saída longa: só "2>&1 | tail -60" no fim (PowerShell: "| Select-Object -Last 60").';
+
 function permitidos(ctx) {
   const propria = [];
   if (ctx.task?.arquivo) {
@@ -356,7 +359,8 @@ function rodar(ctx, perfil) {
   const dicaExtras = ['teste', 'codigo'].includes(perfil.escreve)
     ? 'comando fixo do projeto entra em comandosExtras (lista ou por agente) no .kit/config.json'
     : `comando fixo do projeto para ${perfil.base} entra em comandosExtras.${perfil.base} (ou comandosExtras["*"]) no .kit/config.json`;
-  return `${perfil.base} só roda, um por vez e sem juntar com outro: ${lista.join(' | ') || 'nada (nenhum comando em .kit/config.json)'}.${dicaBusca} Para ler arquivo use a ferramenta de leitura; ${dicaExtras}`;
+  const dicaSaida = perfil.shell.length ? ` ${SAIDA_LONGA}` : '';
+  return `${perfil.base} só roda, um por vez e sem juntar com outro: ${lista.join(' | ') || 'nada (nenhum comando em .kit/config.json)'}.${dicaSaida}${dicaBusca} Para ler arquivo use a ferramenta de leitura; ${dicaExtras}`;
 }
 
 const BLOQUEADAS = {

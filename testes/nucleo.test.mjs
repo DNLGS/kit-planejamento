@@ -1583,3 +1583,32 @@ test('escopo e despacho: Set-Location no PowerShell, configs de lint somente lei
   assert.match(d('revisor', 'shell', null, { comando: 'wsl docker run --rm x', cli: 'kit' }), /comandosExtras\.revisor/);
   assert.match(d('programador', 'shell', null, { comando: 'node outro.mjs', cli: 'kit' }), /comandosExtras \(lista ou por agente\)/);
 });
+
+// ---------- /kit-melhorias de 2026-12-25 ----------
+
+test('eventos: leitura do fim de arquivo grande só com o início passa; inteiro ou quase inteiro continua barrado', (t) => {
+  const p = usar(t, { arquivos: { 'docs/grande.md': Array.from({ length: 341 }, (_, i) => `${i + 1} ${'x'.repeat(130)}`).join('\n') } });
+  const ler = (faixa) => antes({ cfg: p.cfg, ia: 'claude', acao: 'ler', caminho: path.join(p.raiz, 'docs/grande.md'), faixa });
+  assert.equal(ler({ ini: 285 }), null);
+  assert.equal(ler({ ini: 9999 }), null);
+  for (const f of [undefined, { ini: 1 }, { ini: 2 }]) assert.match(ler(f), /Não leia inteiro/);
+});
+
+test('pacote: avisa arquivo grande com as faixas, busca por arquivo e wsl fora do Git Bash; bloqueio ensina a encurtar a saída', (t) => {
+  const wsl = 'wsl docker run --rm --entrypoint grep img:testes';
+  const p = usar(t, { config: { comandosExtras: [wsl] } });
+  const task = acharTask(p.cfg, 'T-012');
+  const s = montar({ cfg: p.cfg, ia: 'claude', agente: 'programador', task });
+  assert.match(s, /SÓ COM FAIXA: src\/grande\.mjs \(900 linhas\): 400-480\n/);
+  assert.match(s, /Busca: um arquivo do escopo por vez/);
+  assert.match(s, /wsl com caminho Linux.*PowerShell/);
+  assert.doesNotMatch(montar({ cfg: p.cfg, ia: 'antigravity', agente: 'programador', task }), /Git Bash/);
+  const semWsl = montar({ cfg: { ...p.cfg, comandosExtras: [] }, ia: 'claude', agente: 'programador', task });
+  assert.doesNotMatch(semWsl, /Git Bash/);
+  assert.doesNotMatch(montar({ cfg: p.cfg, ia: 'claude', agente: 'revisor', task }), /Busca: um arquivo/);
+
+  // O que a mensagem ensina é aceito; filtro com grep e encadeamento continuam barrados, e a mensagem diz a forma certa.
+  const d = (comando) => decidir({ cfg: p.cfg, agente: 'programador', task, acao: 'shell', comando });
+  for (const c of ['npm test 2>&1 | tail -60', 'npm test | Select-Object -Last 60', `${wsl} -n "a" /opt/acbr`]) assert.equal(d(c), null, c);
+  assert.match(d('npm test 2>&1 | grep -n "x" | head -60; echo "fim"'), /tail -60/);
+});

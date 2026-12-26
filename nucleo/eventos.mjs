@@ -18,12 +18,24 @@ const GRANDE = 30 * 1024; // ~8 mil tokens
 const MD_MAX = 400;
 const BINARIO = /\.(png|jpe?g|gif|webp|bmp|ico|pdf|ipynb)$/i;
 
+function bytesDesde(caminho, linha) {
+  const b = fs.readFileSync(caminho);
+  let i = 0;
+  for (let n = 1; n < linha; n++) {
+    i = b.indexOf(10, i) + 1;
+    if (!i) return 0;
+  }
+  return b.length - i;
+}
+
 // Arquivo grande inteiro vai para o leitor, não para o contexto principal. Vale em qualquer projeto.
 function leituraGrande(caminho, faixa) {
   if (!caminho || BINARIO.test(caminho) || (faixa?.qtd && faixa.qtd <= 1500)) return null;
   let kb;
   try { kb = Math.round(fs.statSync(caminho).size / 1024); } catch { return null; }
   if (kb * 1024 <= GRANDE) return null;
+  // Só o início informado: vale o que falta até o fim do arquivo, não o tamanho dele inteiro.
+  if (faixa?.ini > 1 && !faixa.qtd && bytesDesde(caminho, faixa.ini) <= GRANDE) return null;
   return `${path.basename(caminho)}: ${kb} KB. Não leia inteiro aqui. Entender ou extrair → agente leitor, com "LER: ${caminho}" e o que procurar. Editar → ache com busca e leia só a faixa (até 1500 linhas)`;
 }
 
