@@ -1763,3 +1763,28 @@ test('tasks: ID com letra e subpasta de tasks são reconhecidos, e o próximo ID
   assert.equal(acharTask(p.cfg, 'T-013b').titulo, 'Encaixada');
   assert.equal(proximoId(p.cfg), 'T-014');
 });
+
+test('busca: pasta liberada inteira por curinga em LER aceita busca nela; o resto continua barrado', (t) => {
+  const p = usar(t);
+  const task = acharTask(p.cfg, 'T-012');
+  const buscar = (caminho, ler, agente = 'programador') => decidir({ cfg: p.cfg, agente, task, acao: 'buscar', caminho, liberados: lerLista(ler) });
+  for (const ler of ['apps/api/src/**', 'apps/api/src/**/*']) {
+    assert.equal(buscar('apps/api/src', ler), null, ler);
+    assert.equal(buscar('apps/api/src/banco', ler), null, ler);
+    assert.equal(buscar('apps/api/src', ler, 'testador'), null, ler);
+    for (const fora of ['apps/api', 'apps', '.', 'apps/api/src2', 'src']) assert.notEqual(buscar(fora, ler), null, `${ler} → ${fora}`);
+  }
+  // Curinga que não cobre a pasta toda, ou arquivo solto dela, não libera a pasta.
+  for (const ler of ['apps/api/src/*.ts', 'apps/api/src/**/*.ts', 'apps/api/src/*', 'apps/api/src/app.ts']) assert.notEqual(buscar('apps/api/src', ler), null, ler);
+  // Só busca e leitura: escrever continua dependendo de ARQ.
+  assert.match(decidir({ cfg: p.cfg, agente: 'programador', task, acao: 'editar', caminho: 'apps/api/src/app.ts', liberados: lerLista('apps/api/src/**') }), /fora de ARQ/);
+});
+
+test('busca: pacote e texto do testador e do programador avisam que pasta não vale, nem com glob', (t) => {
+  const p = usar(t);
+  const task = acharTask(p.cfg, 'T-012');
+  for (const agente of ['testador', 'programador']) {
+    assert.match(montar({ cfg: p.cfg, ia: 'claude', agente, task }), /não pasta, nem com glob/);
+    assert.match(fs.readFileSync(`textos/agentes/${agente}.md`, 'utf8'), /^BUSCA:.*nunca a pasta.*nem com glob/m);
+  }
+});

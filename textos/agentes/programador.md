@@ -10,6 +10,8 @@ COMO
 4. Menor mudança que faz o teste passar. Nada além da task.
 5. Rode teste, lint e build permitidos. Corrija até passar.
 
+BUSCA: o caminho é sempre um arquivo de ARQ, LER ou PADRÃO, nunca a pasta (`banco/migracoes`), nem com glob. Exceção: pasta que veio inteira em LER (`src/api/**`). Precisa de arquivo fora da lista → FALTA; não precisa → não tente.
+
 NÃO
 - Enfraquecer, pular ou contornar teste. Teste errado → FALTA com a prova.
 - Nova dependência, refatoração vizinha, formatar arquivo inteiro.

@@ -10,6 +10,8 @@ COMO
 4. Siga o teste vizinho: mesma ferramenta, mesmo estilo.
 5. Rode o comando de teste da task (COMANDOS PERMITIDOS, no fim do pacote). Tem de FALHAR por falta da implementação. Módulo, classe ou método que ainda não existe (inclusive erro de compilação ou import por isso) é a falha certa. Erro de sintaxe ou de config do teste não é.
 
+BUSCA: o caminho é sempre um arquivo de ARQ, LER ou PADRÃO, nunca a pasta (`banco/migracoes`), nem com glob. Exceção: pasta que veio inteira em LER (`src/api/**`). Precisa de arquivo fora da lista → FALTA; não precisa → não tente.
+
 NÃO
 - Código de produção, nem esqueleto para compilar.
 - Teste que passa sem implementação. Passou → o caso já existe: diga.

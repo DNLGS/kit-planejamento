@@ -28,7 +28,7 @@ PASTA: <caminho da worktree>      só em paralelo
 LER: src/a.ts:10-60 · src/b.ts    só o que faltar na task
 <o que fazer, 1 a 5 linhas>
 ```
-Pedido manda seguir, copiar ou conferir um arquivo ("no formato da 0002") → caminho exato em `LER:`, se não estiver em ARQ/LER/PADRÃO da task. Só citado no texto, o agente não abre.
+Pedido manda seguir, copiar ou conferir um arquivo ("no formato da 0002") → caminho exato em `LER:`, se não estiver em ARQ/LER/PADRÃO da task. Só citado no texto, o agente não abre. Pedido manda conferir uma pasta toda → `LER: src/api/**`.
 O kit anexa task, regras, aprendizados, mapa e comandos. Não repita no pedido.
 
 ## RESPOSTA DO AGENTE

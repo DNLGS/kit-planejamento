@@ -118,6 +118,12 @@ function ler(ctx, perfil) {
   });
 }
 
+// "src/api/**" já libera todo arquivo de src/api: buscar na pasta (ou subpasta) não mostra nada além disso. "src/*.ts" não libera.
+const pastaLiberada = (ctx, rel) => permitidos(ctx).some((p) => {
+  const pasta = !p.faixa && barras(p.caminho).match(/^([^*?]+)\/\*\*(?:\/\*)?$/)?.[1];
+  return Boolean(pasta) && casa(pasta, rel);
+});
+
 function conferirLeitura(ctx, perfil, rel, abs, regras, { diagnostico = false, saidaPropria = false } = {}) {
   const { cfg } = ctx;
   const emDocs = casa(cfg.docsDir, rel);
@@ -125,7 +131,7 @@ function conferirLeitura(ctx, perfil, rel, abs, regras, { diagnostico = false, s
   // Manifesto e configs de teste/lint servem a todos (leitura); teste pronto, relatórios e pasta de teste servem na task.
   const livre = saidaPropria || ehManifesto(rel) || ehConfigDeTeste(rel) || ehConfigDeLint(rel)
     || (perfil.le === 'task' && (ehTeste(rel) || ehRelatorioTeste(rel) || livreConfig || (ctx.acao === 'buscar' && ehTeste(`${rel}/`))))
-    || (ctx.acao === 'buscar' && perfil.busca)
+    || (ctx.acao === 'buscar' && (perfil.busca || pastaLiberada(ctx, rel)))
     // Quem lê docs/ inteira também busca nela: LER com arquivo de docs não pode estreitar a busca. Arquivo morto continua fora.
     || (ctx.acao === 'buscar' && perfil.le === 'docs' && emDocs && !casa(`${cfg.docsDir}/arquivo`, rel));
   if (!regras.length && !livre) {
