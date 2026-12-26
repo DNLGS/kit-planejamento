@@ -1240,6 +1240,35 @@ test('escopo: pasta de testes, junit.xml, leituraLivre, comandosExtras e bloquei
   assert.equal(depoisDeEditar(path.join(p2.raiz, 'src/cte.mjs'), 's1'), null);
 });
 
+test('formatador em massa no PRONTO avisa na validação e no pacote; formatador por arquivo passa', (t) => {
+  const cmd = 'npx prettier --check src/cfop.mjs';
+  const p = usar(t, {
+    config: { comandos: { test: 'npm test', format: 'npm run format' } },
+    arquivos: { 'docs/planos/cfop.md': TASK.replace('`npm test` verde', `\`npm test\`, \`npm run format\` e \`${cmd}\` verdes`) },
+  });
+  const task = acharTask(p.cfg, 'T-012');
+  const avisos = validar(p.cfg, task).filter((x) => /formata o projeto inteiro/.test(x));
+  assert.equal(avisos.length, 1);
+  assert.match(avisos[0], /^aviso: PRONTO `npm run format`/);
+  const pacote = (agente) => montar({ cfg: p.cfg, ia: 'claude', agente, task, cli: 'kit' });
+  assert.match(pacote('programador'), /"npm run format" em PRONTO formata o projeto inteiro: não rode/);
+  assert.doesNotMatch(pacote('revisor'), /em PRONTO formata/);
+  assert.equal(decidir({ cfg: p.cfg, agente: 'programador', task, acao: 'shell', comando: cmd }), null);
+  assert.ok(decidir({ cfg: p.cfg, agente: 'programador', task, acao: 'shell', comando: 'npm run format' }));
+});
+
+test('escopo: dependência instalada continua fechada para leitura e a mensagem diz o caminho certo', (t) => {
+  const lib = 'node_modules/x/dist/i.js';
+  const p = usar(t, { arquivos: { [lib]: 'export const a = 1;\n' } });
+  const task = acharTask(p.cfg, 'T-012');
+  const d = (agente, acao) => decidir({ cfg: p.cfg, agente, task, acao, caminho: lib });
+  assert.match(d('revisor', 'ler'), /dependência instalada, fora do escopo da task T-012.*ferramenta de busca.*FALTA/);
+  assert.match(d('programador', 'ler'), /dependência instalada, fora do escopo da task T-012.*LIB.*FALTA/);
+  assert.equal(d('revisor', 'buscar'), null);
+  assert.ok(d('programador', 'buscar'));
+  assert.match(d('programador', 'editar'), /fora de ARQ/);
+});
+
 test('rodar: pré-checagem da IA falha antes do laço sem gravar pendência', (t) => {
   const p = usar(t);
   assert.throws(() => verificarIa('claude', { executar: () => ({ status: 1, stderr: 'not found' }) }), /não encontrada/);

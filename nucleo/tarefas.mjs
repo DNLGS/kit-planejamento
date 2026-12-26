@@ -171,6 +171,14 @@ export function comandosDoPronto(task) {
   return { livres: todos.filter(livre), barrados: todos.filter((c) => !livre(c) && PARECE_COMANDO.test(c)) };
 }
 
+// Formatador do projeto inteiro em PRONTO não entra no shell de subagente: reformataria arquivos fora de ARQ.
+export const ehFormatadorEmMassa = (cmd, cfg) => {
+  const c = String(cmd || '').trim();
+  if (!c) return false;
+  if (cfg.comandos.format && c === cfg.comandos.format.trim()) return true;
+  return /^(npm|pnpm|yarn|bun)\s+(run\s+)?format(?::[\w-]+)?$/i.test(c) || /\b(prettier|biome)\b.*\s\.(\s|$)/i.test(c);
+};
+
 // Confere sem IA se a task está pronta para executar. Devolve a lista de problemas; os que começam com "aviso:" não impedem.
 export function validar(cfg, t) {
   const p = [];
@@ -210,6 +218,7 @@ export function validar(cfg, t) {
   const pronto = t.campos.PRONTO || '';
   if (pronto && !/`[^`]+`|manual/i.test(pronto) && !Object.values(cfg.comandos).some((c) => c && pronto.includes(c))) p.push('aviso: PRONTO sem comando que prove (ou "manual: ...")');
   for (const c of comandosDoPronto(t).barrados) p.push(`aviso: PRONTO \`${c}\`: o agente não vai poder rodar. Um comando por par de crases, sem encadear, redirecionar nem expandir; $ e {} só em busca (Select-String, grep), entre aspas simples`);
+  for (const c of comandosDoPronto(t).livres.filter((x) => ehFormatadorEmMassa(x, cfg))) p.push(`aviso: PRONTO \`${c}\`: formata o projeto inteiro e o agente não vai poder rodar; cite o formatador só com os arquivos de ARQ`);
 
   const libs = (t.campos.LIB || '').split(/\s*;\s*/).filter((l) => l && !/instalar|nenhuma|nativ|padr[aã]o|na imagem/i.test(l)).map((l) => l.replace(/`/g, '').match(/^@?[^\s@(·]+/)?.[0]).filter(Boolean);
   const m = libs.length ? manifestos(cfg.raiz) : '';

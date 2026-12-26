@@ -3,9 +3,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { TROCAS } from './ansi.mjs';
 import { logDoBuild } from './build.mjs';
-import { barras, casa, contarLinhas, ehConfigDeLint, ehConfigDeTeste, ehDocumento, ehManifesto, ehRelatorioTeste, ehTeste, mesmo, relativo } from './caminhos.mjs';
+import { barras, casa, contarLinhas, ehConfigDeLint, ehConfigDeTeste, ehDependencia, ehDocumento, ehManifesto, ehRelatorioTeste, ehTeste, mesmo, relativo } from './caminhos.mjs';
 import { comandoTocaSegredo, ehSegredo, perigo } from './seguranca.mjs';
-import { comandosDoPronto, META, semTestador } from './tarefas.mjs';
+import { comandosDoPronto, ehFormatadorEmMassa, META, semTestador } from './tarefas.mjs';
 
 // le: task (ARQ+LER) | projeto (código) | docs · escreve: teste | codigo | docs | null · shell: comandos do config
 // busca: procura no projeto inteiro, mas só abre o que está no escopo
@@ -115,6 +115,10 @@ function conferirLeitura(ctx, perfil, rel, abs, regras, { diagnostico = false, s
       if (dentro.length) return `${rel}: pasta fora do escopo de busca. Busque em um arquivo por vez: ${dentro.join(' · ')}`;
     }
     if (casa(`${cfg.docsDir}/arquivo`, rel)) return `${rel}: arquivo morto. ${FALTA}`;
+    if (perfil.le === 'task' && ehDependencia(rel)) {
+      const como = perfil.busca ? 'Confira a API com a ferramenta de busca (termo + linhas de contexto)' : 'Use a API que veio em LIB';
+      return `${rel}: dependência instalada, fora do escopo da task ${ctx.task?.id || '(nenhuma informada)'}. Não abra outros arquivos dela. ${como}; se não bastar, devolva ao orquestrador: FALTA: <lib e o que conferir> — <motivo>`;
+    }
     if (perfil.le === 'task') return `${rel}: fora do escopo da task ${ctx.task?.id || '(nenhuma informada)'}. ${FALTA}`;
     if (perfil.le === 'docs' && !emDocs) return `${rel}: ${perfil.base} só lê ${cfg.docsDir}/ e o que veio em LER. ${FALTA}`;
     if (perfil.le === 'projeto' && ehDocumento(rel, cfg.docsDir)) return `${rel}: documento é com o orquestrador. ${FALTA}`;
@@ -176,14 +180,6 @@ function partesDe(comando) {
   const presa = (x) => !x || /^(cd|pushd|set|export|source|call|\$env)\b/i.test(x) || (x.match(/["']/g) || []).length % 2;
   return p.some(presa) ? [comando] : p;
 }
-
-// Formatador do projeto inteiro em PRONTO não entra no shell de subagente: reformataria arquivos fora de ARQ.
-const ehFormatadorEmMassa = (cmd, cfg) => {
-  const c = String(cmd || '').trim();
-  if (!c) return false;
-  if (cfg.comandos.format && c === cfg.comandos.format.trim()) return true;
-  return /^(npm|pnpm|yarn|bun)\s+(run\s+)?format(?::[\w-]+)?$/i.test(c) || /\b(prettier|biome)\b.*\s\.(\s|$)/i.test(c);
-};
 
 // Comandos que o perfil pode rodar: { rótulo: comando }. A task também libera o que ela mesma exige em PRONTO.
 export function comandosDe(perfil, { cfg, task, cli, agente } = {}) {

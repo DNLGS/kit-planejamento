@@ -51,6 +51,9 @@ export const ehConfigDeTeste = (rel) => /(^|\/)((vite|vitest|jest|playwright|cyp
 // Config do linter/formatador: pequena e somente leitura; necessária quando o agente roda lint na task.
 export const ehConfigDeLint = (rel) => /(^|\/)(eslint\.config\.[mc]?[jt]s|\.eslintrc(\.(js|cjs|mjs|json|ya?ml))?|biome\.jsonc?|\.prettierrc(\.(js|cjs|mjs|json|ya?ml))?|prettier\.config\.[mc]?js|ruff\.toml|\.flake8|\.golangci\.ya?ml|\.editorconfig)$/i.test(barras(rel));
 
+// Código de lib instalada: grande e gerado; a API necessária vem em LIB ou por busca.
+export const ehDependencia = (rel) => /(^|\/)(node_modules|site-packages)\//i.test(barras(rel));
+
 const DOCUMENTO = /\.(md|mdx|pdf|docx?|odt|rtf|pptx?|xlsx?)$/i;
 export const ehDocumento = (rel, docsDir) => DOCUMENTO.test(rel) || casa(docsDir, rel);
 
