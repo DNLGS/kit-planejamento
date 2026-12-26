@@ -50,9 +50,29 @@ function achar(cfg, e) {
   return null;
 }
 
+// Comando em segundo plano (pedido, ou que passou do timeout) grava em <temp>/claude/<projeto>/<sessao>/tasks/<id>.output.
+// A pasta é da sessão inteira: só vale o id que o Claude Code entregou a este agente, na resposta de um comando dele.
+function saidaDeFundo(abs, e) {
+  const m = abs.replace(/\\/g, '/').match(/\/claude\/[^/]+\/([^/]+)\/tasks\/([A-Za-z0-9]+)\.output$/);
+  if (!m || !e.session_id || m[1] !== e.session_id || !e.agent_id) return false;
+  const shells = new Set();
+  for (const linha of transcricaoDe(e).split('\n')) {
+    let x;
+    try { x = JSON.parse(linha); } catch { continue; }
+    for (const b of Array.isArray(x.message?.content) ? x.message.content : []) {
+      if (b.type === 'tool_use' && acaoDe(b.name) === 'shell') shells.add(b.id);
+      if (b.type !== 'tool_result' || !shells.has(b.tool_use_id)) continue;
+      const texto = typeof b.content === 'string' ? b.content : (b.content || []).map((c) => c.text || '').join('\n');
+      if (new RegExp(`\\bbackground\\b[^\\n]*\\bID: ${m[2]}\\b`).test(texto)) return true;
+    }
+  }
+  return false;
+}
+
 // O Claude Code salva saídas longas de ferramentas em .claude/projects/<proj>/<sessao>/tool-results/<arquivo>. Só o da própria sessão.
 function saidaPropria(abs, e) {
   if (!abs) return undefined;
+  if (saidaDeFundo(abs, e)) return abs;
   if (e.transcript_path) {
     const dirEsperado = path.join(path.resolve(String(e.transcript_path).replace(/\.jsonl$/, '')), 'tool-results');
     if (mesmo(path.dirname(abs), dirEsperado)) return abs;

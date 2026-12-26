@@ -16,7 +16,7 @@ import { acharMarkitdown, converter, limparConvertidos } from '../nucleo/convert
 import { conferir, encerrar, preparar, registrarEdicao, vincular } from '../nucleo/despacho.mjs';
 import { antes, depoisDeEditar, pedirBuild, precisaTestar } from '../nucleo/eventos.mjs';
 import { comandosDe, decidir, perfilDe, tetoLeitura } from '../nucleo/escopo.mjs';
-import { atualizar, lerEstado } from '../nucleo/estado.mjs';
+import { atualizar, donoDaTrava, lerEstado, travar } from '../nucleo/estado.mjs';
 import { custos } from '../nucleo/custo.mjs';
 import { mapa } from '../nucleo/mapa.mjs';
 import { disjuntor, listarMelhorias, registrar, resolverMelhorias } from '../nucleo/melhorias.mjs';
@@ -981,7 +981,7 @@ test('escopo: conta só as linhas que existem até o fim do arquivo', (t) => {
   assert.deepEqual(ler({ ini: 850, qtd: 100 }), [null, 51]);
   assert.deepEqual(ler({ ini: 850, qtd: 100 }, 1449), [null, 51]);
   assert.match(ler({ ini: 500 })[0], /até 300/);
-  assert.match(ler({ ini: 100, qtd: 50 })[0], /leia só 500-900/);
+  assert.match(ler({ ini: 100, qtd: 50 })[0], /leia só 500-799 ou 800-900/);
 });
 
 test('escopo: revisor busca no projeto todo, mas só abre o escopo; construtor lê o próprio log', (t) => {
@@ -1020,6 +1020,48 @@ test('testes: arquivo temporário preso não derruba o resultado nem deixa a tra
   assert.equal(rodarSuite(p.cfg).status, 'PASSOU');
   assert.equal(presos.length, 1);
   assert.equal(fs.existsSync(path.join(p.raiz, '.kit/testes.lock')), false);
+});
+
+test('trava: dono morto sai na hora; dono vivo segura, e a mensagem diz quem é', (t) => {
+  const p = usar(t, { config: { comandos: { test: 'node -e 0' } } });
+  const trava = path.join(p.raiz, '.kit/testes.lock');
+  // Processo encerrado no meio, sem passar pelo finally.
+  const estado = pathToFileURL(path.resolve('nucleo/estado.mjs')).href;
+  execFileSync(process.execPath, ['--input-type=module', '-e', `import { travar } from ${JSON.stringify(estado)}; travar(${JSON.stringify(trava)}); process.exit(0);`]);
+  const morto = donoDaTrava(trava);
+  assert.ok(morto.pid);
+  assert.equal(rodarSuite(p.cfg, { espera: 0 }).status, 'PASSOU');
+  assert.equal(fs.existsSync(trava), false);
+
+  const soltar = travar(trava);
+  const r = rodarSuite(p.cfg, { espera: 0 });
+  assert.equal(r.status, 'OCUPADO');
+  assert.match(r.texto, new RegExp(`PID ${process.pid}, desde .*12 minutos`));
+  soltar();
+
+  // Sem dono escrito, ou de outro sistema (WSL): só a idade decide.
+  for (const conteudo of ['', JSON.stringify({ ...morto, onde: 'outro/lugar' })]) {
+    fs.writeFileSync(trava, conteudo);
+    assert.equal(rodarSuite(p.cfg, { espera: 0 }).status, 'OCUPADO');
+  }
+});
+
+test('leitura: faixa da task maior que o limite já vem dividida, e cada pedaço passa', (t) => {
+  const p = usar(t, { arquivos: { 'docs/planos/cfop.md': TASK.replace('src/grande.mjs:400-480', 'src/grande.mjs:1-52 · :400-800') } });
+  const task = acharTask(p.cfg, 'T-012');
+  assert.match(montar({ cfg: p.cfg, ia: 'claude', agente: 'revisor', task }), /SÓ COM FAIXA: src\/grande\.mjs \(900 linhas\): 1-52, 400-699, 700-800\n/);
+  const ler = (ini, qtd) => decidir({ cfg: p.cfg, agente: 'revisor', task, acao: 'ler', caminho: 'src/grande.mjs', faixa: { ini, qtd } });
+  assert.match(ler(100, 50), /leia só 1-52 ou 400-699 ou 700-800/);
+  assert.equal(ler(400, 300), null);
+  assert.equal(ler(700, 101), null);
+});
+
+test('pacote: primeiro plano só para o Claude e só para quem roda comando', (t) => {
+  const p = usar(t);
+  const s = (ia, agente) => montar({ cfg: p.cfg, ia, agente, task: acharTask(p.cfg, 'T-012'), cli: 'kit' });
+  assert.match(s('claude', 'verificador'), /primeiro plano, com timeout 600000/);
+  assert.doesNotMatch(s('claude', 'revisor'), /primeiro plano/);
+  assert.doesNotMatch(s('antigravity', 'verificador'), /primeiro plano/);
 });
 
 test('segurança: vírgula separa arquivos', () => {

@@ -39,6 +39,7 @@ O kit anexa task, regras, aprendizados, mapa e comandos. Não repita no pedido.
 - Nova rodada = nova delegação com TASK, não mensagem ao agente antigo: só assim o pacote e o diff vêm atualizados.
 - Reprovado → mande os achados ao programador. Reprovado por AMBIENTE → resolva o ambiente e rode o verificador de novo. Parou por rodadas → mostre ao usuário.
 - Aprovado com IMPORTANTE → é bug real: vira task nova, ou vai no FIM com o motivo de ficar para depois. Não some.
+- Verificador roda suíte, lint e cobertura um por vez: não peça "ao mesmo tempo".
 - Revisão ou verificação de uma task começa sempre com `TASK:`. Sem isso o veredito não é gravado.
 
 ## REGRAS

@@ -1,6 +1,7 @@
 // Estado local do projeto (.kit/estado.json, fora do git), compartilhado por todas as IAs e sessões.
 // Toda mudança é leitura + escrita sob trava, para uma sessão não apagar o que a outra gravou.
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 
 const VAZIO = { sujo: {}, editou: {}, semBuild: {}, cobrouBuild: {}, build: null, agentes: {}, rodadas: {}, reprocessos: {}, vereditos: {}, despachos: [], testes: null };
@@ -51,18 +52,48 @@ function gravarAtomico(dir, alvo, conteudo) {
   }
 }
 
-// Trava por arquivo exclusivo. Trava velha é de processo morto.
+// Um PID só diz algo na mesma máquina e no mesmo sistema (WSL e contêiner têm outra numeração).
+const AQUI = `${process.platform}/${os.hostname()}`;
+
+// Quem segura a trava: { pid, onde, desde }. null = trava sem dono escrito.
+export function donoDaTrava(arquivo) {
+  try {
+    const d = JSON.parse(fs.readFileSync(arquivo, 'utf8'));
+    return Number.isInteger(d?.pid) && d.pid > 0 ? d : null;
+  } catch {
+    return null;
+  }
+}
+
+function morreu(dono) {
+  if (!dono || dono.onde !== AQUI) return false;
+  try {
+    process.kill(dono.pid, 0);
+    return false;
+  } catch (e) {
+    return e.code === 'ESRCH';
+  }
+}
+
+// "há mais de 9 min" sozinho não diz quem é nem quando acaba.
+export function textoDaTrava(arquivo, velha) {
+  const d = donoDaTrava(arquivo);
+  const quem = d ? ` (PID ${d.pid}, desde ${new Date(d.desde).toLocaleTimeString('pt-BR')})` : '';
+  return `${quem}. A trava sai sozinha quando esse processo termina ou, no máximo, ${Math.round(velha / 60e3)} minutos depois de criada: não apague, rode de novo depois.`;
+}
+
+// Trava por arquivo exclusivo, com o dono escrito. Dono morto (comando em segundo plano encerrado no meio) ou trava velha: sai.
 export function travar(arquivo, { espera = 5000, velha = 10000 } = {}) {
   const inicio = Date.now();
   for (;;) {
     try {
-      fs.closeSync(fs.openSync(arquivo, 'wx'));
+      fs.writeFileSync(arquivo, JSON.stringify({ pid: process.pid, onde: AQUI, desde: Date.now() }), { flag: 'wx' });
       return () => fs.rmSync(arquivo, { force: true });
     } catch (e) {
       // EPERM/EACCES: o Windows devolve isso enquanto outro processo apaga a trava.
       if (!['EEXIST', 'EPERM', 'EACCES'].includes(e.code)) throw e;
       try {
-        if (Date.now() - fs.statSync(arquivo).mtimeMs > velha) { fs.rmSync(arquivo, { force: true }); continue; }
+        if (Date.now() - fs.statSync(arquivo).mtimeMs > velha || morreu(donoDaTrava(arquivo))) { fs.rmSync(arquivo, { force: true }); continue; }
       } catch { continue; }
       if (Date.now() - inicio > espera) return null;
       dormir(25);

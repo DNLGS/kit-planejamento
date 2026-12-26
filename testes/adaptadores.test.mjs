@@ -283,6 +283,16 @@ test('hook do Claude: delega com pacote, fecha o escopo, colhe anotação e reag
   fs.writeFileSync(mesmaSessao, 'ok\n');
   assert.equal(pre('Read', { file_path: mesmaSessao }, 'a1'), undefined);
 
+  // Comando em segundo plano: só o id que um comando deste agente recebeu, desta sessão, e só leitura.
+  const fundo = (sessao, id) => { const f = c.p('claude/proj', sessao, 'tasks', `${id}.output`); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, 'ok\n'); return f; };
+  const uso = (id, name) => JSON.stringify({ type: 'assistant', message: { content: [{ type: 'tool_use', id, name, input: {} }] } });
+  const volta = (id, content) => JSON.stringify({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: id, content }] } });
+  const aviso = (id) => `Command running in background with ID: ${id}. Output is being written to: x`;
+  fs.appendFileSync(c.p('t/subagents/agent-a1.jsonl'), `\n${[uso('u1', 'Bash'), volta('u1', aviso('bmeu')), uso('u2', 'Read'), volta('u2', aviso('blido'))].join('\n')}\n`);
+  assert.equal(pre('Read', { file_path: fundo('s', 'bmeu') }, 'a1'), undefined);
+  assert.equal(pre('Write', { file_path: fundo('s', 'bmeu'), content: 'x' }, 'a1').permissionDecision, 'deny');
+  for (const [s, id] of [['s', 'boutro'], ['s', 'blido'], ['outra', 'bmeu']]) assert.match(pre('Read', { file_path: fundo(s, id) }, 'a1').permissionDecisionReason, /fora de/, `${s}/${id}`);
+
   c.hook({ ...base, hook_event_name: 'SubagentStop', agent_id: 'a1', agent_type: 'programador', last_assistant_message: 'FEITO: x\nANOTAR: bug: emitir aceita CFOP vazio' });
   assert.match(ler(path.join(p.raiz, '.kit/fila/aprendizados.jsonl')), /CFOP vazio/);
 

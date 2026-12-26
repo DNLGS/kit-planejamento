@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { ehAnsi, TROCAS } from './ansi.mjs';
 import { buscar, carregar, formatar, pegarFila } from './aprendizados.mjs';
-import { comandosDe, perfilDe, tetoLeitura } from './escopo.mjs';
+import { comandosDe, emPedacos, perfilDe, tetoLeitura } from './escopo.mjs';
 import { barras, contarLinhas, ehTeste, lerTexto, relativo } from './caminhos.mjs';
 import { mapa, textoDoMapa } from './mapa.mjs';
 import { comandosDoPronto, direta, ehFormatadorEmMassa, proximoId, semTestador } from './tarefas.mjs';
@@ -77,7 +77,7 @@ function grandes(raiz, itens, max) {
   for (const { caminho, faixa } of itens) {
     if (/[*?]/.test(caminho)) continue;
     const faixas = porArquivo.get(caminho) || new Set();
-    if (faixa) faixas.add(faixa.join('-'));
+    if (faixa) for (const f of emPedacos(faixa, max)) faixas.add(f);
     porArquivo.set(caminho, faixas);
   }
   return [...porArquivo].flatMap(([caminho, faixas]) => {
@@ -158,6 +158,7 @@ export function montar({ cfg, ia, agente, task, worktree, liberados = [], cli, n
   }
 
   const comandos = Object.entries(comandosDe(perfil, { cfg, task, cli, agente })).map(([k, c]) => `${k}: ${c}`);
+  const comandosDaTask = comandos.length;
   if (perfil.busca || perfil.le === 'projeto') {
     comandos.push('busca: git grep -n "<termo>" (ou rg / Select-String simples, sem ;, |, $ ou subexpressões)');
   }
@@ -168,6 +169,8 @@ export function montar({ cfg, ia, agente, task, worktree, liberados = [], cli, n
   }
   // O Git Bash reescreve "/opt/x" para "C:/Program Files/Git/opt/x" antes de chamar o programa.
   if (ia !== 'antigravity' && comandos.some((c) => /: wsl\s/i.test(c))) comandos.push('wsl com caminho Linux (/opt/...): rode pela ferramenta PowerShell; o Git Bash troca o caminho.');
+  // Em segundo plano o Claude Code encerra o comando quando o agente entrega o relatório: a suíte morre no meio.
+  if (ia === 'claude' && comandosDaTask) comandos.push('Rode em primeiro plano, com timeout 600000: em segundo plano o comando morre quando você entrega o relatório, e não há comando de espera.');
   // A sessão pode estar numa subpasta, e o comando é relativo à raiz.
   const onde = worktree ? '' : `Rode na raiz: cd "${raiz}" && <comando>\n`;
   if (comandos.length) fixos.push(`# COMANDOS PERMITIDOS (só estes, um por vez; nunca leia/edite por shell)\n${onde}${comandos.join('\n')}`);

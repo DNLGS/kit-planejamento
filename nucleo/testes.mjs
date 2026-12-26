@@ -7,7 +7,7 @@ import path from 'node:path';
 import util from 'node:util';
 import { noCheckout } from './caminhos.mjs';
 import { edicoesDe } from './despacho.mjs';
-import { atualizar, garantirPasta, travar } from './estado.mjs';
+import { atualizar, garantirPasta, textoDaTrava, travar } from './estado.mjs';
 import { mascarar } from './seguranca.mjs';
 
 const ENTIDADES = { lt: '<', gt: '>', quot: '"', apos: "'", amp: '&' };
@@ -67,13 +67,16 @@ export function montarRelatorio({ raiz, comando, saida, testes, texto }) {
   return { status, texto: `${mascarar(p.join('\n\n'))}\n` };
 }
 
-export function rodarSuite(cfg, { sessao } = {}) {
+const VELHA = 12 * 60e3;
+
+export function rodarSuite(cfg, { sessao, espera = 9 * 60e3 } = {}) {
   const { raiz } = cfg;
   const comando = cfg.comandos.testReport || cfg.comandos.test;
   if (!comando) return { status: 'SEM COMANDO', texto: 'Nenhum comando de teste em .kit/config.json (comandos.test).\n' };
   const principal = cfg.principal || raiz;
-  const soltar = travar(path.join(garantirPasta(principal), 'testes.lock'), { espera: 9 * 60e3, velha: 12 * 60e3 });
-  if (!soltar) return { status: 'OCUPADO', texto: 'Outra sessão está rodando a suíte há mais de 9 minutos.\n' };
+  const trava = path.join(garantirPasta(principal), 'testes.lock');
+  const soltar = travar(trava, { espera, velha: VELHA });
+  if (!soltar) return { status: 'OCUPADO', texto: `Outra sessão está rodando a suíte${textoDaTrava(trava, VELHA)}\n` };
 
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'kit-testes-'));
   const inicio = Date.now();

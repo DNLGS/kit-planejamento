@@ -25,6 +25,7 @@ SAÍDA: arquivos em `docsDir`, no modelo anexado.
 ```
 - ARQ: tudo que pode ser alterado. Caminho exato, sem curinga. Arquivo que ainda não existe leva `(novo)`, inclusive o de teste: `(novo, teste)`. Arquivo existente que precisa mudar também entra.
 - LER: só leitura. Mais de 300 linhas → com faixa `arquivo:ini-fim`. Várias do mesmo arquivo: `a.sql:1-52 · :118-252`.
+- LER de migração de banco: a migração anterior que cria o que esta muda (busque o nome da tabela, com faixa), a faixa de todo objeto que o Down recria (tabela, índice, política, grant, função) e os arquivos de apoio que o teste usa.
 - LIB: `nenhuma`, `(já no projeto)` ou `(instalar)`. Assinatura conferida no DOSSIE; não invente.
 - CONTRATO: assinatura, schema ou JSON reais. Genérico (`Task<Dto>`) e tag XML podem; `<preencher>`, TODO e "a definir" não.
 - PADRÃO: arquivo que serve de exemplo, com faixa se for grande. Módulo ou pasta pode ser citado, mas não libera leitura: o que o agente precisa abrir vai em LER.

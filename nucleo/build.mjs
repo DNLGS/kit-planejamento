@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { ehTeste, mesmo, noCheckout } from './caminhos.mjs';
-import { atualizar, travar } from './estado.mjs';
+import { atualizar, textoDaTrava, travar } from './estado.mjs';
 import { mascarar } from './seguranca.mjs';
 
 // Fora do projeto: o build do kit não troca o executável de produção nem suja o git.
@@ -75,8 +75,10 @@ export function compilar(cfg, { sessao } = {}) {
   if (!b) return { status: 'SEM COMANDO', texto: 'Não achei como compilar: preencha comandos.build em .kit/config.json.\n' };
   const pasta = pastaSaida(raiz);
   fs.mkdirSync(path.join(pasta, 'dcu'), { recursive: true });
-  const soltar = travar(path.join(pasta, 'build.lock'), { espera: 9 * 60e3, velha: 12 * 60e3 });
-  if (!soltar) return { status: 'OCUPADO', texto: 'Outra sessão está compilando há mais de 9 minutos.\n' };
+  const trava = path.join(pasta, 'build.lock');
+  const velha = 12 * 60e3;
+  const soltar = travar(trava, { espera: 9 * 60e3, velha });
+  if (!soltar) return { status: 'OCUPADO', texto: `Outra sessão está compilando${textoDaTrava(trava, velha)}\n` };
   try {
     // Sobra do build anterior não pode passar por resultado deste.
     for (const f of fs.readdirSync(pasta)) if (/\.(exe|dll|bpl)$/i.test(f)) fs.rmSync(path.join(pasta, f), { force: true });
