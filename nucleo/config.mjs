@@ -18,6 +18,19 @@ export const PADRAO = {
   leituraLivre: [],
   coberturaMinima: 60,
   ias: { opencode: {}, claude: {}, antigravity: {} },
+  // Agentes locais via Ollama (útil para economizar cota de nuvem em tarefas básicas e programação rotineira).
+  local: {
+    ativo: false,
+    url: 'http://127.0.0.1:11434',
+    modelo: 'qwen3:8b',
+    fallback: 'qwen2.5-coder:7b',
+    papeis: ['ler', 'verificar', 'construir', 'anotar', 'testar', 'programar'],
+    modelosPorPapel: {},
+    contexto: 16384,
+    maxPassos: 18,
+    timeoutMs: 180000,
+    pensar: false,
+  },
   limites: { linhasPorLeitura: 300, linhasPorTask: 1500, linhasLeitor: 6000, pacote: 8000, rodadas: 3, paralelo: 4, fila: 10 },
   // Interrompe a execução quando o kit acumula erros, bloqueios repetidos, atritos ou reprocessos: pede para corrigir o kit antes de continuar.
   disjuntor: { ativo: true, erros: 2, bloqueiosRepetidos: 8, atritos: 15, reprocessos: 8 },

@@ -102,7 +102,13 @@ export function depoisDeEditar(caminho, sessao) {
   }
 }
 
-export const aoIniciar = (cfg) => (cfg.ativo ? `# KIT (projeto ativo)\n${[resumo(cfg, { curto: true }), avisoDesatualizados(cfg)].filter(Boolean).join('\n')}\nCódigo é delegado por task: /kit-planejar cria, /kit-executar roda. Você orquestra.` : '');
+export const aoIniciar = (cfg) => {
+  if (!cfg.ativo) return '';
+  const local = cfg.local?.ativo && cfg.local.papeis?.length
+    ? `Local (Ollama ${cfg.local.modelo}${cfg.local.fallback ? ` · fallback ${cfg.local.fallback}` : ''}): delegue ${cfg.local.papeis.join(', ')} via "cli.mjs local <agente> ..." (tarefas pesadas, planejar, revisar e programar-forte continuam na nuvem).`
+    : '';
+  return `# KIT (projeto ativo)\n${[resumo(cfg, { curto: true }), avisoDesatualizados(cfg), local].filter(Boolean).join('\n')}\nCódigo é delegado por task: /kit-planejar cria, /kit-executar roda. Você orquestra.`;
+};
 
 export function aoPedir(cfg, texto) {
   if (!cfg.ativo || /^\s*(<|$)/.test(texto)) return '';

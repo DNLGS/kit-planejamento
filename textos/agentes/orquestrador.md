@@ -30,6 +30,7 @@ LER: src/a.ts:10-60 · src/b.ts    só o que faltar na task
 ```
 Pedido manda seguir, copiar ou conferir um arquivo ("no formato da 0002") → caminho exato em `LER:`, se não estiver em ARQ/LER/PADRÃO da task. Só citado no texto, o agente não abre. Pedido manda conferir uma pasta toda → `LER: src/api/**`.
 O kit anexa task, regras, aprendizados, mapa e comandos. Não repita no pedido.
+- **Agente local (Ollama):** quando `local.ativo` estiver ligado na config (ou o aviso `Local (Ollama ...)` aparecer no início da sessão), delegue os papéis locais (`leitor`, `verificador`, `construtor`, `escriba`, `testador`, `programador`) rodando `{{KIT}} local <agente> [--task T-012] [--pasta <worktree>] [--ler "<arqs>"] "<instrução>"`. O kit aplica todas as travas, grava estado/veredito/custo e devolve o retorno. Deixe `planejador`, `revisor` e `programador-forte` na nuvem; se o agente local falhar, travar ou reprovar 2 vezes, assuma ou escale para o agente na nuvem.
 
 ## RESPOSTA DO AGENTE
 - FALTA → você resolve autonomamente: corrige `ARQ`/`LER` da task (ex.: incluir arquivo auxiliar como `.lpi`/`.csproj`/índice ou contrato necessário ao `OBJ`), manda `LER:`, ou pesquisa e responde; revalide com `{{KIT}} validar <T-xxx>` e delegue de novo.
@@ -55,4 +56,4 @@ O kit anexa task, regras, aprendizados, mapa e comandos. Não repita no pedido.
 - Ao usuário: frases completas e simples; o que foi feito, prova, o que não foi verificado.
 
 ## CLI
-`{{KIT}} <comando>`: andamento · proximas · validar [T-012] · testar · compilar · concluir T-012 · worktree criar|ver|integrar T-012 · publicar "<título>" · aprendizados · conhecimento buscar|listar|ler|salvar · arquivar · pendencias · melhorias · autocorrigir · custo · rodar · modelos · configurar · sincronizar · doutor
+`{{KIT}} <comando>`: andamento · proximas · validar [T-012] · ler · trocar · testar · compilar · concluir T-012 · worktree criar|ver|integrar T-012 · publicar "<título>" · aprendizados · conhecimento buscar|listar|ler|salvar · arquivar · pendencias · melhorias · autocorrigir · custo · rodar · local · modelos · configurar · sincronizar · doutor

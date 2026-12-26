@@ -119,6 +119,7 @@ O kit anota sozinho, sem gastar tokens, o que deu errado nele em qualquer projet
 - `compilar`: faz o build e mostra só os erros; funciona também em pasta sem kit
 - `validar [T-012]`: confere as tasks sem usar IA
 - `modelos [filtro]`: modelos reais, preço e esforços aceitos
+- `local status | local modelo <m> [--fallback <m2>] | local <agente> [--task T-012] "<pedido>"`: delega subagente localmente no Ollama com as mesmas travas e estado do kit
 - `configurar opencode programar <modelo#esforço>`: troca um papel (`-` volta a herdar da sessão)
 
 Padrão da máquina para todos os projetos: `~/.kit-agentes/padrao.json`, no mesmo formato de `.kit/config.json`.

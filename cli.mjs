@@ -19,6 +19,7 @@ import { custos } from './nucleo/custo.mjs';
 import { conferir, doKit } from './nucleo/despacho.mjs';
 import { atualizar, garantirPasta } from './nucleo/estado.mjs';
 import { depoisDeEditar } from './nucleo/eventos.mjs';
+import { definirModeloLocal, executarLocal, montarPedidoLocal, statusOllama } from './nucleo/local.mjs';
 import { cheia, listarMelhorias, registrar, resolverMelhorias } from './nucleo/melhorias.mjs';
 import { definirVault, gravarNota, listarNotas, pastas, semFrente, vault } from './nucleo/obsidian.mjs';
 import { avisoRunner, criar, descartar, integrar, ver } from './nucleo/paralelo.mjs';
@@ -28,7 +29,7 @@ import { acharTask, impeditivos, listarTasks, prontas, validar } from './nucleo/
 import { rodarSuite } from './nucleo/testes.mjs';
 
 const [cmd = 'ajuda', ...resto] = process.argv.slice(2);
-const COM_VALOR = new Set(['--forcar', '--ia', '--modelo', '--limite', '--fonte', '--projeto']);
+const COM_VALOR = new Set(['--forcar', '--ia', '--modelo', '--limite', '--fonte', '--projeto', '--task', '--pasta', '--ler', '--fallback', '--max-passos']);
 const OPCOES = {
   concluir: ['--forcar'],
   rodadas: ['--zerar'],
@@ -38,6 +39,7 @@ const OPCOES = {
   custo: ['--todos'],
   rodar: ['--ia', '--modelo', '--limite', '--sem-commits', '--simular', '--sem-autocorrigir'],
   autocorrigir: ['--ia', '--modelo', '--projeto', '--fonte'],
+  local: ['--task', '--pasta', '--ler', '--modelo', '--fallback', '--pensar', '--max-passos', '--no-projeto'],
   sincronizar: ['--simular'],
   migrar: ['--simular'],
   instalar: ['--remover', '--ia', '--simular'],
@@ -320,6 +322,60 @@ const COMANDOS = {
     if (!r.ok) process.exitCode = 1;
   },
 
+  async local() {
+    const c = lerConfig(process.cwd());
+    const [sub, ...restoArgs] = args;
+    if (!sub || sub === 'status') {
+      const st = await statusOllama(c.local?.url);
+      dizer(`Local: ${c.local?.ativo ? 'ativo' : 'desativado'} · Ollama: ${st.online ? `online (${st.url})` : `offline (${st.erro})`}`);
+      dizer(`Modelo principal: ${c.local?.modelo || '-'} · Fallback: ${c.local?.fallback || '-'} · Contexto: ${c.local?.contexto || 16384} · Pensar: ${c.local?.pensar ? 'sim' : 'não'}`);
+      dizer(`Papéis locais: ${(c.local?.papeis || []).join(', ') || 'nenhum'}`);
+      if (st.modelos.length) {
+        dizer(`Modelos instalados:\n${st.modelos.map((m) => `- ${m.nome}${m.tamanhoGb ? ` (${m.tamanhoGb} GB)` : ''}${m.quantizacao ? ` · ${m.quantizacao}` : ''}`).join('\n')}`);
+      }
+      if (st.carregados.length) {
+        dizer(`Carregados agora:\n${st.carregados.map((m) => `- ${m.nome} · VRAM ${m.vramGb}/${m.totalGb} GB`).join('\n')}`);
+      }
+      if (!st.online) process.exitCode = 1;
+      return;
+    }
+    if (sub === 'modelo') {
+      const novo = restoArgs[0];
+      const fb = valorDe('fallback');
+      if (!novo && !fb) throw new Error('use: local modelo <modelo> [--fallback <modelo2>] [--no-projeto]');
+      const noProj = op('no-projeto');
+      if (noProj && !c.ativo) throw new Error('este projeto ainda não usa o kit. Rode /kit-iniciar ou omita --no-projeto');
+      const r = definirModeloLocal({ raiz: c.raiz, projeto: noProj, modelo: novo || '', fallback: fb });
+      dizer(`Salvo em ${r.destino}: principal=${r.local.modelo} · fallback=${r.local.fallback}`);
+      return;
+    }
+    let instrucao = restoArgs.join(' ').trim();
+    if (!instrucao && !process.stdin.isTTY) {
+      instrucao = fs.readFileSync(0, 'utf8').trim();
+    }
+    const pedido = montarPedidoLocal({
+      task: valorDe('task'),
+      pasta: valorDe('pasta'),
+      ler: valorDe('ler'),
+      instrucao,
+    });
+    if (!pedido) throw new Error('informe a instrução (ou --task T-xxx / entrada padrão)');
+    const maxP = valorDe('max-passos') ? Number(valorDe('max-passos')) : undefined;
+    const r = await executarLocal({
+      cfg: c,
+      agente: sub,
+      pedido,
+      cli: comandoCli(),
+      sessao,
+      modelo: valorDe('modelo'),
+      pensar: op('pensar') ? true : undefined,
+      maxPassos: maxP,
+      log: (m) => process.stderr.write(`${m}\n`),
+    });
+    dizer(r.resposta);
+    process.stderr.write(`[local] ${r.agente} · ${r.modelo}${r.usouFallback ? ' (fallback)' : ''} · ${r.passos} passo(s) · ${(r.duracaoMs / 1000).toFixed(1)}s${r.tokPorSeg ? ` · ${r.tokPorSeg} tok/s` : ''}\n`);
+  },
+
   modelos() {
     dizer('CLAUDE CODE: haiku · sonnet · opus · fable (ou id claude-...) · esforço low, medium, high, xhigh, max');
     dizer('ANTIGRAVITY: inherit · flash_lite · flash · pro');
@@ -414,7 +470,7 @@ const COMANDOS = {
   },
 
   // Prova que está tudo ligado, em vez de supor.
-  doutor() {
+  async doutor() {
     let ruim = 0;
     const ver = (ok, texto, comoResolver) => { if (!ok) ruim++; dizer(`${ok ? 'OK   ' : 'FALHA'} ${texto}${ok || !comoResolver ? '' : ` → ${comoResolver}`}`); };
     const reg = lerJson(path.join(INSTALADO(), 'instalado.json')).valor;
@@ -440,6 +496,10 @@ const COMANDOS = {
       }
     }
     const c = lerConfig(process.cwd());
+    if (c.local?.ativo) {
+      const st = await statusOllama(c.local.url, { timeoutMs: 2500 });
+      ver(st.online, `Ollama local (${st.url})${st.online ? `: ${st.modelos.length} modelo(s), principal ${c.local.modelo}` : `: ${st.erro}`}`, 'inicie o Ollama');
+    }
     const v = vault(c);
     if (v.ausente) dizer(`--    ${v.erro}`);
     else ver(!v.erro, v.erro || `Obsidian: ${v.raiz}`);
@@ -486,6 +546,7 @@ const AJUDA_CMD = {
   custo: 'uso: custo [T-012] [--todos]',
   rodar: 'uso: rodar [alvo] [--ia antigravity|claude|opencode] [--modelo <m>] [--limite N] [--sem-commits] [--simular] [--sem-autocorrigir]',
   autocorrigir: 'uso: autocorrigir [--ia antigravity|claude|opencode] [--modelo <m>] [--projeto <nome>] [--fonte <dir>]',
+  local: 'uso: local status | local modelo <m> [--fallback <m2>] [--no-projeto] | local <agente> [--task T-012] [--pasta <dir>] [--ler "<arqs>"] [--modelo <m>] [--pensar] "<instrução>"',
   modelos: 'uso: modelos [filtro]',
   configurar: 'uso: configurar [<ia> <papel> <modelo#esforço|->]',
   especialidade: 'uso: especialidade <area> "<quando usar>"',
@@ -510,7 +571,7 @@ try {
       if (COM_VALOR.has(resto[i - 1])) continue;
       if (/^--?[a-zA-Z][\w-]*$/.test(a) && !permitidas.has(a)) throw new Error(`opção desconhecida em ${cmd}: ${a}`);
     }
-    COMANDOS[cmd]();
+    await COMANDOS[cmd]();
   }
 } catch (e) {
   process.stderr.write(`ERRO: ${e.message}\n`);
