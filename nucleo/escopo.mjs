@@ -33,8 +33,8 @@ const SEM_COPIA = 'não faça cópia: o git guarda o que foi commitado e o "troc
 const COPIA = /\b(cp|copy|Copy-Item)\b[^\n]*\.bak\b/i;
 const FALTA = 'Não contorne. Devolva ao orquestrador: FALTA: <arquivo> — <motivo>';
 
-// Única forma de encurtar a saída que rodar() aceita.
-const SAIDA_LONGA = 'Saída longa: só "2>&1 | tail -60" no fim (PowerShell: "| Select-Object -Last 60").';
+// Única forma de encurtar a saída que rodar() aceita. O pacote avisa antes; o bloqueio repete.
+export const SAIDA_LONGA = 'Saída longa: só "2>&1 | tail -60" no fim (PowerShell: "| Select-Object -Last 60"), sem grep.';
 
 function permitidos(ctx) {
   const propria = [];

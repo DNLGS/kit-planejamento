@@ -463,7 +463,9 @@ test('pacote: leva task, regra citada, aprendizado, mapa e comandos, dentro do t
   for (const e of [/### T-012/, /AR-01: emitir não muda/, /CFOP 5xxx só dentro/, /src\/grande\.mjs:400-480 \(900 linhas\)/, /410: export function f409/, /1: export function emitir/, /test: npm test/]) assert.match(s, e);
   assert.doesNotMatch(s, /SE-02/);
   const curto = montar({ cfg: { ...p.cfg, limites: { ...p.cfg.limites, pacote: 500 } }, agente: 'programador', task });
-  assert.ok(curto.length < 600);
+  // Teto de 500 mais o que nunca é cortado (leitura, comandos, saída longa); inteiro passaria de 1500.
+  assert.ok(curto.length < 700, String(curto.length));
+  assert.ok(s.length > 1500, String(s.length));
 });
 
 test('pacote: revisor recebe o diff só dos arquivos da task', (t) => {
@@ -1763,6 +1765,12 @@ test('pacote: avisa arquivo grande com as faixas, busca por arquivo e wsl fora d
   const semWsl = montar({ cfg: { ...p.cfg, comandosExtras: [] }, ia: 'claude', agente: 'programador', task });
   assert.doesNotMatch(semWsl, /Git Bash/);
   assert.doesNotMatch(montar({ cfg: p.cfg, ia: 'claude', agente: 'revisor', task }), /Busca: um arquivo/);
+
+  // O sufixo aceito vem no pacote, antes do primeiro bloqueio; quem não roda comando não recebe.
+  for (const agente of ['testador', 'programador', 'verificador']) {
+    assert.match(montar({ cfg: p.cfg, ia: 'claude', cli: 'kit', agente, task }), /# COMANDOS PERMITIDOS[\s\S]*2>&1 \| tail -60[^\n]*Select-Object -Last 60[^\n]*grep/, agente);
+  }
+  assert.doesNotMatch(montar({ cfg: p.cfg, ia: 'claude', agente: 'revisor', task }), /tail -60/);
 
   // O que a mensagem ensina é aceito; filtro com grep e encadeamento continuam barrados, e a mensagem diz a forma certa.
   const d = (comando) => decidir({ cfg: p.cfg, agente: 'programador', task, acao: 'shell', comando });

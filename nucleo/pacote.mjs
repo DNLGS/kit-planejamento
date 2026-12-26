@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { ehAnsi, TROCAS } from './ansi.mjs';
 import { buscar, carregar, formatar, pegarFila } from './aprendizados.mjs';
-import { comandosDe, emPedacos, jaExistem, juntarFaixas, perfilDe, tetoLeitura } from './escopo.mjs';
+import { comandosDe, emPedacos, jaExistem, juntarFaixas, perfilDe, tetoLeitura, SAIDA_LONGA } from './escopo.mjs';
 import { barras, contarLinhas, ehTeste, lerTexto, relativo } from './caminhos.mjs';
 import { mapa, textoDoMapa } from './mapa.mjs';
 import { comandosDoPronto, direta, ehFormatadorEmMassa, proximoId, semTestador } from './tarefas.mjs';
@@ -172,6 +172,8 @@ export function montar({ cfg, ia, agente, task, worktree, liberados = [], cli, n
     comandos.push('busca: git grep -n "<termo>" (ou rg / Select-String simples, sem ;, |, $ ou subexpressões)');
   }
   if (perfil.suite && cli && cfg.comandos.test) comandos.push(`"suíte" já roda ${cfg.comandos.test}: não rode à parte, mesmo que o pedido ou PRONTO cite.`);
+  // Sem isto o agente filtra a saída com grep, é barrado e perde uma rodada.
+  if (comandosDaTask && perfil.shell.length) comandos.push(SAIDA_LONGA);
   // PRONTO de task antiga pode citar o formatador do projeto inteiro: sem este aviso, o agente tenta ou reclama que falta o comando.
   if (perfil.shell.length) {
     for (const c of comandosDoPronto(task).livres.filter((x) => ehFormatadorEmMassa(x, cfg))) comandos.push(`"${c}" em PRONTO formata o projeto inteiro: não rode nem devolva FALTA; é do orquestrador.`);
