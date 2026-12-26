@@ -120,7 +120,7 @@ export function montar({ cfg, ia, agente, task, worktree, liberados = [], cli, n
     const tetoLinhas = tetoLeitura(cfg, perfil, { task, liberados, raiz });
     const dicaFaixa = ia === 'antigravity' ? 'StartLine e EndLine' : 'início e quantidade';
     const lista = grandes(raiz, [...(task ? [...task.leitura, ...task.escrita] : []), ...liberados], cfg.limites.linhasPorLeitura);
-    fixos.push(`LEITURA: até ${cfg.limites.linhasPorLeitura} linhas por vez (teto: ${tetoLinhas}). Arquivo maior: informe ${dicaFaixa}.${lista.length ? `\nSÓ COM FAIXA: ${lista.join(' · ')}` : ''}${perfil.le === 'task' && !perfil.busca ? '\nBusca: um arquivo do escopo por vez, não pasta.' : ''}`);
+    fixos.push(`LEITURA: até ${cfg.limites.linhasPorLeitura} linhas por vez, mesmo com faixa (teto: ${tetoLinhas}). Arquivo maior: informe ${dicaFaixa}.${lista.length ? `\nSÓ COM FAIXA: ${lista.join(' · ')}` : ''}${perfil.le === 'task' && !perfil.busca ? '\nBusca: um arquivo do escopo por vez, não pasta.' : ''}`);
     const ansi = [...new Set([...(task ? [...task.leitura, ...task.escrita] : []), ...liberados].map((a) => a.caminho))].filter((f) => ehAnsi(path.resolve(raiz, f)));
     if (ansi.length && cli) {
       const editar = perfil.escreve === 'codigo' || perfil.escreve === 'teste'
@@ -161,6 +161,7 @@ export function montar({ cfg, ia, agente, task, worktree, liberados = [], cli, n
   if (perfil.busca || perfil.le === 'projeto') {
     comandos.push('busca: git grep -n "<termo>" (ou rg / Select-String simples, sem ;, |, $ ou subexpressões)');
   }
+  if (perfil.suite && cli && cfg.comandos.test) comandos.push(`"suíte" já roda ${cfg.comandos.test}: não rode à parte, mesmo que o pedido ou PRONTO cite.`);
   // O Git Bash reescreve "/opt/x" para "C:/Program Files/Git/opt/x" antes de chamar o programa.
   if (ia !== 'antigravity' && comandos.some((c) => /: wsl\s/i.test(c))) comandos.push('wsl com caminho Linux (/opt/...): rode pela ferramenta PowerShell; o Git Bash troca o caminho.');
   // A sessão pode estar numa subpasta, e o comando é relativo à raiz.

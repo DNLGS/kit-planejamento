@@ -24,7 +24,7 @@ SAÍDA: arquivos em `docsDir`, no modelo anexado.
 - PRONTO: `node --test tests/cfop.test.ts` e `npm test` verdes
 ```
 - ARQ: tudo que pode ser alterado. Caminho exato, sem curinga. Arquivo que ainda não existe leva `(novo)`, inclusive o de teste: `(novo, teste)`. Arquivo existente que precisa mudar também entra.
-- LER: só leitura. Mais de 300 linhas → com faixa `arquivo:ini-fim`.
+- LER: só leitura. Mais de 300 linhas → com faixa `arquivo:ini-fim`. Várias do mesmo arquivo: `a.sql:1-52 · :118-252`.
 - LIB: `nenhuma`, `(já no projeto)` ou `(instalar)`. Assinatura conferida no DOSSIE; não invente.
 - CONTRATO: assinatura, schema ou JSON reais. Genérico (`Task<Dto>`) e tag XML podem; `<preencher>`, TODO e "a definir" não.
 - PADRÃO: arquivo que serve de exemplo, com faixa se for grande. Módulo ou pasta pode ser citado, mas não libera leitura: o que o agente precisa abrir vai em LER.
@@ -40,7 +40,8 @@ SAÍDA: arquivos em `docsDir`, no modelo anexado.
 - Task não lista o que outra faz. Regra repetida → ID da CONSTITUTION.
 
 ## REGRAS
-- IDs seguem de PRÓXIMO ID. Nunca reutilize.
+- IDs seguem de PRÓXIMO ID. Nunca reutilize. Encaixar entre duas tasks: letra minúscula no fim (`T-013b`).
+- O kit acha tasks também em subpasta de `tasks/` (`tasks/S-2/banco.md`).
 - Falta dado no DOSSIE → FALTA. Não chute.
 - Nunca ponha cópia de segurança (.bak) em FAZER, ARQ ou PRONTO: agente não copia arquivo.
 - Palavras-chave. Sem introdução, sem justificativa longa. Decisão: escolha + opção descartada + motivo, 1 linha.

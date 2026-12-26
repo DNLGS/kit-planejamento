@@ -133,7 +133,8 @@ function conferirLeitura(ctx, perfil, rel, abs, regras, { diagnostico = false, s
   }
   if (qtd > max) {
     const dica = diagnostico ? 'prefira o fim do arquivo ou busque o termo' : 'use as linhas do MAPA no pacote ou busque o termo';
-    return `${rel}: ${total} linhas. Leia por faixa de até ${max}${ctx.ia === 'antigravity' ? ' (StartLine e EndLine)' : ''}; ${dica}`;
+    const pediu = ctx.faixa ? ` (pediu ${qtd}; comece por ${ini}-${ini + max - 1})` : '';
+    return `${rel}: ${total} linhas. Leia por faixa de até ${max}${pediu}${ctx.ia === 'antigravity' ? ' (StartLine e EndLine)' : ''}; ${dica}`;
   }
   // Saídas truncadas de comando, relatórios de teste (junit.xml) e log de build não consomem o teto de leitura de código.
   if (diagnostico) return null;

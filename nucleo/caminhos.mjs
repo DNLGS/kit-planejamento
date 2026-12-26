@@ -72,25 +72,37 @@ export function lerTexto(arquivo) {
 }
 
 // Interpreta uma lista "a.pas (novo, teste) · `b c.ts`:10-40 · src/x/**" → [{ caminho, faixa, novo, teste }]
+// Faixa sozinha repete o arquivo anterior: "a.sql:1-52 · :118-252".
 export function lerLista(texto) {
   const itens = [];
+  let anterior = null;
   const re = /`([^`]+)`(:\d+(?:-\d+)?)?\s*(\([^)]*\))?|([^\s`,;·()]+)\s*(\([^)]*\))?/g;
   for (const m of String(texto || '').matchAll(re)) {
     let cru = (m[1] ? m[1] + (m[2] || '') : m[4]).replace(/[.]$/, '');
     const notas = (m[3] || m[5] || '').toLowerCase();
     const f = cru.match(/:(\d+)(?:-(\d+))?$/);
+    const faixa = f ? [Number(f[1]), Number(f[2] || f[1])] : null;
+    if (f?.index === 0) {
+      if (anterior) itens.push({ ...anterior, faixa });
+      continue;
+    }
     if (f) cru = cru.slice(0, f.index);
     // Só o que parece caminho: tem barra, começa por ponto (.prettierignore) ou tem extensão, e não é URL, "node:fs" nem versão.
-    if (!/[\\/]|^\.[A-Za-z][\w.-]+$|\.[A-Za-z]\w{0,9}$/.test(cru) || /^\w{2,}:/.test(cru) || /^[\\/]+$/.test(cru)) continue;
+    if (!/[\\/]|^\.[A-Za-z][\w.-]+$|\.[A-Za-z]\w{0,9}$/.test(cru) || /^\w{2,}:/.test(cru) || /^[\\/]+$/.test(cru)) {
+      // Depois de URL ou "node:fs", a faixa solta não é do arquivo de antes.
+      if (/[\\/:]/.test(cru)) anterior = null;
+      continue;
+    }
     const caminho = barras(cru).replace(/^\.\//, '');
     const testeExplicito = /\btestes?\b/.test(notas);
-    itens.push({
+    anterior = {
       caminho,
-      faixa: f ? [Number(f[1]), Number(f[2] || f[1])] : null,
+      faixa,
       novo: /\bnov[oa]\b/.test(notas),
       teste: testeExplicito || ehTeste(caminho),
       ...(testeExplicito ? { testeExplicito: true } : {}),
-    });
+    };
+    itens.push(anterior);
   }
   return itens;
 }

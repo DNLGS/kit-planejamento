@@ -52,6 +52,12 @@ export function antes(a) {
   return motivo;
 }
 
+// Extensão pura ("\.pfx" num grep) costuma ser termo de busca. A trava não distingue: continua barrando, e a mensagem diz como procurar.
+function dicaDeBusca(comando) {
+  const ext = alvoDo(comando).match(/^\.(pem|key|p12|pfx|jks|keystore)$/i)?.[1];
+  return ext ? `. Era só termo de busca? Procure sem o ponto: "${ext}"` : '';
+}
+
 function motivoDe(a) {
   if (a.acao === 'shell') {
     const p = perigo(a.comando);
@@ -59,7 +65,7 @@ function motivoDe(a) {
   }
   if (a.sub && a.cfg.ativo) return conferir(a);
   if (a.sub || a.cfg.segredos[a.ia]) {
-    if (a.acao === 'shell' && comandoTocaSegredo(a.comando)) return `comando toca arquivo de segredo. ${/\b(ssh|scp|sftp)\b|-SshIdentityFile/i.test(a.comando) ? 'Chave de SSH: peça ao usuário um Host com IdentityFile em ~/.ssh/config e conecte pelo nome dele, sem citar a chave' : 'Peça o valor ao usuário ou use variável de ambiente'}`;
+    if (a.acao === 'shell' && comandoTocaSegredo(a.comando)) return `comando toca arquivo de segredo. ${/\b(ssh|scp|sftp)\b|-SshIdentityFile/i.test(a.comando) ? 'Chave de SSH: peça ao usuário um Host com IdentityFile em ~/.ssh/config e conecte pelo nome dele, sem citar a chave' : `Peça o valor ao usuário ou use variável de ambiente${dicaDeBusca(a.comando)}`}`;
     if (a.caminho && ehSegredo(a.caminho)) return `${path.basename(a.caminho)}: arquivo de segredo. Use o .env.example`;
   }
   return a.acao === 'ler' && !a.sub ? leituraGrande(a.caminho, a.faixa) : null;

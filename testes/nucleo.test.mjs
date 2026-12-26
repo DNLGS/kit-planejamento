@@ -1612,3 +1612,42 @@ test('pacote: avisa arquivo grande com as faixas, busca por arquivo e wsl fora d
   for (const c of ['npm test 2>&1 | tail -60', 'npm test | Select-Object -Last 60', `${wsl} -n "a" /opt/acbr`]) assert.equal(d(c), null, c);
   assert.match(d('npm test 2>&1 | grep -n "x" | head -60; echo "fim"'), /tail -60/);
 });
+
+test('lista: faixa sozinha repete o arquivo anterior, e só ele', (t) => {
+  const f = (s) => lerLista(s).map((x) => `${x.caminho}:${x.faixa?.join('-') || ''}`);
+  assert.deepEqual(f('docs/a.sql:1-52 · :118-252 · `:440-482` · src/b.ts'), ['docs/a.sql:1-52', 'docs/a.sql:118-252', 'docs/a.sql:440-482', 'src/b.ts:']);
+  assert.deepEqual(f(':10-20 · src/b.ts:1-5 · https://x.com/a · :30-40 · node:fs · :50'), ['src/b.ts:1-5']);
+
+  const p = usar(t);
+  const ler = (ini, qtd) => decidir({ cfg: p.cfg, agente: 'planejador', acao: 'ler', caminho: 'src/grande.mjs', faixa: { ini, qtd }, liberados: lerLista('src/grande.mjs:1-52 · :400-480') });
+  assert.equal(ler(1, 52), null);
+  assert.equal(ler(400, 81), null);
+  assert.match(ler(600, 50), /leia só 1-52 ou 400-480/);
+});
+
+test('mensagens: faixa grande demais diz por onde começar; suíte não se repete; termo com cara de segredo segue barrado', (t) => {
+  const p = usar(t);
+  const ler = (faixa) => decidir({ cfg: p.cfg, agente: 'revisor', acao: 'ler', caminho: 'src/grande.mjs', faixa, liberados: lerLista('src/grande.mjs') });
+  assert.match(ler({ ini: 290, qtd: 390 }), /até 300 \(pediu 390; comece por 290-589\)/);
+  assert.equal(ler({ ini: 290, qtd: 300 }), null);
+  assert.doesNotMatch(ler(undefined), /pediu/);
+
+  const task = acharTask(p.cfg, 'T-012');
+  assert.match(montar({ cfg: p.cfg, ia: 'claude', agente: 'verificador', task, cli: 'kit' }), /"suíte" já roda npm test: não rode à parte/);
+  assert.doesNotMatch(montar({ cfg: p.cfg, ia: 'claude', agente: 'programador', task, cli: 'kit' }), /não rode à parte/);
+
+  const cfg = { ...p.cfg, segredos: { claude: true } };
+  const shell = (comando) => antes({ cfg, ia: 'claude', acao: 'shell', comando });
+  assert.match(shell("grep -nEi '\\.pfx|senha' src/emitir.mjs"), /arquivo de segredo.*Procure sem o ponto: "pfx"/);
+  assert.equal(shell("grep -nEi 'pfx|senha' src/emitir.mjs"), null);
+  for (const c of ['cat certificado/loja.pfx', 'cat .env']) {
+    assert.match(shell(c), /arquivo de segredo/, c);
+    assert.doesNotMatch(shell(c), /Procure sem o ponto/, c);
+  }
+});
+
+test('tasks: ID com letra e subpasta de tasks são reconhecidos, e o próximo ID não se confunde', (t) => {
+  const p = usar(t, { arquivos: { 'docs/tasks/S-2/banco.md': '### T-013b: Encaixada\n- [ ] Concluída\n- DEP: T-012\n' } });
+  assert.equal(acharTask(p.cfg, 'T-013b').titulo, 'Encaixada');
+  assert.equal(proximoId(p.cfg), 'T-014');
+});
