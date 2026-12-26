@@ -44,11 +44,16 @@ function alvoDo(comando) {
   return segredo ? path.basename(segredo.replace(/["']/g, '').replace(/\\/g, '/')) : semDados(comando);
 }
 
-// a: { cfg, ia, agenteId, agente, sub, acao, caminho, faixa, comando, dir, cli }. Devolve null ou o motivo do bloqueio.
+// a: { cfg, ia, agenteId, agente, sub, acao, caminho, faixa, comando, dir, cli, jaRegistrados }. Devolve null ou o motivo do bloqueio.
+// jaRegistrados (Set, opcional): recusa repetida na mesma execução bloqueia sempre, mas entra na caixa de melhorias uma vez só.
 export function antes(a) {
   const motivo = motivoDe(a);
   // Comando que mexe em segredo pode trazer o próprio valor: fica só o nome do arquivo que disparou.
-  if (motivo) registrar(a.cfg, { tipo: 'bloqueio', texto: motivo, alvo: a.caminho || alvoDo(a.comando), ia: a.ia, agente: a.agente });
+  const chave = JSON.stringify([motivo, a.caminho || a.comando]);
+  if (motivo && !a.jaRegistrados?.has(chave)) {
+    a.jaRegistrados?.add(chave);
+    registrar(a.cfg, { tipo: 'bloqueio', texto: motivo, alvo: a.caminho || alvoDo(a.comando), ia: a.ia, agente: a.agente });
+  }
   return motivo;
 }
 

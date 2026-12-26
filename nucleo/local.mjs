@@ -2,6 +2,8 @@
 import { spawn, spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
+import http from 'node:http';
+import https from 'node:https';
 import path from 'node:path';
 import { especialidades, lerMd, PAPEL_AGENTE } from '../adaptadores/gerar.mjs';
 import { ehAnsi, lerFaixa } from './ansi.mjs';
@@ -16,6 +18,7 @@ const TEXTOS = path.join(import.meta.dirname, '..', 'textos');
 const IGNORAR = new Set(['.git', 'node_modules', '.worktrees', 'dist', 'build', '.next', 'coverage']);
 const MAX_SAIDA_TOOL = 12000;
 const MAX_SAIDA_SHELL = 6000;
+const MAX_RECUSAS = 3;
 const BYTE_ANSI = new Map(Array.from({ length: 256 }, (_, i) => [new TextDecoder('windows-1252').decode(Uint8Array.of(i)), i]));
 
 export function resolverAgenteLocal(nome) {
@@ -45,6 +48,8 @@ function promptSistema(cfg, agente, cli) {
     '## EXECUÇÃO LOCAL (ferramentas)',
     '- Use APENAS as ferramentas disponíveis (ler_arquivo, buscar_texto, listar_arquivos, editar_arquivo, escrever_arquivo, executar_comando).',
     '- Nunca invente conteúdo de arquivo nem resultado de comando.',
+    '- escrever_arquivo só cria. Arquivo que já existe, inclusive o que você acabou de criar → editar_arquivo.',
+    `- Resposta que começa com [kit] é recusa: siga o motivo, não repita a chamada. Na ${MAX_RECUSAS}ª igual a execução é encerrada.`,
     '- Ao concluir, responda direto no formato RETORNO sem chamar mais ferramentas.',
   ].join('\n');
   return `${texto}\n${guia}`;
@@ -120,7 +125,7 @@ export function ferramentasDoPerfil(perfil) {
         type: 'function',
         function: {
           name: 'escrever_arquivo',
-          description: 'Cria um arquivo novo (ou sobrescreve se vazio) com o conteúdo completo.',
+          description: 'Cria um arquivo novo (ou preenche um vazio) com o conteúdo completo. Arquivo que já tem conteúdo: use editar_arquivo.',
           parameters: {
             type: 'object',
             properties: {
@@ -264,16 +269,23 @@ function salvarMantendoCodificacao(abs, textoNovo) {
   fs.writeFileSync(abs, textoNovo, 'utf8');
 }
 
+// Mesma ferramenta, mesmo alvo e mesmo motivo = mesma recusa, ainda que o conteúdo a gravar mude.
+function chaveDaChamada(nome, rawArgs, motivo) {
+  let a = rawArgs;
+  if (typeof a === 'string') { try { a = JSON.parse(a); } catch { a = {}; } }
+  return JSON.stringify([nome, a?.caminho ?? a?.comando ?? '', motivo]);
+}
+
 function executarFerramenta(ctx, nome, rawArgs) {
   let args = rawArgs;
   if (typeof args === 'string') {
     try { args = JSON.parse(args); } catch { return `ERRO: argumentos JSON inválidos para ${nome}`; }
   }
   args = args && typeof args === 'object' ? args : {};
-  const { cfg, agente, agenteId, dir, cli } = ctx;
+  const { cfg, agente, agenteId, dir, cli, jaRegistrados } = ctx;
   const sub = Boolean(cfg.ativo);
 
-  const checar = (extra) => antes({ cfg, ia: 'ollama', agenteId, agente, sub, dir, cli, ...extra });
+  const checar = (extra) => antes({ cfg, ia: 'ollama', agenteId, agente, sub, dir, cli, jaRegistrados, ...extra });
 
   if (nome === 'ler_arquivo') {
     const caminho = String(args.caminho || '').trim();
@@ -428,6 +440,22 @@ export async function ligarOllama(cfg, { status = statusOllama, abrir = abrirOll
   return falhou(`"ollama serve" não respondeu em ${Math.round(esperaMs / 1000)} s`);
 }
 
+// O fetch do Node desiste após 300 s sem cabeçalho ou sem dados, e modelo em offload demora mais que isso: aqui só vale o signal (timeoutMs).
+export function postarSemTeto(url, { method = 'POST', headers = {}, body = '', signal } = {}) {
+  return new Promise((ok, falha) => {
+    const req = (url.startsWith('https:') ? https : http).request(url, { method, headers: { ...headers, 'content-length': Buffer.byteLength(body) }, signal }, async (res) => {
+      try {
+        const partes = [];
+        for await (const p of res) partes.push(p);
+        const texto = Buffer.concat(partes).toString('utf8');
+        ok({ ok: res.statusCode >= 200 && res.statusCode < 300, status: res.statusCode, text: async () => texto, json: async () => JSON.parse(texto) });
+      } catch (e) { falha(e); }
+    });
+    req.on('error', falha);
+    req.end(body);
+  });
+}
+
 async function chamarOllama({ url, modelo, messages, tools, contexto, pensar, timeoutMs, fetchFn }) {
   const base = String(url || 'http://127.0.0.1:11434').replace(/\/+$/, '');
   const corpo = {
@@ -479,7 +507,7 @@ export async function executarLocal({
   modelo = '',
   pensar = undefined,
   maxPassos = undefined,
-  fetchFn = fetch,
+  fetchFn = postarSemTeto,
   log = () => {},
 }) {
   const localCfg = cfg.local || {};
@@ -526,6 +554,8 @@ export async function executarLocal({
   let evalNs = 0;
   let respostaFinal = '';
   let usouFallback = false;
+  const jaRegistrados = new Set();
+  const recusas = new Map();
 
   const enviar = async (comTools) => {
     try {
@@ -560,7 +590,7 @@ export async function executarLocal({
   };
 
   try {
-    while (passos < limitePassos) {
+    while (!respostaFinal && passos < limitePassos) {
       passos++;
       const res = await enviar(true);
       evalTokens += Number(res.eval_count || 0);
@@ -576,13 +606,24 @@ export async function executarLocal({
       }
 
       messages.push({ role: 'assistant', content: msg.content || '', ...(nativas.length ? { tool_calls: nativas } : {}) });
+      // Conta por passo: chamadas iguais no mesmo passo saíram antes de o modelo ver a recusa.
+      const recusadas = new Map();
       for (const tc of chamadas) {
         const fn = tc.function || {};
         const nomeTool = String(fn.name || '');
-        const saidaTool = executarFerramenta({ cfg, agente: nomeAgente, agenteId, dir: dirTrabalho, cli }, nomeTool, fn.arguments);
+        const saidaTool = executarFerramenta({ cfg, agente: nomeAgente, agenteId, dir: dirTrabalho, cli, jaRegistrados }, nomeTool, fn.arguments);
+        if (saidaTool.startsWith('[kit] ')) recusadas.set(chaveDaChamada(nomeTool, fn.arguments, saidaTool), saidaTool.slice(6));
+        else if (/^OK: /.test(saidaTool)) recusas.clear(); // gravou: está avançando
         messages.push(nativas.length
           ? { role: 'tool', tool_name: nomeTool, content: String(saidaTool) }
           : { role: 'user', content: `Resultado de ${nomeTool}:\n${saidaTool}\nContinue ou entregue o RETORNO final.` });
+      }
+      for (const [chave, motivo] of recusadas) {
+        recusas.set(chave, (recusas.get(chave) || 0) + 1);
+        if (recusas.get(chave) >= MAX_RECUSAS) {
+          respostaFinal = `FALTA: o modelo local repetiu ${MAX_RECUSAS}x a mesma chamada recusada — ${motivo}\nTrabalho incompleto: confira o que já foi gravado antes de delegar de novo.`;
+          break;
+        }
       }
     }
 

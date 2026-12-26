@@ -1,12 +1,14 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import http from 'node:http';
 import path from 'node:path';
 import test from 'node:test';
 import { projeto } from './apoio.mjs';
 import { lerConfig } from '../nucleo/config.mjs';
 import { lerEstado } from '../nucleo/estado.mjs';
 import { aoIniciar } from '../nucleo/eventos.mjs';
-import { definirModeloLocal, executarLocal, extrairToolCallsDoTexto, ferramentasDoPerfil, ligarOllama, montarPedidoLocal, resolverAgenteLocal } from '../nucleo/local.mjs';
+import { definirModeloLocal, executarLocal, extrairToolCallsDoTexto, ferramentasDoPerfil, ligarOllama, montarPedidoLocal, postarSemTeto, resolverAgenteLocal } from '../nucleo/local.mjs';
+import { listarMelhorias } from '../nucleo/melhorias.mjs';
 import { perfilDe } from '../nucleo/escopo.mjs';
 
 function mockOllama(respostas) {
@@ -215,4 +217,71 @@ test('local: ligarOllama só abre se estiver parado e nesta máquina, espera res
   assert.equal(remoto.ok, false);
   assert.match(remoto.texto, /outra máquina/);
   assert.equal(abriu, 0);
+});
+
+const chamar = (...cs) => ({ message: { role: 'assistant', content: '', tool_calls: cs.map(([name, args]) => ({ function: { name, arguments: args } })) } });
+const bloqueiosDe = (p) => listarMelhorias({ projeto: path.basename(p.raiz) }).filter((g) => g.tipo === 'bloqueio').reduce((s, g) => s + g.vezes, 0);
+
+test('local: mesma chamada recusada 3 vezes encerra com FALTA e entra uma vez na caixa de melhorias', async (t) => {
+  const p = projeto({ config: { local: { ativo: true, modelo: 'qwen3:8b' } } });
+  t.after(p.fim);
+  const criar = (conteudo) => ['escrever_arquivo', { caminho: 'src/cfop.mjs', conteudo }];
+  const { fetchFn, chamadas } = mockOllama([
+    chamar(criar('export const a = 1;\n')),
+    chamar(criar('v2'), criar('v2')), // iguais no mesmo passo contam uma vez
+    chamar(['ler_arquivo', { caminho: 'src/cte.mjs' }]), // ler no meio não zera
+    chamar(criar('v3')),
+    chamar(criar('v4')),
+  ]);
+  const r = await executarLocal({ cfg: lerConfig(p.raiz), agente: 'programador', pedido: montarPedidoLocal({ task: 'T-012', instrucao: 'Implemente' }), fetchFn });
+
+  assert.equal(r.passos, 5);
+  assert.match(r.resposta, /^FALTA: .*3x.*src\/cfop\.mjs já existe: altere com editar_arquivo/);
+  assert.equal(fs.readFileSync(path.join(p.raiz, 'src/cfop.mjs'), 'utf8'), 'export const a = 1;\n');
+  assert.equal(chamadas[2].body.messages.filter((m) => /^\[kit\]/.test(m.content)).length, 2); // toda repetição continua bloqueada
+  assert.equal(bloqueiosDe(p), 1);
+});
+
+test('local: gravação aceita zera a contagem de recusas e alvos diferentes não somam', async (t) => {
+  const p = projeto({ config: { local: { ativo: true, modelo: 'qwen3:8b' } } });
+  t.after(p.fim);
+  const fora = (caminho) => ['escrever_arquivo', { caminho, conteudo: 'x' }];
+  const { fetchFn } = mockOllama([
+    chamar(fora('src/outro.mjs')), chamar(fora('src/outro.mjs')),
+    chamar(['escrever_arquivo', { caminho: 'src/cfop.mjs', conteudo: 'export const a = 1;\n' }]),
+    chamar(fora('src/outro.mjs')), chamar(fora('src/outro.mjs')),
+    chamar(fora('src/mais.mjs')),
+    { message: { role: 'assistant', content: 'FEITO: ok' } },
+  ]);
+  const r = await executarLocal({ cfg: lerConfig(p.raiz), agente: 'programador', pedido: montarPedidoLocal({ task: 'T-012', instrucao: 'Implemente' }), fetchFn });
+  assert.match(r.resposta, /^FEITO: ok/);
+  assert.equal(bloqueiosDe(p), 2);
+});
+
+test('local: chamada ao Ollama não usa o fetch do Node (corta em 300 s); só o timeoutMs limita e leva ao fallback', async (t) => {
+  const modelos = [];
+  const srv = http.createServer(async (req, res) => {
+    let corpo = '';
+    for await (const c of req) corpo += c;
+    const { model } = JSON.parse(corpo);
+    modelos.push(model);
+    if (model === 'lento') return; // nunca responde
+    res.end(JSON.stringify({ message: { role: 'assistant', content: 'ACHADO: ação' } }));
+  });
+  await new Promise((r) => { srv.listen(0, '127.0.0.1', r); });
+  const p = projeto({ config: { local: { ativo: true, url: `http://127.0.0.1:${srv.address().port}`, modelo: 'lento', fallback: 'rapido', timeoutMs: 1000 } } });
+  const original = globalThis.fetch;
+  globalThis.fetch = () => { throw new Error('não deveria usar fetch'); };
+  t.after(() => { globalThis.fetch = original; srv.closeAllConnections(); srv.close(); p.fim(); });
+
+  const r = await executarLocal({ cfg: lerConfig(p.raiz), agente: 'leitor', pedido: montarPedidoLocal({ ler: 'src/cte.mjs', instrucao: 'Resuma' }) });
+  assert.deepEqual(modelos, ['lento', 'rapido']);
+  assert.equal(r.usouFallback, true);
+  assert.match(r.resposta, /ACHADO: ação/);
+
+  const fechada = http.createServer();
+  await new Promise((ok) => { fechada.listen(0, '127.0.0.1', ok); });
+  const { port } = fechada.address();
+  await new Promise((ok) => { fechada.close(ok); });
+  await assert.rejects(postarSemTeto(`http://127.0.0.1:${port}/`, { body: '{}' }), /ECONNREFUSED/);
 });

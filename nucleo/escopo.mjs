@@ -197,7 +197,7 @@ function escrever(ctx, perfil) {
   const manifestoTeste = (ehManifesto(rel) || ehConfigDeTeste(rel)) && !alvo.testeExplicito;
   if (perfil.escreve === 'teste' && !teste) return `${rel}: testador só escreve teste. Código é com o programador`;
   if (perfil.escreve === 'codigo' && teste && !manifestoTeste && !semTestador(task)) return `${rel}: programador não altera teste. Teste errado? Devolva: FALTA: ${rel} — <por que está errado>`;
-  if (ctx.acao === 'criar' && !pedido && fs.existsSync(abs) && fs.statSync(abs).size > 0) return `${rel} já existe: altere com Edit, não reescreva o arquivo inteiro`;
+  if (ctx.acao === 'criar' && !pedido && fs.existsSync(abs) && fs.statSync(abs).size > 0) return `${rel} já existe: altere com ${ctx.ia === 'ollama' ? 'editar_arquivo' : 'Edit'}, não reescreva o arquivo inteiro`;
   return null;
 }
 
