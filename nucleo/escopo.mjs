@@ -159,7 +159,8 @@ function conferirLeitura(ctx, perfil, rel, abs, regras, { diagnostico = false, s
   const qtd = Math.min(ctx.faixa?.qtd || total, Math.max(0, total - ini + 1));
   const janela = regras.length && regras.every((r) => r.faixa) ? juntarFaixas(regras.map((r) => r.faixa)) : null;
   const dicaFaixa = ctx.ia === 'antigravity' ? 'use StartLine e EndLine' : 'use início e quantidade de linhas';
-  if (janela && total > max && !janela.some(([a, b]) => ini >= a - 20 && ini + qtd - 1 <= b + 20)) {
+  // Arquivo que o agente leria sem estar em LER (teste pronto, manifesto) não fica mais restrito só porque o pedido citou uma faixa dele.
+  if (janela && !livre && total > max && !janela.some(([a, b]) => ini >= a - 20 && ini + qtd - 1 <= b + 20)) {
     return `${rel}: leia só ${janela.flatMap((f) => emPedacos(f, max)).join(' ou ')} (${dicaFaixa}; uma por leitura)`;
   }
   if (qtd > max) {
@@ -384,7 +385,7 @@ function rodar(ctx, perfil) {
     ? 'comando fixo do projeto entra em comandosExtras (lista ou por agente) no .kit/config.json'
     : `comando fixo do projeto para ${perfil.base} entra em comandosExtras.${perfil.base} (ou comandosExtras["*"]) no .kit/config.json`;
   const dicaSaida = perfil.shell.length ? ` ${SAIDA_LONGA}` : '';
-  return `${perfil.base} só roda, um por vez e sem juntar com outro: ${lista.join(' | ') || 'nada (nenhum comando em .kit/config.json)'}.${dicaSaida}${dicaBusca} Para ler arquivo use a ferramenta de leitura; ${dicaExtras}`;
+  return `${perfil.base} só roda, um por vez e sem juntar com outro: ${lista.join(' | ') || 'nada (nenhum comando em .kit/config.json)'}.${dicaSaida}${dicaBusca} Ler e editar arquivo é só pelas ferramentas dedicadas, mesmo que a sessão sugira o shell; ${dicaExtras}`;
 }
 
 const BLOQUEADAS = {

@@ -65,6 +65,8 @@ Depois, feche e reabra a IA.
 
 Também pode rodar direto no terminal: `node "$HOME\.kit-agentes\cli.mjs" rodar`.
 
+Com o agente local ativo, o kit liga o Ollama sozinho antes de cada lote. Se ele não ligar, ou se a IA bater no limite de uso, a fila para, avisa o motivo e não cria pendência nas tasks.
+
 **`/revisar`**: procura problema no que mudou. Não corrige nada.
 
 ```

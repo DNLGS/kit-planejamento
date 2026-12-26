@@ -8,6 +8,7 @@ import { autocorrigirKit } from './autocorrigir.mjs';
 import { barras } from './caminhos.mjs';
 import { INSTALADO, lerJson } from './config.mjs';
 import { garantirPasta } from './estado.mjs';
+import { usaLocal } from './local.mjs';
 import { disjuntor } from './melhorias.mjs';
 import { acharTask, listarTasks, sobrepoe } from './tarefas.mjs';
 
@@ -56,6 +57,15 @@ function casaAlvo(cfg, t, alvo) {
   const q = alvo.toLowerCase();
   const rel = barras(path.relative(cfg.raiz, t.arquivo)).toLowerCase();
   return t.grupo.toLowerCase().includes(q) || path.basename(t.arquivo, '.md').toLowerCase().includes(q) || rel.includes(q);
+}
+
+// Frase solta como alvo filtraria tudo e a fila acabaria "pronta" sem executar nada.
+function conferirAlvo(cfg, alvo) {
+  if (!alvo) return;
+  const todas = listarTasks(cfg, { arquivadas: true });
+  if (todas.some((t) => casaAlvo(cfg, t, alvo))) return;
+  const abertas = todas.filter((t) => !t.feita).map((t) => t.id);
+  throw new Error(`alvo "${alvo}" não casa com nenhuma task, sprint ou plano: nada foi executado. Use um só (T-012, S-1 ou nome do plano) ou deixe vazio para todas. Abertas: ${abertas.join(', ') || 'nenhuma'}`);
 }
 
 // Próximo lote executável respeitando alvo, dependências e tasks puladas por decisão crítica.
@@ -115,6 +125,7 @@ export function promptDoLote(lote, { cli, semCommits = false } = {}) {
     '- Não peça confirmação ao usuário. Decisões não críticas: escolha a melhor opção (padrão do projeto > mais simples > mais reversível), registre em DECISOES e siga.',
     '- Autonomia operacional no projeto: se um agente bater em bloqueio legítimo ou devolver `FALTA:` evidente (ex.: arquivo auxiliar como `.lpi`/`.csproj`/índice faltando em `ARQ`, contrato/referência faltando em `LER` ou `leituraLivre`, ou comando fixo documentado nas regras do projeto faltando em `comandosExtras` / `comandos` do `.kit/config.json`), corrija a task ou o `.kit/config.json` autonomamente (rode `sincronizar` se alterou agentes/modelos, revalide com `validar`) e re-delegue. Não transforme erro de config/escopo do projeto em `CRITICO:`.',
     '- Ao terminar o lote com a suíte verde, conclua as tasks e faça o commit e o `publicar` (PR, merge e pull) automaticamente, salvo se "sem commits" foi pedido.',
+    `- Ollama não ligou (${cli} local ligar falhou): não execute nada, não use a nuvem no lugar e não registre pendência. Escreva no final uma linha exata: AMBIENTE: <motivo>`,
     '- Se alguma task exigir DECISÃO CRÍTICA (ação destrutiva/irreversível, dinheiro/produção/segurança com risco de dano, ambiguidade sem desempate ou 3 rodadas reprovadas):',
     '  1) NÃO execute nem chute essa task.',
     `  2) Registre imediatamente: ${cli} pendencias registrar <T-xxx> "<o que precisa decidir>" "<sua recomendacao>"`,
@@ -175,13 +186,28 @@ export function executarSessaoCli({ ia, prompt, cwd, modelo = '', executar = spa
   throw new Error(`IA não suportada em rodar: ${ia}. Use: antigravity, claude ou opencode`);
 }
 
+// Pelo CLI porque a espera é assíncrona e o laço não é. Devolve '' (pode seguir) ou o motivo para parar.
+export function ligarLocal(cfg, { executar = spawnSync } = {}) {
+  if (!usaLocal(cfg)) return '';
+  const r = executar(process.execPath, [path.join(import.meta.dirname, '..', 'cli.mjs'), 'local', 'ligar'], { cwd: cfg.raiz, encoding: 'utf8', timeout: 90000, windowsHide: true });
+  if (r.status === 0) return '';
+  return `${r.stdout || ''}${r.stderr || ''}`.trim() || r.error?.message || 'Ollama não ligou';
+}
+
 const ERRO_PERMISSAO = /permission check failed|user denied permission/i;
+// Só no começo da linha: resposta que apenas cita a mensagem não é limite de uso.
+const LIMITE_USO = /^\W*(You['’]ve hit your\b.{0,40}\blimit\b|Claude AI usage limit reached)/i;
+const AMBIENTE = /^\W*AMBIENTE:\W*(\S.*)$/;
 
 function erroAmbienteSessao(res, { concluiuNoLote = false } = {}) {
   const texto = String(res.saida || '').trim();
   const linhas = texto.split(/\r?\n/).filter((l) => l.trim());
   const perm = linhas.find((l) => ERRO_PERMISSAO.test(l));
   if (perm) return `CLI negou permissão na sessão não-interativa: ${perm.trim().slice(0, 240)}`;
+  const limite = linhas.find((l) => LIMITE_USO.test(l));
+  if (limite) return `Limite de uso da IA atingido: ${limite.trim().slice(0, 240)}. Rode de novo depois desse horário ou com outra IA (--ia).`;
+  const ambiente = linhas.map((l) => l.match(AMBIENTE)?.[1]).find(Boolean);
+  if (ambiente) return `Ambiente: ${ambiente.trim().slice(0, 240)}`;
   if (!res.status && !texto && !concluiuNoLote) return 'CLI encerrou com código 0 e saída vazia sem executar a task.';
   return '';
 }
@@ -218,7 +244,8 @@ export function formatarResumo({ concluidas, pendencias, aguardando, commits, ro
   return linhas.join('\n');
 }
 
-export function rodarFila(cfg, { ia = '', alvo = '', modelo = '', limite = 20, semCommits = false, simular = false, semAutocorrigir = false, cli = 'kit', log = () => {}, executarSessao = executarSessaoCli, verificar = null, autocorrigir = null, sincronizarProjeto = null } = {}) {
+export function rodarFila(cfg, { ia = '', alvo = '', modelo = '', limite = 20, semCommits = false, simular = false, semAutocorrigir = false, cli = 'kit', log = () => {}, executarSessao = executarSessaoCli, verificar = null, autocorrigir = null, sincronizarProjeto = null, prepararLocal = null } = {}) {
+  conferirAlvo(cfg, alvo);
   const escolhida = detectarIa(ia);
   const pular = new Set(lerPendencias(cfg.principal).map((p) => p.id));
   const concluidas = [];
@@ -239,6 +266,7 @@ export function rodarFila(cfg, { ia = '', alvo = '', modelo = '', limite = 20, s
   }
 
   const checar = verificar ?? (executarSessao === executarSessaoCli ? verificarIa : null);
+  const ligar = prepararLocal ?? (executarSessao === executarSessaoCli ? ligarLocal : null);
   const autoCfg = cfg.autocorrigir || { ativo: true, maxTentativas: 1 };
   const maxAuto = semAutocorrigir || autoCfg.ativo === false ? 0 : Math.max(0, Number(autoCfg.maxTentativas ?? 1));
   const fnAuto = autocorrigir ?? (executarSessao === executarSessaoCli && maxAuto > 0
@@ -277,6 +305,13 @@ export function rodarFila(cfg, { ia = '', alvo = '', modelo = '', limite = 20, s
     const lote = selecionarLote(cfg, { alvo, pular });
     if (!lote.length) break;
     if (checar && !verificado) { checar(escolhida); verificado = true; }
+    // A cada lote: o Ollama pode cair no meio da fila.
+    const semLocal = ligar?.(cfg);
+    if (semLocal) {
+      interrompidoPorErro = semLocal;
+      log(`⚠️ ${semLocal}`);
+      break;
+    }
     rodadas++;
     log(`[sessão ${rodadas}/${limite} · ${escolhida}] ${lote.map((t) => t.id).join(', ')}`);
     const prompt = promptDoLote(lote, { cli, semCommits });

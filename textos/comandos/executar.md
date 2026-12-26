@@ -8,6 +8,7 @@ PROXIMAS
 ALVO: $ARGUMENTS (vazio = as próximas acima)
 
 ## ANTES
+- `{{KIT}} local ligar` (liga o Ollama se o agente local estiver ativo; senão, não faz nada). Repita antes de cada lote novo. Falhou → não execute nada, nem na nuvem: pare e mostre o motivo ao usuário. Não registre pendência.
 - Repositório com `origin` → `git pull --ff-only`. Falhou → siga: o passo 11 junta o que faltar.
 - `{{KIT}} validar <T-xxx>`. Problema → corrija com o planejador. Não execute task inválida.
 - 1 task → neste checkout, sem worktree.

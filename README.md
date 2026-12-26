@@ -109,7 +109,7 @@ O kit anota sozinho, sem gastar tokens, o que deu errado nele em qualquer projet
 
 `node ~/.kit-agentes/cli.mjs <comando>`, na pasta do projeto:
 
-- `rodar [alvo] [--ia antigravity|claude|opencode]`: executa todos os lotes em sessões novas (contexto limpo), pulando decisões críticas e resumindo só elas no fim
+- `rodar [alvo] [--ia antigravity|claude|opencode]`: executa todos os lotes em sessões novas (contexto limpo), pulando decisões críticas e resumindo só elas no fim. Para sem criar pendência se a IA bater no limite de uso ou se o Ollama (com `local.ativo`) não ligar
 - `pendencias [resolver T-012|todas]`: lista ou marca como resolvidas as decisões críticas registradas no modo autônomo
 - `conhecimento buscar "<termos>" [--todos]`, `listar`, `ler`, `converter`, `salvar`, `limpar`, `migrar`, `vault`: notas do kit no Obsidian
 - `melhorias [anotar "<texto>" | resolver <código|todas> [--normal]]`: falhas e sugestões sobre o próprio kit. `--normal` é para a trava que funcionou: pode acontecer de novo sem aviso
@@ -119,7 +119,7 @@ O kit anota sozinho, sem gastar tokens, o que deu errado nele em qualquer projet
 - `compilar`: faz o build e mostra só os erros; funciona também em pasta sem kit
 - `validar [T-012]`: confere as tasks sem usar IA
 - `modelos [filtro]`: modelos reais, preço e esforços aceitos
-- `local status | local modelo <m> [--fallback <m2>] | local <agente> [--task T-012] "<pedido>"`: delega subagente localmente no Ollama com as mesmas travas e estado do kit
+- `local status | local ligar | local modelo <m> [--fallback <m2>] | local <agente> [--task T-012] "<pedido>"`: delega subagente localmente no Ollama com as mesmas travas e estado do kit
 - `configurar opencode programar <modelo#esforço>`: troca um papel (`-` volta a herdar da sessão)
 
 Padrão da máquina para todos os projetos: `~/.kit-agentes/padrao.json`, no mesmo formato de `.kit/config.json`.

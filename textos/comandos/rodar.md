@@ -12,7 +12,10 @@ ALVO E OPÇÕES: $ARGUMENTS
 1. Confira acima se há tasks prontas (`{{KIT}} proximas`).
    - Se não houver nenhuma task pronta: informe o motivo (tudo concluído ou travado por pendência crítica) e pare.
 2. Rode o executor autônomo em lote com sessão nova por lote:
-   `{{KIT}} rodar $ARGUMENTS`
+   `{{KIT}} rodar [alvo] [opções]`
+   - Alvo: um só, e só se o usuário citou uma task (`T-012`), sprint (`S-1`) ou plano que existe em ESTADO. Frase solta não é alvo: rode sem alvo e siga o que ela pede no que couber às opções.
+   - Opções: `--ia`, `--modelo`, `--limite N`, `--sem-commits`.
+   - Agente local ligado → o comando liga o Ollama antes de cada lote. Não ligou, ou a IA bateu no limite de uso → ele para sem criar pendência: mostre o motivo e a hora de voltar, e não execute por outro caminho.
    - Cada lote roda em uma **sessão nova e isolada** (contexto 100% limpo), fazendo teste, código, revisão, verificação, fechamento, commit e, com repositório no GitHub, PR com merge e pull (salvo `sem commits`).
    - Se uma task exigir **decisão crítica**, ela é registrada em `.kit/pendencias.json`, pulada (junto com quem depender dela) e a fila continua pelas demais tasks independentes.
    - Aguarde a conclusão do comando; não execute tasks manualmente nesta sessão.

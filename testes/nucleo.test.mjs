@@ -24,7 +24,7 @@ import { vault } from '../nucleo/obsidian.mjs';
 import { montar } from '../nucleo/pacote.mjs';
 import { comandoTocaSegredo, ehSegredo, perigo, semDados } from '../nucleo/seguranca.mjs';
 import { avisoRunner, criar, integrar, pastaDe, ver } from '../nucleo/paralelo.mjs';
-import { executarSessaoCli, lerPendencias, promptDoLote, registrarPendencia, removerPendencia, rodarFila, verificarIa } from '../nucleo/rodar.mjs';
+import { executarSessaoCli, lerPendencias, ligarLocal, promptDoLote, registrarPendencia, removerPendencia, rodarFila, verificarIa } from '../nucleo/rodar.mjs';
 import { acharTask, impeditivos, lerTasks, marcarFeitas, prontas, proximoId, validar } from '../nucleo/tarefas.mjs';
 import { lerJUnit, rodarSuite } from '../nucleo/testes.mjs';
 import { projeto, TASK } from './apoio.mjs';
@@ -1787,4 +1787,85 @@ test('busca: pacote e texto do testador e do programador avisam que pasta não v
     assert.match(montar({ cfg: p.cfg, ia: 'claude', agente, task }), /não pasta, nem com glob/);
     assert.match(fs.readFileSync(`textos/agentes/${agente}.md`, 'utf8'), /^BUSCA:.*nunca a pasta.*nem com glob/m);
   }
+});
+
+test('rodar: limite de uso da IA e AMBIENTE param a fila sem pendência; resposta que só cita o limite não', (t) => {
+  const roda = (saida, status = 1) => {
+    const p = usar(t);
+    let n = 0;
+    const r = rodarFila(p.cfg, { ia: 'claude', executarSessao: () => { n++; return { status, saida }; } });
+    return { r, n, pendencias: lerPendencias(p.raiz) };
+  };
+  for (const s of ["You've hit your 5-hour limit · resets 3:30pm (America/Sao_Paulo)", 'You’ve hit your weekly limit · resets Mon 9am', 'Claude AI usage limit reached|1798312181']) {
+    for (const status of [0, 1]) {
+      const x = roda(s, status);
+      assert.equal(x.n, 1, s);
+      assert.match(x.r.interrompidoPorErro, /^Limite de uso da IA atingido: /, s);
+      assert.ok(x.r.texto.includes(s), s);
+      assert.deepEqual(x.pendencias, [], s);
+    }
+  }
+  const amb = roda('Parei antes de começar.\nAMBIENTE: Ollama não responde', 0);
+  assert.equal(amb.r.interrompidoPorErro, 'Ambiente: Ollama não responde');
+  assert.deepEqual(amb.pendencias, []);
+
+  const cita = roda('Tratei a mensagem "You\'ve hit your 5-hour limit" no código.\nVEREDITO: REPROVADO - AMBIENTE', 0);
+  assert.equal(cita.r.interrompidoPorErro, '');
+  assert.equal(cita.pendencias.length, 1);
+});
+
+test('rodar: alvo que não casa com nada avisa em vez de encerrar como pronto', (t) => {
+  const p = usar(t);
+  let n = 0;
+  const roda = (alvo, extra) => rodarFila(p.cfg, { ia: 'claude', alvo, executarSessao: () => { n++; return { status: 0, saida: 'ok' }; }, ...extra });
+  for (const extra of [{}, { simular: true }]) assert.throws(() => roda('execute tudo e me avise', extra), /não casa com nenhuma task.*nada foi executado.*T-012/);
+  assert.equal(n, 0);
+  for (const alvo of ['T-012', 'cfop', 'Sprint 1', '']) assert.match(roda(alvo, { simular: true }).texto, /próximo lote = T-012/, alvo);
+  // Alvo que existe e já terminou não é erro de digitação.
+  const f = path.join(p.raiz, 'docs/planos/cfop.md');
+  fs.writeFileSync(f, marcarFeitas(fs.readFileSync(f, 'utf8'), ['T-012']).md);
+  assert.match(roda('T-012', { simular: true }).texto, /nenhuma task pronta/);
+});
+
+test('rodar: confere o Ollama antes de cada lote e para sem pendência quando ele não liga', (t) => {
+  const mk = (id, arq) => `### ${id}: Task ${id}\n- [ ] Concluída\n- TIPO: api · DEP: nenhuma\n- ARQ: ${arq}\n`;
+  const p = usar(t, {
+    config: { limites: { paralelo: 1 }, local: { ativo: true } },
+    arquivos: { 'docs/planos/cfop.md': null, 'docs/planos/fila.md': mk('T-001', 'src/a.mjs') + mk('T-002', 'src/b.mjs') },
+  });
+  let conferiu = 0;
+  let sessoes = 0;
+  const r = rodarFila(p.cfg, {
+    ia: 'claude',
+    prepararLocal: () => (++conferiu === 1 ? '' : 'Ollama não responde'),
+    executarSessao: () => {
+      sessoes++;
+      const f = path.join(p.raiz, 'docs/planos/fila.md');
+      fs.writeFileSync(f, marcarFeitas(fs.readFileSync(f, 'utf8'), ['T-001']).md);
+      return { status: 0, saida: 'ok' };
+    },
+  });
+  assert.deepEqual([conferiu, sessoes], [2, 1]);
+  assert.equal(r.interrompidoPorErro, 'Ollama não responde');
+  assert.deepEqual(r.concluidas.map((x) => x.id), ['T-001']);
+  assert.deepEqual(lerPendencias(p.raiz), []);
+
+  let args;
+  const executar = (status) => (bin, a) => { args = a; return { status, stdout: status ? 'não ligou\n' : 'ok', stderr: '' }; };
+  assert.equal(ligarLocal(p.cfg, { executar: executar(0) }), '');
+  assert.deepEqual(args.slice(1), ['local', 'ligar']);
+  assert.equal(ligarLocal(p.cfg, { executar: executar(1) }), 'não ligou');
+  assert.equal(ligarLocal({ ...p.cfg, local: { ativo: false } }, { executar: () => { throw new Error('não deveria chamar'); } }), '');
+});
+
+test('leitura: faixa em LER não tira o acesso a teste pronto; fora dos testes ela continua valendo', (t) => {
+  const longo = Array.from({ length: 700 }, (_, i) => `// ${i + 1}`).join('\n');
+  const p = usar(t, { arquivos: { 'tests/pronto.test.mjs': longo } });
+  const task = acharTask(p.cfg, 'T-012');
+  const d = (caminho, faixa, extra) => decidir({ cfg: p.cfg, agente: 'testador', task, acao: 'ler', caminho, faixa, liberados: lerLista(`${caminho}:1-120`), ...extra });
+  assert.equal(d('tests/pronto.test.mjs', { ini: 495, qtd: 20 }), null);
+  assert.match(d('tests/pronto.test.mjs', undefined), /700 linhas\. Leia por faixa de até 300/);
+  assert.match(d('tests/pronto.test.mjs', { ini: 495, qtd: 20 }, { linhasLidas: 99999 }), /teto de/);
+  assert.match(d('src/outro-grande.mjs', { ini: 495, qtd: 20 }, { liberados: [] }), /fora do escopo/);
+  assert.match(decidir({ cfg: p.cfg, agente: 'testador', task, acao: 'ler', caminho: 'src/grande.mjs', faixa: { ini: 600, qtd: 20 } }), /leia só 400-480/);
 });

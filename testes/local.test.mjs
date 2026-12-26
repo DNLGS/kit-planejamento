@@ -6,7 +6,7 @@ import { projeto } from './apoio.mjs';
 import { lerConfig } from '../nucleo/config.mjs';
 import { lerEstado } from '../nucleo/estado.mjs';
 import { aoIniciar } from '../nucleo/eventos.mjs';
-import { definirModeloLocal, executarLocal, extrairToolCallsDoTexto, ferramentasDoPerfil, montarPedidoLocal, resolverAgenteLocal } from '../nucleo/local.mjs';
+import { definirModeloLocal, executarLocal, extrairToolCallsDoTexto, ferramentasDoPerfil, ligarOllama, montarPedidoLocal, resolverAgenteLocal } from '../nucleo/local.mjs';
 import { perfilDe } from '../nucleo/escopo.mjs';
 
 function mockOllama(respostas) {
@@ -189,4 +189,30 @@ test('local: interpreta tool call emitido como JSON no texto (estilo qwen2.5-cod
   });
   assert.equal(r.passos, 2);
   assert.match(r.resposta, /ACHADO: emitir/);
+});
+
+test('local: ligarOllama só abre se estiver parado e nesta máquina, espera responder e falha com o motivo', async () => {
+  const cfg = { local: { ativo: true, url: 'http://127.0.0.1:11434', papeis: ['ler'] } };
+  let abriu = 0;
+  const abrir = () => { abriu++; return () => ''; };
+  const responde = (...seq) => { let i = 0; return async () => ({ online: seq[Math.min(i++, seq.length - 1)] }); };
+  const op = { abrir, esperaMs: 30, intervaloMs: 1 };
+
+  assert.equal((await ligarOllama({ local: { ...cfg.local, ativo: false } }, { ...op, status: () => { throw new Error('não deveria consultar'); } })).ok, true);
+  assert.equal((await ligarOllama(cfg, { ...op, status: responde(true) })).ok, true);
+  assert.equal(abriu, 0);
+
+  const ligou = await ligarOllama(cfg, { ...op, status: responde(false, false, true) });
+  assert.deepEqual([ligou.ok, ligou.ligou, abriu], [true, true, 1]);
+
+  const mudo = await ligarOllama(cfg, { ...op, status: responde(false) });
+  assert.equal(mudo.ok, false);
+  assert.match(mudo.texto, /não respondeu/);
+  assert.match((await ligarOllama(cfg, { ...op, status: responde(false), abrir: () => () => 'comando "ollama" não encontrado no PATH' })).texto, /não encontrado no PATH/);
+
+  abriu = 0;
+  const remoto = await ligarOllama({ local: { ...cfg.local, url: 'http://192.168.0.9:11434' } }, { ...op, status: responde(false) });
+  assert.equal(remoto.ok, false);
+  assert.match(remoto.texto, /outra máquina/);
+  assert.equal(abriu, 0);
 });

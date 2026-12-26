@@ -19,7 +19,7 @@ import { custos } from './nucleo/custo.mjs';
 import { conferir, doKit } from './nucleo/despacho.mjs';
 import { atualizar, garantirPasta } from './nucleo/estado.mjs';
 import { depoisDeEditar } from './nucleo/eventos.mjs';
-import { definirModeloLocal, executarLocal, montarPedidoLocal, statusOllama } from './nucleo/local.mjs';
+import { definirModeloLocal, executarLocal, ligarOllama, montarPedidoLocal, statusOllama } from './nucleo/local.mjs';
 import { cheia, listarMelhorias, registrar, resolverMelhorias } from './nucleo/melhorias.mjs';
 import { definirVault, gravarNota, listarNotas, pastas, semFrente, vault } from './nucleo/obsidian.mjs';
 import { avisoRunner, criar, descartar, integrar, ver } from './nucleo/paralelo.mjs';
@@ -339,6 +339,12 @@ const COMANDOS = {
       if (!st.online) process.exitCode = 1;
       return;
     }
+    if (sub === 'ligar') {
+      const r = await ligarOllama(c);
+      dizer(r.texto);
+      if (!r.ok) process.exitCode = 1;
+      return;
+    }
     if (sub === 'modelo') {
       const novo = restoArgs[0];
       const fb = valorDe('fallback');
@@ -546,7 +552,7 @@ const AJUDA_CMD = {
   custo: 'uso: custo [T-012] [--todos]',
   rodar: 'uso: rodar [alvo] [--ia antigravity|claude|opencode] [--modelo <m>] [--limite N] [--sem-commits] [--simular] [--sem-autocorrigir]',
   autocorrigir: 'uso: autocorrigir [--ia antigravity|claude|opencode] [--modelo <m>] [--projeto <nome>] [--fonte <dir>]',
-  local: 'uso: local status | local modelo <m> [--fallback <m2>] [--no-projeto] | local <agente> [--task T-012] [--pasta <dir>] [--ler "<arqs>"] [--modelo <m>] [--pensar] "<instrução>"',
+  local: 'uso: local status | local ligar | local modelo <m> [--fallback <m2>] [--no-projeto] | local <agente> [--task T-012] [--pasta <dir>] [--ler "<arqs>"] [--modelo <m>] [--pensar] "<instrução>"',
   modelos: 'uso: modelos [filtro]',
   configurar: 'uso: configurar [<ia> <papel> <modelo#esforço|->]',
   especialidade: 'uso: especialidade <area> "<quando usar>"',

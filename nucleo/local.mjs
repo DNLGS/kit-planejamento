@@ -1,5 +1,5 @@
 // Executor local de subagentes via Ollama (/api/chat com tool calling), aplicando todas as travas do kit.
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -393,6 +393,39 @@ export async function statusOllama(url = 'http://127.0.0.1:11434', { fetchFn = f
   } catch (e) {
     return { online: false, url: base, erro: e.message, modelos: [], carregados: [] };
   }
+}
+
+export const usaLocal = (cfg) => Boolean(cfg?.local?.ativo && cfg.local.papeis?.length);
+
+const nestaMaquina = (url) => { try { return ['127.0.0.1', 'localhost', '[::1]'].includes(new URL(url).hostname); } catch { return false; } };
+
+// Fica no ar depois que o kit termina, como o aplicativo do Ollama faria. Devolve função que diz o erro ao abrir, se houve.
+function abrirOllama(url) {
+  let erro = '';
+  const p = spawn('ollama', ['serve'], { detached: true, stdio: 'ignore', windowsHide: true, env: { ...process.env, OLLAMA_HOST: new URL(url).host } });
+  p.on('error', (e) => { erro = e.code === 'ENOENT' ? 'comando "ollama" não encontrado no PATH' : e.message; });
+  p.unref();
+  return () => erro;
+}
+
+// Ollama parado com local.ativo mandaria tudo para a nuvem sem aviso: liga e espera responder. Não ligou → quem chamou não deve seguir.
+export async function ligarOllama(cfg, { status = statusOllama, abrir = abrirOllama, esperaMs = 45000, intervaloMs = 1000 } = {}) {
+  if (!usaLocal(cfg)) return { ok: true, texto: 'Agente local desativado: nada a ligar.' };
+  const url = String(cfg.local.url || 'http://127.0.0.1:11434');
+  const no = await status(url, { timeoutMs: 3000 });
+  if (no.online) return { ok: true, texto: `Ollama no ar (${url}).` };
+  const falhou = (motivo) => ({ ok: false, texto: `Ollama não responde em ${url} e local.ativo está ligado: ${motivo}. Inicie o Ollama e rode de novo, ou desligue local.ativo para usar só a nuvem.` });
+  if (!nestaMaquina(url)) return falhou('o endereço é de outra máquina, o kit não liga');
+  let erroAoAbrir;
+  try { erroAoAbrir = abrir(url); } catch (e) { return falhou(e.message); }
+  const fim = Date.now() + esperaMs;
+  do {
+    await new Promise((r) => { setTimeout(r, intervaloMs); });
+    if ((await status(url, { timeoutMs: 3000 })).online) return { ok: true, ligou: true, texto: `Ollama estava parado: ligado pelo kit (${url}).` };
+    const erro = erroAoAbrir?.();
+    if (erro) return falhou(erro);
+  } while (Date.now() < fim);
+  return falhou(`"ollama serve" não respondeu em ${Math.round(esperaMs / 1000)} s`);
 }
 
 async function chamarOllama({ url, modelo, messages, tools, contexto, pensar, timeoutMs, fetchFn }) {
