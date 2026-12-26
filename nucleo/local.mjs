@@ -256,6 +256,20 @@ function buscarEmCaminho(raiz, alvoAbs, padrao, max = 50) {
   return achados;
 }
 
+// Mostra o ponto do arquivo mais parecido com o trecho pedido: o modelo local costuma errar só recuo ou uma linha.
+function maisParecido(atual, antigo) {
+  const linhas = atual.split('\n');
+  const alvo = antigo.split('\n').map((l) => l.trim());
+  let melhor = { pontos: 0, i: 0 };
+  for (let i = 0; i < linhas.length; i++) {
+    const pontos = alvo.reduce((s, l, j) => s + (l.length > 3 && linhas[i + j]?.trim() === l ? 1 : 0), 0);
+    if (pontos > melhor.pontos) melhor = { pontos, i };
+  }
+  if (!melhor.pontos) return '';
+  const fim = Math.min(linhas.length, melhor.i + Math.min(alvo.length, 40));
+  return `\nTrecho mais parecido, linhas ${melhor.i + 1}-${fim} (copie daqui, com o recuo):\n${linhas.slice(melhor.i, fim).join('\n')}`;
+}
+
 function salvarMantendoCodificacao(abs, textoNovo) {
   if (fs.existsSync(abs) && ehAnsi(abs)) {
     const bytes = Buffer.from(Array.from(textoNovo, (c) => {
@@ -337,7 +351,7 @@ function executarFerramenta(ctx, nome, rawArgs) {
     const atualNorm = norm(atual);
     const antigoNorm = norm(antigo);
     const primeiro = atualNorm.indexOf(antigoNorm);
-    if (primeiro < 0) return `ERRO: trecho "antigo" não encontrado em ${caminho}. Leia o arquivo novamente e copie o trecho exato.`;
+    if (primeiro < 0) return cortar(`ERRO: trecho "antigo" não encontrado em ${caminho}. ${maisParecido(atualNorm, antigoNorm) || 'Busque um termo dele com buscar_texto, leia só a faixa achada (inicio e fim) e copie o trecho exato.'}`);
     if (atualNorm.indexOf(antigoNorm, primeiro + 1) >= 0) return `ERRO: trecho "antigo" aparece mais de uma vez em ${caminho}. Inclua mais linhas de contexto.`;
     const atualizado = atualNorm.slice(0, primeiro) + norm(novo) + atualNorm.slice(primeiro + antigoNorm.length);
     const final = cr ? atualizado.replace(/\n/g, '\r\n') : atualizado;

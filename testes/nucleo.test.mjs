@@ -23,7 +23,7 @@ import { disjuntor, listarMelhorias, registrar, resolverMelhorias } from '../nuc
 import { vault } from '../nucleo/obsidian.mjs';
 import { montar } from '../nucleo/pacote.mjs';
 import { comandoTocaSegredo, ehSegredo, perigo, semDados } from '../nucleo/seguranca.mjs';
-import { avisoRunner, criar, integrar, pastaDe, ver } from '../nucleo/paralelo.mjs';
+import { avisoRunner, criar, descartar, integrar, pastaDe, ver } from '../nucleo/paralelo.mjs';
 import { executarSessaoCli, lerPendencias, ligarLocal, promptDoLote, registrarPendencia, removerPendencia, rodarFila, verificarIa } from '../nucleo/rodar.mjs';
 import { acharTask, impeditivos, lerTasks, marcarFeitas, prontas, proximoId, validar } from '../nucleo/tarefas.mjs';
 import { lerJUnit, rodarSuite } from '../nucleo/testes.mjs';
@@ -614,6 +614,51 @@ test('paralelo: cria, reserva, integra num commit e limpa sem tocar no node_modu
   assert.equal(fs.existsSync(wt), false);
   assert.ok(fs.existsSync(path.join(p.raiz, 'node_modules/x/i.js')));
   assert.equal(g('branch', '--list', 'kit/*').trim(), '');
+});
+
+test('paralelo: em monorepo, pacote do projeto aponta para a worktree e a limpeza não toca no principal', (t) => {
+  const p = usar(t, { git: true, arquivos: {
+    '.gitignore': 'node_modules/\ndist/\n.env\n', 'node_modules/x/i.js': '1', 'node_modules/@loja/fora/i.js': '1', 'node_modules/@outro/y/i.js': '1',
+    'packages/dominio/package.json': '{"name":"@loja/dominio","exports":"./dist/index.js"}', 'packages/dominio/src/index.js': 'principal', 'packages/dominio/dist/index.js': 'compilado',
+  } });
+  const g = (...a) => execFileSync('git', ['-C', p.raiz, ...a], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
+  g('config', 'user.name', 't'); g('config', 'user.email', 't@t');
+  g('add', '.gitignore', 'packages'); g('commit', '-qm', 'ig');
+  fs.symlinkSync(path.join(p.raiz, 'packages/dominio'), path.join(p.raiz, 'node_modules/@loja/dominio'), 'junction');
+  const wt = criar(p.cfg, 'T-012');
+  t.after(() => fs.rmSync(wt, { recursive: true, force: true, maxRetries: 3 }));
+  const real = (...x) => fs.realpathSync.native(path.join(...x));
+  assert.equal(real(wt, 'node_modules/@loja/dominio'), real(wt, 'packages/dominio'));
+  assert.equal(fs.readFileSync(path.join(wt, 'node_modules/@loja/dominio/dist/index.js'), 'utf8'), 'compilado');
+  // Dependência de verdade continua vindo do principal, com ou sem escopo.
+  for (const f of ['x', '@loja/fora', '@outro/y']) assert.equal(real(wt, 'node_modules', f), real(p.raiz, 'node_modules', f));
+  fs.writeFileSync(path.join(wt, 'packages/dominio/dist/index.js'), 'da task');
+  assert.equal(fs.readFileSync(path.join(p.raiz, 'packages/dominio/dist/index.js'), 'utf8'), 'compilado');
+  assert.match(ver(p.cfg, 'T-012'), /^sem mudança/);
+  descartar(p.cfg, 'T-012');
+  assert.equal(fs.existsSync(wt), false);
+  for (const f of ['node_modules/x/i.js', 'node_modules/@loja/fora/i.js', 'node_modules/@outro/y/i.js', 'node_modules/@loja/dominio/src/index.js', 'packages/dominio/dist/index.js']) assert.ok(fs.existsSync(path.join(p.raiz, f)), f);
+});
+
+test('pacote: diz quais arquivos de ARQ já existem, só os que o perfil altera', (t) => {
+  const p = usar(t, { arquivos: { 'src/cfop.mjs': 'export const a = 1;\n', 'tests/cfop.test.mjs': '// teste\n' } });
+  const task = acharTask(p.cfg, 'T-012');
+  const pacote = (agente, ia = 'claude') => montar({ cfg: p.cfg, ia, agente, task });
+  assert.match(pacote('programador'), /JÁ EXISTE \(só edição pontual[^)]*\): src\/cfop\.mjs\n/);
+  assert.match(pacote('testador', 'ollama'), /JÁ EXISTE \(só editar_arquivo[^)]*\): tests\/cfop\.test\.mjs\n/);
+  assert.doesNotMatch(pacote('revisor'), /JÁ EXISTE/);
+  // A trava continua igual: o aviso não libera a reescrita.
+  assert.match(decidir({ cfg: p.cfg, agente: 'programador', task, acao: 'criar', caminho: 'src/cfop.mjs' }), /já existe: altere com Edit/);
+  fs.rmSync(path.join(p.raiz, 'src/cfop.mjs'));
+  assert.doesNotMatch(pacote('programador'), /JÁ EXISTE/);
+});
+
+test('leitura: recusa por tamanho no modelo local cita os parâmetros da ferramenta dele', (t) => {
+  const p = usar(t);
+  const task = acharTask(p.cfg, 'T-012');
+  const ler = (faixa) => decidir({ cfg: p.cfg, ia: 'ollama', agente: 'programador', task, acao: 'ler', caminho: 'src/grande.mjs', faixa });
+  assert.match(ler(), /leia só 400-480 \(use inicio e fim/);
+  assert.equal(ler({ ini: 400, qtd: 81 }), null);
 });
 
 test('paralelo: integrar com --forcar libera só a falta de revisão, mantendo a trava de ARQ', (t) => {

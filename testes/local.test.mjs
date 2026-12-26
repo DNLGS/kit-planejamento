@@ -285,3 +285,18 @@ test('local: chamada ao Ollama não usa o fetch do Node (corta em 300 s); só o 
   await new Promise((ok) => { fechada.close(ok); });
   await assert.rejects(postarSemTeto(`http://127.0.0.1:${port}/`, { body: '{}' }), /ECONNREFUSED/);
 });
+
+test('local: trecho "antigo" que não bate devolve o ponto mais parecido do arquivo', async (t) => {
+  const p = projeto({ config: { local: { ativo: true, modelo: 'qwen3:8b' } }, arquivos: { 'src/cfop.mjs': 'const x = 1;\nexport function f() {\n    return x;\n}\n' } });
+  t.after(p.fim);
+  const editar = (antigo) => ['editar_arquivo', { caminho: 'src/cfop.mjs', antigo, novo: 'z' }];
+  const { fetchFn, chamadas } = mockOllama([
+    chamar(editar('export function f() {\n  return x;')),
+    chamar(editar('nada disso existe')),
+    { message: { role: 'assistant', content: 'FEITO: nada' } },
+  ]);
+  await executarLocal({ cfg: lerConfig(p.raiz), agente: 'programador', pedido: montarPedidoLocal({ task: 'T-012', instrucao: 'Corrija' }), fetchFn });
+  assert.match(chamadas[1].body.messages.at(-1).content, /não encontrado[\s\S]*linhas 2-3[\s\S]*export function f\(\) \{\n {4}return x;$/);
+  assert.match(chamadas[2].body.messages.at(-1).content, /não encontrado[\s\S]*buscar_texto/);
+  assert.match(fs.readFileSync(path.join(p.raiz, 'src/cfop.mjs'), 'utf8'), /return x/); // nada foi alterado
+});

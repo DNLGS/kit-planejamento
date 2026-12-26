@@ -158,7 +158,7 @@ function conferirLeitura(ctx, perfil, rel, abs, regras, { diagnostico = false, s
   const ini = ctx.faixa?.ini || 1;
   const qtd = Math.min(ctx.faixa?.qtd || total, Math.max(0, total - ini + 1));
   const janela = regras.length && regras.every((r) => r.faixa) ? juntarFaixas(regras.map((r) => r.faixa)) : null;
-  const dicaFaixa = ctx.ia === 'antigravity' ? 'use StartLine e EndLine' : 'use início e quantidade de linhas';
+  const dicaFaixa = { antigravity: 'use StartLine e EndLine', ollama: 'use inicio e fim' }[ctx.ia] || 'use início e quantidade de linhas';
   // Arquivo que o agente leria sem estar em LER (teste pronto, manifesto) não fica mais restrito só porque o pedido citou uma faixa dele.
   if (janela && !livre && total > max && !janela.some(([a, b]) => ini >= a - 20 && ini + qtd - 1 <= b + 20)) {
     return `${rel}: leia só ${janela.flatMap((f) => emPedacos(f, max)).join(' ou ')} (${dicaFaixa}; uma por leitura)`;
@@ -166,7 +166,7 @@ function conferirLeitura(ctx, perfil, rel, abs, regras, { diagnostico = false, s
   if (qtd > max) {
     const dica = diagnostico ? 'prefira o fim do arquivo ou busque o termo' : 'use as linhas do MAPA no pacote ou busque o termo';
     const pediu = ctx.faixa ? ` (pediu ${qtd}; comece por ${ini}-${ini + max - 1})` : '';
-    return `${rel}: ${total} linhas. Leia por faixa de até ${max}${pediu}${ctx.ia === 'antigravity' ? ' (StartLine e EndLine)' : ''}; ${dica}`;
+    return `${rel}: ${total} linhas. Leia por faixa de até ${max}${pediu}${{ antigravity: ' (StartLine e EndLine)', ollama: ' (informe inicio e fim)' }[ctx.ia] || ''}; ${dica}`;
   }
   // Saídas truncadas de comando, relatórios de teste (junit.xml) e log de build não consomem o teto de leitura de código.
   if (diagnostico) return null;
@@ -175,6 +175,12 @@ function conferirLeitura(ctx, perfil, rel, abs, regras, { diagnostico = false, s
   ctx.linhas = qtd;
   return null;
 }
+
+// Arquivos de ARQ que este perfil altera e que já têm conteúdo: neles a criação é recusada.
+export const jaExistem = (perfil, task, raiz) => (['teste', 'codigo'].includes(perfil.escreve) ? task?.escrita || [] : [])
+  .filter((a) => semTestador(task) || a.teste === (perfil.escreve === 'teste'))
+  .map((a) => a.caminho)
+  .filter((f) => { const s = fs.statSync(path.resolve(raiz, f), { throwIfNoEntry: false }); return s?.isFile() && s.size > 0; });
 
 function escrever(ctx, perfil) {
   const { cfg, task } = ctx;

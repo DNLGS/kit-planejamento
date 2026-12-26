@@ -24,6 +24,59 @@ const branch = (id) => `kit/${id}`;
 // "git status" → caminhos relativos ao repositório, sem perder nome com espaço ou renomeado.
 const mudancas = (dir) => git(dir, 'status', '--porcelain', '-z', '--no-renames', '--untracked-files=all').split('\0').filter(Boolean).map((l) => l.slice(3));
 
+const ehAtalho = (f) => Boolean(fs.lstatSync(f, { throwIfNoEntry: false })?.isSymbolicLink());
+const doModules = (f) => /^node_modules(\/|$)/.test(f);
+
+// Dependência é atalho para a do checkout principal. Pacote do próprio monorepo (workspace) aponta para a cópia da worktree:
+// senão build e teste daqui usariam o código do checkout principal, sem o que a task mudou.
+// shortcut: só node_modules da raiz; o de dentro de cada pacote precisa ser instalado na worktree.
+function ligarModulos(principal, destino) {
+  const de = path.join(principal, 'node_modules');
+  const para = path.join(destino, 'node_modules');
+  if (!fs.existsSync(de) || fs.existsSync(para)) return;
+  const raiz = fs.realpathSync.native(principal);
+  // Caminho do pacote no projeto, se a entrada for atalho para uma pasta dele que também existe na worktree.
+  const workspace = (f) => {
+    if (!ehAtalho(f) || !fs.existsSync(f)) return null;
+    const rel = path.relative(raiz, fs.realpathSync.native(f));
+    if (!rel || path.isAbsolute(rel) || /^(\.\.|node_modules|\.worktrees)([\\/]|$)/.test(rel)) return null;
+    return fs.existsSync(path.join(destino, rel, 'package.json')) ? rel : null;
+  };
+  const filhos = (dir) => fs.readdirSync(dir).map((n) => path.join(dir, n)).filter((f) => fs.statSync(f, { throwIfNoEntry: false })?.isDirectory());
+  const escopo = (f) => path.basename(f).startsWith('@') && !ehAtalho(f);
+  const topo = filhos(de);
+  const pacotes = new Map(topo.flatMap((f) => (escopo(f) ? filhos(f) : [f])).flatMap((f) => { const rel = workspace(f); return rel ? [[f, rel]] : []; }));
+  if (!pacotes.size) { fs.symlinkSync(de, para, 'junction'); return; }
+
+  const ligar = (f) => fs.symlinkSync(pacotes.has(f) ? path.join(destino, pacotes.get(f)) : f, path.join(para, path.relative(de, f)), 'junction');
+  fs.mkdirSync(para);
+  for (const f of topo) {
+    const dentro = escopo(f) ? filhos(f) : [];
+    if (!dentro.some((x) => pacotes.has(x))) { ligar(f); continue; }
+    fs.mkdirSync(path.join(para, path.basename(f)));
+    dentro.forEach(ligar);
+  }
+  // Pacote que é importado já compilado (dist fora do git) quebraria até o primeiro build: começa com a compilação do principal.
+  for (const rel of new Set(pacotes.values())) {
+    const manifesto = fs.readFileSync(path.join(destino, rel, 'package.json'), 'utf8');
+    for (const saida of ['dist', 'build', 'lib', 'out']) {
+      const [origem, copia] = [principal, destino].map((r) => path.join(r, rel, saida));
+      if (new RegExp(`"(\\./)?${saida}/`).test(manifesto) && fs.existsSync(origem) && !fs.existsSync(copia)) fs.cpSync(origem, copia, { recursive: true });
+    }
+  }
+}
+
+// Solta os atalhos antes de remover a pasta: apagar com eles dentro poderia apagar o node_modules de verdade.
+function soltarModulos(nm) {
+  if (ehAtalho(nm)) { fs.unlinkSync(nm); return; }
+  if (!fs.existsSync(nm)) return;
+  for (const n of fs.readdirSync(nm)) {
+    const f = path.join(nm, n);
+    if (ehAtalho(f)) fs.unlinkSync(f);
+    else if (n.startsWith('@')) soltarModulos(f);
+  }
+}
+
 // Só neste clone, sem mexer no .gitignore do projeto.
 function ignorar(raiz) {
   const f = path.resolve(raiz, git(raiz, 'rev-parse', '--git-path', 'info/exclude'));
@@ -49,17 +102,13 @@ export function criar(cfg, id) {
   const destino = pastaDe(cfg, id);
   ignorar(cfg.principal);
   git(cfg.principal, 'worktree', 'add', '-b', branch(id), destino);
-  // Sem isso, projeto Node não roda na worktree. shortcut: só node_modules da raiz; monorepo precisa instalar na worktree.
-  const nm = path.join(cfg.principal, 'node_modules');
-  if (fs.existsSync(nm) && !fs.existsSync(path.join(destino, 'node_modules'))) fs.symlinkSync(nm, path.join(destino, 'node_modules'), 'junction');
+  ligarModulos(cfg.principal, destino); // sem isso, projeto Node não roda na worktree
   return destino;
 }
 
 function remover(cfg, id, forcar) {
   const destino = pastaDe(cfg, id);
-  const nm = path.join(destino, 'node_modules');
-  // Solta o atalho antes: remover a pasta com ele dentro poderia apagar o node_modules de verdade.
-  if (fs.lstatSync(nm, { throwIfNoEntry: false })?.isSymbolicLink()) fs.unlinkSync(nm);
+  soltarModulos(path.join(destino, 'node_modules'));
   git(cfg.principal, 'worktree', 'remove', ...(forcar ? ['--force'] : []), destino);
   git(cfg.principal, 'branch', '-D', branch(id));
 }
@@ -71,7 +120,7 @@ export function integrar(cfg, id, { forcar = '', sessao } = {}) {
   if (!t || !fs.existsSync(destino)) throw new Error(`${id}: worktree não encontrada em ${destino}`);
   const semRevisao = !direta(t) && lerEstado(cfg.principal).vereditos[id]?.revisor?.veredito !== 'APROVADO';
   if (semRevisao && !forcar) throw new Error(`${id}: falta revisão aprovada. Se o revisor já aprovou e o veredito não foi gravado, use --forcar "<motivo>"`);
-  const todas = mudancas(destino).filter((f) => f !== 'node_modules');
+  const todas = mudancas(destino).filter((f) => !doModules(f));
   const fora = todas.filter((f) => !t.escrita.some((a) => casa(a.caminho, f)));
   if (fora.length) throw new Error(`${id}: arquivo fora de ARQ: ${fora.join(', ')}. Corrija ARQ ou remova o arquivo`);
   if (todas.length) {
@@ -95,7 +144,7 @@ export function integrar(cfg, id, { forcar = '', sessao } = {}) {
 // O que mudou na worktree, para o orquestrador conferir sem sair da pasta dele.
 export function ver(cfg, id) {
   const destino = pastaDe(cfg, id);
-  const novos = mudancas(destino).filter((f) => f !== 'node_modules');
+  const novos = mudancas(destino).filter((f) => !doModules(f));
   git(destino, 'add', '--intent-to-add', '--', ...novos);
   return `${novos.join('\n') || 'sem mudança'}\n\n${git(destino, 'diff', 'HEAD', '--', ...novos)}`.slice(0, 20000);
 }

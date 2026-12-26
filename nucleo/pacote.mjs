@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { ehAnsi, TROCAS } from './ansi.mjs';
 import { buscar, carregar, formatar, pegarFila } from './aprendizados.mjs';
-import { comandosDe, emPedacos, juntarFaixas, perfilDe, tetoLeitura } from './escopo.mjs';
+import { comandosDe, emPedacos, jaExistem, juntarFaixas, perfilDe, tetoLeitura } from './escopo.mjs';
 import { barras, contarLinhas, ehTeste, lerTexto, relativo } from './caminhos.mjs';
 import { mapa, textoDoMapa } from './mapa.mjs';
 import { comandosDoPronto, direta, ehFormatadorEmMassa, proximoId, semTestador } from './tarefas.mjs';
@@ -118,7 +118,7 @@ export function montar({ cfg, ia, agente, task, worktree, liberados = [], cli, n
     }).filter(Boolean);
     if (mapas.length) partes.push(`# MAPA (linha: declaração)\n${mapas.join('\n')}`);
     const tetoLinhas = tetoLeitura(cfg, perfil, { task, liberados, raiz });
-    const dicaFaixa = ia === 'antigravity' ? 'StartLine e EndLine' : 'início e quantidade';
+    const dicaFaixa = { antigravity: 'StartLine e EndLine', ollama: 'inicio e fim' }[ia] || 'início e quantidade';
     const lista = grandes(raiz, [...(task ? [...task.leitura, ...task.escrita] : []), ...liberados], cfg.limites.linhasPorLeitura);
     fixos.push(`LEITURA: até ${cfg.limites.linhasPorLeitura} linhas por vez, mesmo com faixa (teto: ${tetoLinhas}). Arquivo maior: informe ${dicaFaixa}.${lista.length ? `\nSÓ COM FAIXA (uma por vez): ${lista.join(' · ')}` : ''}${perfil.le === 'task' && !perfil.busca ? '\nBusca: um arquivo do escopo por vez, não pasta, nem com glob.' : ''}${perfil.base === 'planejador' ? `\nBusca: ${cfg.docsDir}/ inteira; fora dela, só os arquivos de LER, um por vez, não pasta. Outro arquivo → FALTA, todos de uma vez.` : ''}`);
     const ansi = [...new Set([...(task ? [...task.leitura, ...task.escrita] : []), ...liberados].map((a) => a.caminho))].filter((f) => ehAnsi(path.resolve(raiz, f)));
@@ -128,6 +128,10 @@ export function montar({ cfg, ia, agente, task, worktree, liberados = [], cli, n
       fixos.push(`# WINDOWS-1252: ${ansi.join(' · ')}\nLer, se a ferramenta recusar ou vier acento quebrado: ${cli} ler <arquivo> <início>-<fim>${editar}`);
     }
   }
+
+  // O pedido pode dizer "reescreva", e a task marcar (novo) o que a rodada anterior já criou: sem isto o agente recria e é barrado.
+  const prontos = jaExistem(perfil, task, raiz).filter((f) => !ehAnsi(path.resolve(raiz, f)));
+  if (prontos.length) fixos.push(`JÁ EXISTE (só ${ia === 'ollama' ? 'editar_arquivo' : 'edição pontual, Write é recusado'}, mesmo que o pedido diga reescrever): ${prontos.join(' · ')}`);
 
   const escreveTudo = perfil.base === 'programador' && semTestador(task);
   if (escreveTudo) {

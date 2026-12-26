@@ -28,7 +28,9 @@ PASTA: <caminho da worktree>      só em paralelo
 LER: src/a.ts:10-60 · src/b.ts    só o que faltar na task
 <o que fazer, 1 a 5 linhas>
 ```
-Pedido manda seguir, copiar ou conferir um arquivo ("no formato da 0002") → caminho exato em `LER:`, se não estiver em ARQ/LER/PADRÃO da task. Só citado no texto, o agente não abre. Pedido manda conferir uma pasta toda → `LER: src/api/**`.
+Pedido manda seguir, copiar ou conferir um arquivo ("no formato da 0002"), ou usar função dele ("exigirId, de convite.service.ts") → caminho exato em `LER:`, se não estiver em ARQ/LER/PADRÃO da task. Só citado no texto, o agente não abre. Pedido manda conferir uma pasta toda → `LER: src/api/**`.
+Arquivo que já existe (inclusive o que um agente anterior criou) → peça "corrija", nunca "reescreva": o agente só edita.
+Agente só roda o que está em PRONTO ou na config. Formatador (prettier) fora de PRONTO → rode você, só nos arquivos de ARQ; não peça a ele.
 O kit anexa task, regras, aprendizados, mapa e comandos. Não repita no pedido.
 - **Agente local (Ollama):** quando `local.ativo` estiver ligado na config (ou o aviso `Local (Ollama ...)` aparecer no início da sessão), delegue os papéis locais (`leitor`, `verificador`, `construtor`, `escriba`, `testador`, `programador`) rodando `{{KIT}} local <agente> [--task T-012] [--pasta <worktree>] [--ler "<arqs>"] "<instrução>"`. O kit aplica todas as travas, grava estado/veredito/custo e devolve o retorno. Deixe `planejador`, `revisor` e `programador-forte` na nuvem; se o agente local falhar, travar ou reprovar 2 vezes, escale para o agente na nuvem. Ollama fora do ar não é falha do agente: rode `{{KIT}} local ligar`; não ligou → pare e avise o usuário, sem passar o trabalho para a nuvem.
 

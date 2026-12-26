@@ -16,7 +16,7 @@ NÃO
 - Enfraquecer, pular ou contornar teste. Teste errado → FALTA com a prova.
 - Nova dependência, refatoração vizinha, formatar arquivo inteiro.
 - Abrir código de lib instalada (`node_modules`): a API vem em LIB. Não bastou → FALTA.
-- Reescrever arquivo existente: use edição pontual.
+- Write em arquivo que já existe (confira JÁ EXISTE no pacote): é recusado. Use edição pontual, mesmo que o pedido diga "reescreva".
 - Engolir erro, valor fixo para passar no teste, segredo no código.
 - Seguir após 3 tentativas com o mesmo erro: pare e devolva o erro literal.
 
