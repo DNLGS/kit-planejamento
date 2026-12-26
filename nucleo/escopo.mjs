@@ -52,6 +52,17 @@ export function emPedacos([a, b], max) {
   return r;
 }
 
+// Faixas da task que se encostam ou se sobrepõem são um trecho só: 47-117 e 118-252 → 47-252. Nenhuma linha nova entra.
+export function juntarFaixas(faixas) {
+  const r = [];
+  for (const [a, b] of [...faixas].sort((x, y) => x[0] - y[0])) {
+    const ultima = r.at(-1);
+    if (ultima && a <= ultima[1] + 1) ultima[1] = Math.max(ultima[1], b);
+    else r.push([a, b]);
+  }
+  return r;
+}
+
 // Soma o tamanho real (ou faixa) de ARQ, LER e liberados ao teto da task: o escopo da própria task nunca pode faltar.
 export function tetoLeitura(cfg, perfil, { task, liberados = [], raiz } = {}) {
   if (perfil.base === 'leitor') return cfg.limites.linhasLeitor;
@@ -137,10 +148,10 @@ function conferirLeitura(ctx, perfil, rel, abs, regras, { diagnostico = false, s
   const max = cfg.limites.linhasPorLeitura;
   const ini = ctx.faixa?.ini || 1;
   const qtd = Math.min(ctx.faixa?.qtd || total, Math.max(0, total - ini + 1));
-  const janela = regras.length && regras.every((r) => r.faixa) ? regras.map((r) => r.faixa) : null;
+  const janela = regras.length && regras.every((r) => r.faixa) ? juntarFaixas(regras.map((r) => r.faixa)) : null;
   const dicaFaixa = ctx.ia === 'antigravity' ? 'use StartLine e EndLine' : 'use início e quantidade de linhas';
   if (janela && total > max && !janela.some(([a, b]) => ini >= a - 20 && ini + qtd - 1 <= b + 20)) {
-    return `${rel}: leia só ${[...new Set(janela.flatMap((f) => emPedacos(f, max)))].join(' ou ')} (${dicaFaixa}; uma por leitura)`;
+    return `${rel}: leia só ${janela.flatMap((f) => emPedacos(f, max)).join(' ou ')} (${dicaFaixa}; uma por leitura)`;
   }
   if (qtd > max) {
     const dica = diagnostico ? 'prefira o fim do arquivo ou busque o termo' : 'use as linhas do MAPA no pacote ou busque o termo';

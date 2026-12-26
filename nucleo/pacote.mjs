@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { ehAnsi, TROCAS } from './ansi.mjs';
 import { buscar, carregar, formatar, pegarFila } from './aprendizados.mjs';
-import { comandosDe, emPedacos, perfilDe, tetoLeitura } from './escopo.mjs';
+import { comandosDe, emPedacos, juntarFaixas, perfilDe, tetoLeitura } from './escopo.mjs';
 import { barras, contarLinhas, ehTeste, lerTexto, relativo } from './caminhos.mjs';
 import { mapa, textoDoMapa } from './mapa.mjs';
 import { comandosDoPronto, direta, ehFormatadorEmMassa, proximoId, semTestador } from './tarefas.mjs';
@@ -76,13 +76,13 @@ function grandes(raiz, itens, max) {
   const porArquivo = new Map();
   for (const { caminho, faixa } of itens) {
     if (/[*?]/.test(caminho)) continue;
-    const faixas = porArquivo.get(caminho) || new Set();
-    if (faixa) for (const f of emPedacos(faixa, max)) faixas.add(f);
+    const faixas = porArquivo.get(caminho) || [];
+    if (faixa) faixas.push(faixa);
     porArquivo.set(caminho, faixas);
   }
   return [...porArquivo].flatMap(([caminho, faixas]) => {
     const total = contarLinhas(path.resolve(raiz, caminho));
-    return total > max ? [`${caminho} (${total} linhas)${faixas.size ? `: ${[...faixas].join(', ')}` : ''}`] : [];
+    return total > max ? [`${caminho} (${total} linhas)${faixas.length ? `: ${juntarFaixas(faixas).flatMap((f) => emPedacos(f, max)).join(', ')}` : ''}`] : [];
   });
 }
 
@@ -137,7 +137,12 @@ export function montar({ cfg, ia, agente, task, worktree, liberados = [], cli, n
   }
   if (task && (perfil.base === 'testador' || escreveTudo)) {
     const v = testeVizinho(raiz, task);
-    if (v) partes.push(`# TESTE VIZINHO (copie o estilo): ${v.rel}\n${v.texto}`);
+    if (v) {
+      // Vizinho grande não está no MAPA nem em SÓ COM FAIXA: sem o tamanho, o testador abre inteiro e é barrado.
+      const n = contarLinhas(path.join(raiz, v.rel));
+      const tamanho = n > cfg.limites.linhasPorLeitura ? ` (${n} linhas: se precisar de mais, só com faixa)` : '';
+      partes.push(`# TESTE VIZINHO (copie o estilo): ${v.rel}${tamanho}\n${v.texto}`);
+    }
   }
 
   if (perfil.base === 'planejador') {

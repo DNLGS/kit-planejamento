@@ -1056,6 +1056,32 @@ test('leitura: faixa da task maior que o limite já vem dividida, e cada pedaço
   assert.equal(ler(700, 101), null);
 });
 
+test('leitura: faixas da task que se encostam valem como um trecho só, sem liberar linha nova', (t) => {
+  const faixas = (f) => TASK.replace('src/grande.mjs:400-480', f);
+  const p = usar(t, { arquivos: { 'docs/planos/cfop.md': faixas('src/grande.mjs:118-252 · :47-117 · :500-560') } });
+  const task = acharTask(p.cfg, 'T-012');
+  assert.match(montar({ cfg: p.cfg, ia: 'claude', agente: 'programador', task }), /SÓ COM FAIXA: src\/grande\.mjs \(900 linhas\): 47-252, 500-560\n/);
+  const ler = (ini, qtd) => decidir({ cfg: p.cfg, agente: 'programador', task, acao: 'ler', caminho: 'src/grande.mjs', faixa: { ini, qtd } });
+  assert.equal(ler(47, 206), null);
+  assert.equal(ler(118, 135), null);
+  assert.match(ler(253, 247), /leia só 47-252 ou 500-560/);
+  assert.match(ler(47, 300), /leia só 47-252 ou 500-560/);
+});
+
+test('leitura: faixas juntas maiores que o limite continuam divididas', (t) => {
+  const p = usar(t, { arquivos: { 'docs/planos/cfop.md': TASK.replace('src/grande.mjs:400-480', 'src/grande.mjs:1-200 · :201-400') } });
+  const task = acharTask(p.cfg, 'T-012');
+  const ler = (ini, qtd) => decidir({ cfg: p.cfg, agente: 'programador', task, acao: 'ler', caminho: 'src/grande.mjs', faixa: { ini, qtd } });
+  assert.match(ler(1, 400), /faixa de até 300/);
+  assert.match(ler(500, 50), /leia só 1-300 ou 301-400/);
+  assert.equal(ler(1, 300), null);
+});
+
+test('pacote: teste vizinho grande avisa o tamanho', (t) => {
+  const p = usar(t, { arquivos: { 'tests/outro.test.mjs': '// linha\n'.repeat(349) } });
+  assert.match(montar({ cfg: p.cfg, agente: 'testador', task: acharTask(p.cfg, 'T-012') }), /TESTE VIZINHO.*tests\/outro\.test\.mjs \(\d+ linhas: se precisar de mais, só com faixa\)\n/);
+});
+
 test('pacote: primeiro plano só para o Claude e só para quem roda comando', (t) => {
   const p = usar(t);
   const s = (ia, agente) => montar({ cfg: p.cfg, ia, agente, task: acharTask(p.cfg, 'T-012'), cli: 'kit' });
