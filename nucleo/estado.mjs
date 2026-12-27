@@ -54,6 +54,7 @@ function gravarAtomico(dir, alvo, conteudo) {
 
 // Um PID só diz algo na mesma máquina e no mesmo sistema (WSL e contêiner têm outra numeração).
 const AQUI = `${process.platform}/${os.hostname()}`;
+export const donoAtual = () => ({ pid: process.pid, onde: AQUI, desde: Date.now() });
 
 // Quem segura a trava: { pid, onde, desde }. null = trava sem dono escrito.
 export function donoDaTrava(arquivo) {
@@ -75,6 +76,9 @@ function morreu(dono) {
   }
 }
 
+// Agente sem fim e ainda no prazo. O local roda num processo só dele: morto no meio (tempo limite do shell), não trabalha mais.
+export const emAndamento = (a) => !a.fim && Date.now() - a.inicio < 2 * 3600e3 && !morreu(a.dono);
+
 // "há mais de 9 min" sozinho não diz quem é nem quando acaba.
 export function textoDaTrava(arquivo, velha) {
   const d = donoDaTrava(arquivo);
@@ -87,7 +91,7 @@ export function travar(arquivo, { espera = 5000, velha = 10000 } = {}) {
   const inicio = Date.now();
   for (;;) {
     try {
-      fs.writeFileSync(arquivo, JSON.stringify({ pid: process.pid, onde: AQUI, desde: Date.now() }), { flag: 'wx' });
+      fs.writeFileSync(arquivo, JSON.stringify(donoAtual()), { flag: 'wx' });
       return () => fs.rmSync(arquivo, { force: true });
     } catch (e) {
       // EPERM/EACCES: o Windows devolve isso enquanto outro processo apaga a trava.

@@ -162,9 +162,11 @@ function conferirLeitura(ctx, perfil, rel, abs, regras, { diagnostico = false, s
   const ini = ctx.faixa?.ini || 1;
   const qtd = Math.min(ctx.faixa?.qtd || total, Math.max(0, total - ini + 1));
   const janela = regras.length && regras.every((r) => r.faixa) ? juntarFaixas(regras.map((r) => r.faixa)) : null;
+  // 20 linhas de folga em cada ponta. Folgas que se encostam viram um trecho só: em duas leituras as mesmas linhas já passariam.
+  const comFolga = janela && juntarFaixas(janela.map(([a, b]) => [a - 20, b + 20]));
   const dicaFaixa = { antigravity: 'use StartLine e EndLine', ollama: 'use inicio e fim' }[ctx.ia] || 'use início e quantidade de linhas';
   // Arquivo que o agente leria sem estar em LER (teste pronto, manifesto) não fica mais restrito só porque o pedido citou uma faixa dele.
-  if (janela && !livre && total > max && !janela.some(([a, b]) => ini >= a - 20 && ini + qtd - 1 <= b + 20)) {
+  if (janela && !livre && total > max && !comFolga.some(([a, b]) => ini >= a && ini + qtd - 1 <= b)) {
     return `${rel}: leia só ${janela.flatMap((f) => emPedacos(f, max)).join(' ou ')} (${dicaFaixa}; uma por leitura)`;
   }
   if (qtd > max) {

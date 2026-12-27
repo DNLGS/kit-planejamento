@@ -19,7 +19,7 @@ export default Plugin.define({
     const { lerConfig } = await modulo("nucleo/config.mjs")
     const { preparar, vincular, encerrar } = await modulo("nucleo/despacho.mjs")
     const ev = await modulo("nucleo/eventos.mjs")
-    const { lerEstado } = await modulo("nucleo/estado.mjs")
+    const { emAndamento, lerEstado } = await modulo("nucleo/estado.mjs")
     const { registrarErro } = await modulo("nucleo/melhorias.mjs")
     const { comandoCli } = await modulo("adaptadores/gerar.mjs")
     const { doKit } = await modulo("nucleo/despacho.mjs")
@@ -122,7 +122,7 @@ export default Plugin.define({
       }
       if ((await paiDe(sessionID)) || ocupadas.has(sessionID)) return
       // Com agente trabalhando em segundo plano o teste ainda pode estar vermelho de propósito.
-      const vivos = Object.values(estado.agentes).some((a: any) => !a.fim && Date.now() - a.inicio < 2 * 3600e3)
+      const vivos = Object.values(estado.agentes).some(emAndamento)
       if (vivos) return
       ocupadas.add(sessionID)
       try {

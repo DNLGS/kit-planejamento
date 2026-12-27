@@ -9,7 +9,7 @@ import { barras, lerLista, mesmo } from './caminhos.mjs';
 import { raizPrincipal } from './config.mjs';
 import { registrarExecucao } from './custo.mjs';
 import { decidir, PERFIS, perfilDe } from './escopo.mjs';
-import { atualizar, lerEstado } from './estado.mjs';
+import { atualizar, emAndamento, lerEstado } from './estado.mjs';
 import { disjuntor, registrar } from './melhorias.mjs';
 import { vault } from './obsidian.mjs';
 import { montar } from './pacote.mjs';
@@ -88,7 +88,7 @@ function prepararPedido({ cfg, agente, prompt, ia, cli, sessao }) {
     else if (!fs.existsSync(worktree) || !mesmo(raizPrincipal(worktree), cfg.principal)) return { negar: `PASTA ${worktree}: não é worktree deste projeto` };
   }
   if (task && !worktree && ['teste', 'codigo'].includes(perfil.escreve)) {
-    const outro = Object.values(estado.agentes).find((a) => !a.fim && !a.worktree && a.task && a.task !== id && a.escreve && Date.now() - a.inicio < 2 * 3600e3);
+    const outro = Object.values(estado.agentes).find((a) => emAndamento(a) && !a.worktree && a.task && a.task !== id && a.escreve && !acharTask(cfg, a.task)?.feita);
     if (outro) return { negar: `${outro.task} ainda está em andamento neste checkout. Para rodar em paralelo crie uma worktree e informe "PASTA: <caminho>"` };
   }
 
@@ -107,7 +107,8 @@ function prepararPedido({ cfg, agente, prompt, ia, cli, sessao }) {
 }
 
 // Liga a sessão/ID do subagente ao despacho. O texto traz a marca; sem ela, só vale se houver um único despacho pendente do agente.
-export function vincular(cfg, agenteId, agente, texto) {
+// dono: processo do agente, só quando ele vive num processo próprio (local). O hook das outras IAs morre a cada evento.
+export function vincular(cfg, agenteId, agente, texto, { dono } = {}) {
   return atualizar(cfg.principal, (e) => {
     const marca = String(texto || '').match(MARCA)?.[1];
     if (e.agentes[agenteId] && (!marca || e.agentes[agenteId].id === marca)) return e.agentes[agenteId];
@@ -115,7 +116,7 @@ export function vincular(cfg, agenteId, agente, texto) {
     if (candidatos.length !== 1) return e.agentes[agenteId] || null;
     e.despachos = e.despachos.filter((d) => d !== candidatos[0]);
     for (const [k, a] of Object.entries(e.agentes)) if (Date.now() - a.inicio > DIA) delete e.agentes[k];
-    e.agentes[agenteId] = { ...candidatos[0], inicio: Date.now(), linhas: 0 };
+    e.agentes[agenteId] = { ...candidatos[0], inicio: Date.now(), linhas: 0, ...(dono && { dono }) };
     return e.agentes[agenteId];
   });
 }

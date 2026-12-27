@@ -13,6 +13,7 @@ import { INSTALADO, lerJson, PADRAO } from './config.mjs';
 import { corrigirPeloTeste, FOLGA, trechoDaFalha } from './corrigir.mjs';
 import { encerrar, preparar, vincular } from './despacho.mjs';
 import { perfilDe } from './escopo.mjs';
+import { donoAtual } from './estado.mjs';
 import { antes, depoisDeEditar } from './eventos.mjs';
 import { arquivosPorPartes, casosDeTeste, encaixar, escreverPorPartes, escreverTestesPorPartes, funcoesDe, montarBase, restantes } from './partes.mjs';
 import { procurar } from './procurar.mjs';
@@ -32,6 +33,9 @@ const MAX_RESPOSTA_PARTE = 2048;
 const MAX_RESPOSTA_CONVERSA = 4096;
 const LIMIAR_COMPACTAR = 0.78;
 const BYTE_ANSI = new Map(Array.from({ length: 256 }, (_, i) => [new TextDecoder('windows-1252').decode(Uint8Array.of(i)), i]));
+
+// "compilar" e "testar" do kit têm o próprio limite (9 min): cortar antes daria como falha um build que só é demorado.
+export const prazoDoComando = (comando) => (/cli\.mjs["']?\s+(compilar|testar)\b/.test(comando) ? 10 * 60e3 : 120e3);
 
 export function resolverAgenteLocal(nome) {
   const limpo = String(nome || '').trim().toLowerCase();
@@ -592,7 +596,7 @@ function executarFerramenta(ctx, nome, rawArgs) {
     if (bloqueio) return `[kit] ${bloqueio}`;
     // Com a variável herdada, um "node --test" dentro de outro sai com 0 mesmo falhando.
     const { NODE_TEST_CONTEXT: _, ...env } = process.env;
-    const r = spawnSync(comando, { cwd: dir, env, shell: true, encoding: 'utf8', timeout: 120000, maxBuffer: 10e6, windowsHide: true });
+    const r = spawnSync(comando, { cwd: dir, env, shell: true, encoding: 'utf8', timeout: prazoDoComando(comando), maxBuffer: 10e6, windowsHide: true });
     const saida = `${r.stdout || ''}${r.stderr ? `\n${r.stderr}` : ''}${r.error ? `\n${r.error.message}` : ''}`.trim();
     const trecho = saida.length > MAX_SAIDA_SHELL ? `… (primeiras linhas omitidas)\n${saida.slice(-MAX_SAIDA_SHELL)}` : saida;
     return `exit=${r.status ?? 1}\n${trecho || '(sem saída)'}`;
@@ -1106,7 +1110,7 @@ export async function executarLocal({
     const prep = preparar({ cfg, agente: nomeAgente, prompt: promptUsuario, ia: 'ollama', cli, sessao });
     if (prep.negar) throw new Error(`[kit] ${prep.negar}`);
     promptUsuario = prep.prompt;
-    const v = vincular(cfg, agenteId, nomeAgente, promptUsuario);
+    const v = vincular(cfg, agenteId, nomeAgente, promptUsuario, { dono: donoAtual() });
     if (v?.worktree) dirTrabalho = v.worktree;
     task = v?.task ? acharTask(cfg, v.task) : null;
   }

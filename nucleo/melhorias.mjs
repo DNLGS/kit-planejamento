@@ -58,7 +58,7 @@ export function registrarErro(cfg, ia, onde, erro) {
 
 // O mesmo problema em arquivo, task ou projeto diferente conta como um só. Sugestão é texto livre: só junta se for igual.
 const molde = (x) => (x.tipo === 'sugestao' ? x.texto.toLowerCase()
-  : x.texto.replace(/"[^"]*"/g, '"…"').replace(/\S*[\\/]\S*|[^\s:]*\.[A-Za-z]\w*/g, '…').replace(/\d+/g, 'N'));
+  : x.texto.replace(/"[^"]*"/g, '"…"').replace(/\S*[\\/]\S*|[^\s:]*\.[A-Za-z]\w*/g, '…').replace(/\d+/g, 'N').replace(/N-N(?: ou N-N)+/g, 'N-N'));
 const chaveDe = (x) => createHash('sha1').update(`${x.tipo}|${molde(x)}`).digest('hex').slice(0, 6);
 
 const lerLinhas = () => (fs.existsSync(arquivo()) ? fs.readFileSync(arquivo(), 'utf8').split('\n') : []).flatMap((linha) => {
