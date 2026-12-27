@@ -297,7 +297,6 @@ const COMANDOS = {
     const alvo = args.join(' ').replace(/\bsem\s+commits?\b/gi, '').trim();
     const r = rodarFila(c, {
       ia, alvo, modelo: valorDe('modelo'), limite: lim, semCommits, simular: op('simular'), semAutocorrigir: op('sem-autocorrigir'), cli: comandoCli(),
-      sincronizarProjeto: (raiz) => sincronizar(raiz),
       log: (m) => dizer(m),
     });
     dizer(r.texto);
@@ -318,7 +317,6 @@ const COMANDOS = {
       fonte: valorDe('fonte'),
       projeto: valorDe('projeto'),
       executarSessao: executarSessaoCli,
-      sincronizarProjeto: (raiz) => sincronizar(raiz),
       log: (m) => dizer(m),
     });
     dizer(r.motivo);
@@ -479,6 +477,8 @@ const COMANDOS = {
   },
 
   instalar() {
+    // Só vale para a máquina de verdade: com KIT_CASA (testes) a instalação é numa pasta temporária.
+    if (process.env.KIT_AUTOCORRECAO && !process.env.KIT_CASA) throw new Error('sessão de autocorreção não instala nem remove o kit: a correção espera a aprovação do usuário');
     if (op('remover')) return listar(remover({ simular: op('simular') }), op('simular'));
     const ias = valorDe('ia') ? valorDe('ia').split(',') : Object.keys(IAS);
     if (ias.some((x) => !IAS[x])) throw new Error(`--ia aceita: ${Object.keys(IAS).join(', ')}`);

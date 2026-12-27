@@ -1,7 +1,10 @@
 // Autocorreção do próprio kit: quando o disjuntor dispara ou sob demanda, abre uma sessão isolada no repositório fonte,
-// corrige defeitos/instruções reais, valida com npm test (revertendo se falhar), reinstala e sincroniza o projeto.
+// corrige defeitos/instruções reais e valida com npm test. Para numa branch: quem junta e instala é o usuário, porque a sessão
+// poderia enfraquecer uma trava e o teste dela, e o kit vale para todos os projetos da máquina.
 import { execFileSync, spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { INSTALADO, lerJson } from './config.mjs';
 import { disjuntor, listarMelhorias } from './melhorias.mjs';
@@ -31,21 +34,54 @@ function rodarNpmTest(dir) {
   return { status: r.status ?? (r.error ? 1 : 0), saida: `${r.stdout || ''}${r.stderr || ''}${r.error ? `\n${r.error.message}` : ''}` };
 }
 
-function rodarInstalar(dir) {
-  const r = spawnSync(process.execPath, [path.join(dir, 'cli.mjs'), 'instalar'], { cwd: dir, encoding: 'utf8', maxBuffer: 20e6, timeout: 120000, windowsHide: true });
-  return { status: r.status ?? (r.error ? 1 : 0), saida: `${r.stdout || ''}${r.stderr || ''}${r.error ? `\n${r.error.message}` : ''}` };
+const PREFIXO = 'kit/autocorrecao-';
+// Arquivos que decidem o que a IA pode fazer, e os testes que os provam.
+const TRAVAS = /^(nucleo\/(seguranca|escopo|eventos|despacho|publicar|paralelo|autocorrigir|config)\.mjs|adaptadores\/|testes\/)/;
+
+// Correção pronta que o usuário ainda não juntou nem descartou.
+const esperando = (repo) => git(repo, ['for-each-ref', '--no-merged', 'HEAD', '--sort=-creatordate', '--format=%(refname:short)', `refs/heads/${PREFIXO}*`]).split('\n').filter(Boolean)[0] || '';
+
+function pedirAprovacao(repo, branch) {
+  const mudou = git(repo, ['diff', '--name-only', `HEAD...${branch}`]).split('\n').filter(Boolean);
+  const travas = mudou.filter((x) => TRAVAS.test(x));
+  const motivo = [
+    `correção pronta e testada na branch ${branch}, esperando aprovação do usuário. Nada foi instalado.`,
+    `Arquivos: ${mudou.join(', ') || 'nenhum'}`,
+    ...(travas.length ? [`ATENÇÃO, MEXE NAS TRAVAS OU NOS TESTES DELAS: ${travas.join(', ')}. Leia essas mudanças antes de aprovar.`] : []),
+    `Ver:       git -C "${repo}" diff HEAD...${branch}`,
+    `Aprovar:   git -C "${repo}" merge --ff-only ${branch}`,
+    `           node "${path.join(repo, 'cli.mjs')}" instalar`,
+    '           depois, "melhorias resolver" com os códigos citados no commit',
+    `Descartar: git -C "${repo}" branch -D ${branch}`,
+    'Só o usuário aprova: IA não junta a branch nem instala por conta própria.',
+  ].join('\n');
+  return { ok: false, aguardaAprovacao: true, alterado: true, branch, motivo };
 }
 
-function reverterRepo(dir, head) {
-  try { git(dir, ['reset', '--hard', head]); } catch { /* segue */ }
-  try { git(dir, ['clean', '-fd']); } catch { /* segue */ }
+// Impressão digital do kit instalado: a sessão não pode mudá-lo por fora da branch.
+function digitalInstalado() {
+  const h = createHash('sha1');
+  const andar = (p) => {
+    const st = fs.statSync(p, { throwIfNoEntry: false });
+    if (st?.isDirectory()) for (const x of fs.readdirSync(p).sort()) andar(path.join(p, x));
+    else if (st) h.update(p).update(fs.readFileSync(p));
+  };
+  for (const p of ['cli.mjs', 'nucleo', 'textos', 'adaptadores']) andar(path.join(INSTALADO(), p));
+  return h.digest('hex');
 }
+
+// Git sem nome e e-mail recusa o commit, e a correção se perderia. Vale só para este commit, sem mudar a config do usuário.
+function identidade(dir) {
+  try { git(dir, ['var', 'GIT_COMMITTER_IDENT']); git(dir, ['var', 'GIT_AUTHOR_IDENT']); return []; } catch { return ['-c', 'user.name=kit-agentes', '-c', 'user.email=kit-agentes@localhost']; }
+}
+
+const fotoDoRepo = (repo) => [git(repo, ['rev-parse', 'HEAD']), git(repo, ['status', '--porcelain'])].join('\n');
 
 export function promptAutocorrigir({ cli, projeto = '', motivoDisjuntor = '' } = {}) {
   return [
     '/kit-melhorias',
     '',
-    'MODO AUTOCORREÇÃO DO KIT (sessão isolada no repositório kit-agentes).',
+    'MODO AUTOCORREÇÃO DO KIT (sessão isolada: cópia de trabalho temporária do repositório kit-agentes, em branch própria).',
     ...(projeto ? [`Projeto de origem: ${projeto}`] : []),
     ...(motivoDisjuntor ? [`Motivo do disparo: ${motivoDisjuntor}`] : []),
     'Execute automaticamente sem pedir confirmação:',
@@ -53,9 +89,9 @@ export function promptAutocorrigir({ cli, projeto = '', motivoDisjuntor = '' } =
     '2) Classifique rigorosamente: DEFEITO (corrigir código + adicionar teste em testes/), INSTRUÇÃO (melhorar texto/mensagem) ou NORMAL (trava que fez seu trabalho).',
     '3) REGRA DE SEGURANÇA INVIOLÁVEL: nunca enfraqueça nem remova travas de segredos (nucleo/seguranca.mjs), comandos destrutivos, isolamento de worktree ou escopo legítimo de escrita. Se o bloqueio foi de configuração específica do projeto (ex.: comandosExtras/leituraLivre), NÃO hardcode o projeto no kit.',
     '4) Rode `npm test` e só prossiga se TODOS os testes passarem.',
-    '5) Rode `node cli.mjs instalar` e `node cli.mjs doutor` (tudo OK).',
-    `6) Baixe os itens tratados: \`${cli} melhorias resolver <codigos>\` para corrigidos e \`${cli} melhorias resolver <codigos> --normal\` para travas normais.`,
-    '7) Se alterou arquivos do repositório, faça commit local (stage explícito, sem push). Se nada precisou mudar no código e apenas baixou itens NORMAL, encerre com o resumo.',
+    '5) NÃO instale o kit, não junte a branch em outra e não altere nada fora desta pasta (nem o checkout principal, nem ~/.kit-agentes): o usuário revisa e aprova.',
+    `6) Baixe só as travas normais: \`${cli} melhorias resolver <codigos> --normal\`. Item corrigido no código continua aberto até a aprovação.`,
+    '7) Se alterou arquivos, faça commit nesta branch (stage explícito, sem push), com os códigos dos itens corrigidos na mensagem. Se nada precisou mudar no código e apenas baixou itens NORMAL, encerre com o resumo.',
   ].join('\n');
 }
 
@@ -69,8 +105,6 @@ export function autocorrigirKit({
   motivoDisjuntor = '',
   executarSessao,
   testarKit = rodarNpmTest,
-  instalarKit = rodarInstalar,
-  sincronizarProjeto = null,
   log = () => {},
 } = {}) {
   const repo = localizarFonteKit(fonte);
@@ -100,55 +134,74 @@ export function autocorrigirKit({
     throw new Error('executarSessao é obrigatório para autocorrigirKit');
   }
 
-  log(`[autocorreção] abrindo sessão em ${repo} (${ia || 'padrão'})`);
-  const prompt = promptAutocorrigir({ cli, projeto: alvoProj, motivoDisjuntor });
-  const res = executarSessao({ ia, prompt, cwd: repo, modelo });
+  const pronta = esperando(repo);
+  if (pronta) return pedirAprovacao(repo, pronta);
 
-  let headDepois = headAntes;
-  let sujoDepois = '';
+  const branch = `${PREFIXO}${new Date().toISOString().replace(/\D/g, '')}`;
+  const copia = fs.mkdtempSync(path.join(os.tmpdir(), 'kit-autocorrecao-'));
+  let res;
+  let manter = false;
   try {
-    headDepois = git(repo, ['rev-parse', 'HEAD']);
-    sujoDepois = git(repo, ['status', '--porcelain']);
-  } catch (e) {
-    return { ok: false, motivo: `falha ao conferir git após autocorreção: ${e.message}` };
-  }
+    git(repo, ['worktree', 'add', '-q', '-b', branch, copia, headAntes]);
+    const fotoAntes = fotoDoRepo(repo);
+    const instaladoAntes = digitalInstalado();
+    log(`[autocorreção] abrindo sessão em ${copia}, branch ${branch} (${ia || 'padrão'})`);
+    process.env.KIT_AUTOCORRECAO = '1'; // o "instalar" recusa enquanto isto existir
+    try {
+      res = executarSessao({ ia, prompt: promptAutocorrigir({ cli, projeto: alvoProj, motivoDisjuntor }), cwd: copia, modelo });
+    } finally {
+      delete process.env.KIT_AUTOCORRECAO;
+    }
 
-  const alterouCodigo = headDepois !== headAntes || Boolean(sujoDepois);
-  if (alterouCodigo) {
-    log('[autocorreção] validando suíte do kit (npm test)...');
-    const teste = testarKit(repo);
-    if (teste.status !== 0) {
-      reverterRepo(repo, headAntes);
+    let ponta = git(copia, ['rev-parse', 'HEAD']);
+    const sobra = git(copia, ['status', '--porcelain']);
+    const alterou = ponta !== headAntes || Boolean(sobra);
+    let falhou = false;
+    if (alterou) {
+      log('[autocorreção] validando suíte do kit (npm test)...');
+      falhou = testarKit(copia).status !== 0;
+      if (!falhou) {
+        if (sobra) {
+          git(copia, ['add', '-A']);
+          git(copia, [...identidade(copia), 'commit', '-q', '-m', 'fix(kit): autocorreção, mudanças que a sessão deixou sem commit']);
+          ponta = git(copia, ['rev-parse', 'HEAD']);
+        }
+        // A sessão pode ter trocado de branch: a revisão é sempre pela branch combinada.
+        git(copia, ['checkout', '-q', '-B', branch, ponta]);
+        manter = true;
+      }
+    }
+
+    // Só avisa: desfazer poderia apagar o que o usuário fez enquanto a sessão rodava.
+    const fora = [
+      ...(fotoDoRepo(repo) !== fotoAntes ? [`checkout ${repo}`] : []),
+      ...(digitalInstalado() !== instaladoAntes ? [`kit instalado em ${INSTALADO()}`] : []),
+    ];
+    if (fora.length) {
       return {
         ok: false,
-        revertido: true,
-        motivo: 'testes do kit falharam após tentativa de autocorreção; todas as alterações no repositório do kit foram revertidas.',
+        alterado: true,
+        ...(manter && { branch }),
+        motivo: `algo mudou fora da branch durante a autocorreção: ${fora.join(' e ')}. Se não foi você, confira antes de continuar (reinstalar devolve o kit instalado ao que está no repositório).${manter ? ` A correção está na branch ${branch}.` : ''}`,
       };
     }
-    const inst = instalarKit(repo);
-    if (inst.status !== 0) {
-      return { ok: false, motivo: `kit passou nos testes, mas falhou ao reinstalar: ${String(inst.saida || '').trim().slice(0, 240)}` };
+    if (falhou) {
+      return { ok: false, revertido: true, motivo: 'testes do kit falharam após tentativa de autocorreção; a tentativa foi descartada e o repositório do kit não mudou.' };
     }
-    if (cfg?.ativo && typeof sincronizarProjeto === 'function') {
-      try { sincronizarProjeto(cfg.raiz); } catch { /* aviso no próximo início */ }
-    }
+  } finally {
+    try { fs.rmSync(copia, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); } catch { /* arquivo preso: sobra só a pasta temporária */ }
+    try { git(repo, ['worktree', 'remove', '--force', copia]); } catch { /* a pasta já saiu */ }
+    try { git(repo, ['worktree', 'prune']); } catch { /* segue */ }
+    if (!manter) { try { git(repo, ['branch', '-D', branch]); } catch { /* nem chegou a nascer */ } }
   }
+  if (manter) return pedirAprovacao(repo, branch);
 
   const aindaTravado = cfg?.ativo ? disjuntor(cfg) : null;
   if (aindaTravado) {
-    return {
-      ok: false,
-      alterado: alterouCodigo,
-      motivo: `autocorreção executou, mas o disjuntor continua ativo: ${aindaTravado.motivos.join('; ')}`,
-    };
+    return { ok: false, alterado: false, motivo: `autocorreção executou, mas o disjuntor continua ativo: ${aindaTravado.motivos.join('; ')}` };
   }
-  if (res.status && !alterouCodigo && listarMelhorias({ projeto: alvoProj }).length >= abertosAntes.length) {
+  if (res.status && listarMelhorias({ projeto: alvoProj }).length >= abertosAntes.length) {
     return { ok: false, motivo: `sessão de autocorreção falhou (código ${res.status})` };
   }
-  return {
-    ok: true,
-    alterado: alterouCodigo,
-    commit: headDepois !== headAntes ? headDepois.slice(0, 7) : '',
-    motivo: alterouCodigo ? `kit autocorrigido, testado e reinstalado${headDepois !== headAntes ? ` (${headDepois.slice(0, 7)})` : ''}.` : 'itens avaliados e disjuntor liberado.',
-  };
+  return { ok: true, alterado: false, motivo: 'itens avaliados, sem mudança no código do kit.' };
 }

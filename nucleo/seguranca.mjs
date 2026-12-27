@@ -50,25 +50,62 @@ export function semDados(cmd, { busca = false } = {}) {
 export const segredoNoComando = (cmd) => semDados(cmd).replace(/--exclude(-dir)?=("[^"\n]*"|'[^'\n]*'|[^\s;&|<>]+)/g, '').split(/[\s,;|&<>()=`]+/).find(ehSegredo);
 export const comandoTocaSegredo = (cmd) => Boolean(segredoNoComando(cmd));
 
-function rmRf(cmd) {
-  return cmd.split(/[;&|]+/).some((parte) => {
-    const m = parte.match(/(?:^|[\s"'`(/\\])rm\s+((?:-{1,2}[\w-]+\s*)+)/);
-    return Boolean(m) && /(^|\s)(-\w*r|--recursive)/i.test(m[1]) && /(^|\s)(-\w*f|--force)/.test(m[1]);
-  });
-}
+const algumaParte = (cmd, testar) => cmd.split(/[;&|\n]+/).some(testar);
+
+// As opções valem antes ou depois do caminho: "rm x -rf" apaga igual.
+const rmRf = (cmd) => algumaParte(cmd, (parte) => {
+  const resto = parte.match(/(?:^|[\s"'`(/\\!])rm(\s.*)/)?.[1];
+  return Boolean(resto) && /\s(-\w*r|--recursive)/i.test(resto) && /\s(-\w*f|--force)/.test(resto);
+});
+
+// O PowerShell aceita apelido e parâmetro abreviado: "ri x -r -fo".
+const removeItem = (cmd) => algumaParte(cmd, (parte) => {
+  const resto = parte.match(/(?:^|[\s"'`({\\])(?:Remove-Item|ri|rd|rmdir|del|erase)(\s.*)/i)?.[1];
+  return Boolean(resto) && /\s-r(e\w*)?\b/i.test(resto) && /\s-fo\w*/i.test(resto);
+});
+
+// Opções globais ficam entre "git" e o subcomando: "git -C pasta reset" é "git reset".
+const VALOR = String.raw`(?:"[^"\n]*"|'[^'\n]*'|[^\s;&|"']+)`;
+const GLOBAIS_GIT = new RegExp(String.raw`\bgit(?:\.exe)?(?:\s+(?:(?:-C|-c|--git-dir|--work-tree|--namespace|--exec-path)(?:\s+|=)${VALOR}|(?!(?:-C|-c|--git-dir|--work-tree|--namespace|--exec-path)[\s=])--?[\w-]+(?:=${VALOR})?))*(?=\s+[a-z])`, 'gi');
+
+// Volta ao commit uma pasta, um curinga ou tudo. Arquivo citado pelo nome continua livre.
+const SEM_EXTENSAO = /(^|\/)(dockerfile|makefile|license|procfile|gemfile|jenkinsfile)$/i;
+const pastaOuTudo = (p) => /[*?]|[\\/]$|^:|(^|[\\/])\.{1,2}$/.test(p);
+const descartaEmMassa = (cmd) => algumaParte(cmd, (parte) => {
+  const [, verbo, resto] = parte.replace(/\s\d?>{1,2}.*$/, '').match(/\bgit\s+(checkout|restore|switch)\s+(.*)/i) || [];
+  if (!verbo) return false;
+  const partes = resto.split(/\s+/).map((x) => x.replace(/["'`()]/g, '')).filter(Boolean);
+  const corte = partes.indexOf('--');
+  const antes = corte < 0 ? partes : partes.slice(0, corte);
+  if (verbo.toLowerCase() !== 'restore' && antes.some((x) => /^(-f|--force|--discard-changes)$/.test(x))) return true;
+  if (verbo.toLowerCase() === 'switch') return false;
+  const restaura = verbo.toLowerCase() === 'restore';
+  // Só tira do stage: o arquivo no disco não muda.
+  if (restaura && antes.some((x) => /^(--staged|-S)$/.test(x)) && !antes.some((x) => /^(--worktree|-W|-SW|-WS)$/.test(x))) return false;
+  const livres = antes.filter((x, i) => !x.startsWith('-') && !/^(-s|--source|-b|-B)$/.test(antes[i - 1] || ''));
+  const certos = [...(corte < 0 ? [] : partes.slice(corte + 1)), ...(restaura ? livres : [])];
+  // Sem "--", "git checkout nome" costuma ser branch: só vale o que com certeza é pasta.
+  return certos.some((x) => pastaOuTudo(x) || (!/\.[^\\/]+$/.test(x) && !SEM_EXTENSAO.test(x))) || livres.some(pastaOuTudo);
+});
+
+const NOME_SQL = String.raw`(?:[\w$#]+|\[[^\]\n]+\]|\\?"[^"\n]+")`;
 
 const PERIGOS = [
   [{ test: rmRf }, 'rm recursivo forçado'],
   [/\bgit\s+push\b.*\s(--force(?!-with-lease)|-f)\b/i, 'git push --force'],
-  [/\bgit\s+reset\s+--hard\b/i, 'git reset --hard'],
-  [/\bgit\s+clean\s+-\w*f/i, 'git clean -f'],
-  [/\bgit\s+(checkout|restore)\s+(--\s+)?\.(\s|$)/i, 'descartar todas as alterações locais'],
-  [/\bgit\s+branch\s+-D\b/, 'git branch -D'],
-  [/\bgit\s+add\s+(-A\b|--all\b|\.(\s|$))/, 'git add em massa; use caminhos explícitos'],
+  [/\bgit\s+push\b[^;&|\n]*\s(-\w*f\w*|--mirror\b|["']?\+[^\s+])/, 'git push --force'],
+  [/\bgit\s+reset\b[^;&|\n]*\s--hard\b/i, 'git reset --hard'],
+  [/\bgit\s+clean\b[^;&|\n]*\s(-\w*f|--force\b)/i, 'git clean -f'],
+  [{ test: descartaEmMassa }, 'descartar alterações locais em massa; cite cada arquivo'],
+  [/\bgit\s+branch\b[^;&|\n]*\s(-D\b|-df\b|-fd\b|--delete\s+(--force|-f)\b|(--force|-f)\s+(--delete|-d)\b|-d\s+(--force|-f)\b)/, 'git branch -D'],
+  [/\bgit\s+stash\s+clear\b/, 'git stash clear'],
+  [/\bgit\s+add\b[^;&|\n]*\s(-A\b|--all\b|["']?(\.[\\/]?|\*|:\/)["']?(?=[\s;&|)]|$))/, 'git add em massa; use caminhos explícitos'],
   [/\b(drop\s+(table|database|schema)|truncate\s+table)\b/i, 'DROP/TRUNCATE em banco'],
-  [/\bdelete\s+from\s+\w+\s*(;|$|")/i, 'DELETE sem WHERE'],
+  [new RegExp(String.raw`\bdelete\s+from\s+${NOME_SQL}(?:\s*\.\s*${NOME_SQL})*\s*(;|$|"|')`, 'i'), 'DELETE sem WHERE'],
   [/\bRemove-Item\b(?=.*-Recurse)(?=.*-Force)/i, 'Remove-Item -Recurse -Force'],
-  [/\b(rd|rmdir)\s+\/s\b/i, 'rmdir /s'],
+  [{ test: removeItem }, 'Remove-Item -Recurse -Force'],
+  [/\bfind\b[^;&|\n]*\s-(delete\b|(exec|execdir|ok|okdir)\s+(\S*\/)?rm\b)/, 'find que apaga em massa'],
+  [/\b(rd|rmdir)\b[^;&|\n]*\s\/s\b/i, 'rmdir /s'],
   [/\bdel\s+.*\/s\b/i, 'del /s'],
   [/\b(mkfs|format\s+[a-z]:)/i, 'formatar disco'],
   [/\bdd\s+if=/i, 'dd'],
@@ -78,7 +115,9 @@ const PERIGOS = [
 
 export function perigo(cmd) {
   const limpo = semDados(cmd, { busca: true });
-  const achou = PERIGOS.find(([re]) => re.test(limpo));
+  // Confere também o comando como veio: o valor de uma opção global (-c alias.x='!...') pode ser o próprio perigo.
+  const direto = limpo.replace(/\\\r?\n/g, ' ').replace(GLOBAIS_GIT, 'git');
+  const achou = PERIGOS.find(([re]) => re.test(limpo) || re.test(direto));
   return achou ? achou[1] : null;
 }
 
