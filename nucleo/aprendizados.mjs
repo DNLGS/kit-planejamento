@@ -2,6 +2,7 @@
 // Só o que foi aprovado volta como contexto. Fica tudo no Obsidian; no projeto só existe a fila, que é temporária.
 import fs from 'node:fs';
 import path from 'node:path';
+import { conferirAlcance } from './alcance.mjs';
 import { barras } from './caminhos.mjs';
 import { garantirPasta } from './estado.mjs';
 import { gravarNota, listarNotas, nomeProjeto, nomeSeguro, pastas, semFrente, vault } from './obsidian.mjs';
@@ -164,7 +165,7 @@ export function lerDoEscriba(texto) {
 export function anotarPendentes(cfg, novos) {
   const atuais = lerPendentes(cfg);
   const ja = new Set([...atuais, ...carregar(cfg).map((b) => b.texto)].map(tituloDe));
-  const entram = novos.filter((s) => !ja.has(tituloDe(s)) && ja.add(tituloDe(s)));
+  const entram = novos.filter((s) => !ja.has(tituloDe(s)) && ja.add(tituloDe(s))).map((s) => conferirAlcance(cfg.principal || cfg.raiz, s));
   if (entram.length) gravarPendentes(cfg, [...atuais, ...entram]);
   return entram.length;
 }
