@@ -3,6 +3,7 @@
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { registrarAtividade } from './atividade.mjs';
 import { INSTALADO, lerJson } from './config.mjs';
 import { garantirPasta, lerEstado, travar } from './estado.mjs';
 import { mascarar } from './seguranca.mjs';
@@ -51,6 +52,7 @@ export function registrar(cfg, { tipo, texto, alvo, ia = '', agente = '' }) {
 // Erro interno do kit: detalhe completo no projeto (o doutor mostra) e uma linha na caixa.
 export function registrarErro(cfg, ia, onde, erro) {
   registrar(cfg, { tipo: 'erro', ia, texto: `${onde}: ${erro?.message || erro}`, alvo: String(erro?.stack || '').split('\n').slice(1, 3).join(' ') });
+  registrarAtividade(cfg, { tipo: 'erro', ia, detalhe: `${onde}: ${erro?.message || erro}` });
   try {
     if (cfg.ativo) fs.appendFileSync(path.join(garantirPasta(cfg.principal), 'erros.log'), `${new Date().toISOString()} ${ia} ${onde} ${erro?.stack || erro}\n`);
   } catch { /* sem onde registrar */ }

@@ -209,7 +209,8 @@ function escrever(ctx, perfil) {
   const manifestoTeste = (ehManifesto(rel) || ehConfigDeTeste(rel)) && !alvo.testeExplicito;
   if (perfil.escreve === 'teste' && !teste) return `${rel}: testador só escreve teste. Código é com o programador`;
   if (perfil.escreve === 'codigo' && teste && !manifestoTeste && !semTestador(task)) return `${rel}: programador não altera teste. Teste errado? Devolva: FALTA: ${rel} — <por que está errado>`;
-  if (ctx.acao === 'criar' && !pedido && fs.existsSync(abs) && fs.statSync(abs).size > 0) return `${rel} já existe: altere com ${ctx.ia === 'ollama' ? 'editar_arquivo' : 'Edit'}, não reescreva o arquivo inteiro`;
+  const ferramentaEditar = { ollama: 'editar_arquivo', antigravity: 'edit_file' }[ctx.ia] || 'Edit';
+  if (ctx.acao === 'criar' && !pedido && fs.existsSync(abs) && fs.statSync(abs).size > 0) return `${rel} já existe: altere com ${ferramentaEditar}, não reescreva o arquivo inteiro`;
   return null;
 }
 
@@ -253,7 +254,7 @@ const normal = (c) => barras(c).replace(/(?<!:)\/{2,}/g, '/').replace(/^rtk\s+(p
 // Literais seguros de busca ('...' ou "..." sem $ nem `) permitem alternação regex (A|B) sem liberar pipe ou expansão.
 const semLiteralBusca = (s) => s.replace(/'[^'\r\n]*'|"[^"$`\r\n]*"/g, "''");
 const EH_BUSCA = /\b(grep|rg|select-string)\b/i;
-const BUSCA_SHELL = /^(git\s+grep|rg|grep|select-string)\s+/i;
+const BUSCA_SHELL = /^(git(?:\s+-C\s+(?:"[^"$`\r\n]+"|'[^'\r\n]+'|[^\s"'`$;|&<>]+))?\s+grep|rg|grep|select-string)\s+/i;
 const BUSCA_PERIGOSA = /(?:^|\s)(--pre(?:-glob)?|--no-index|--open-files-in-pager|-O)(?:=|\s|$)/i;
 const FLAG_PADRAO = /^(-e|--regexp|-Pattern)$/i;
 
@@ -263,7 +264,13 @@ function ehBuscaLivreSegura(ctx, perfil, cmd) {
   if (!BUSCA_SHELL.test(cmd) || BUSCA_PERIGOSA.test(cmd)) return false;
   if (META.test(semLiteralBusca(cmd)) || comandoTocaSegredo(cmd)) return false;
   const raiz = path.resolve(ctx.worktree || ctx.cfg.raiz);
-  const gitGrep = /^git\s+grep\s+/i.test(cmd);
+  const gitC = cmd.match(/^git\s+-C\s+("[^"$`\r\n]+"|'[^'\r\n]+'|[^\s"'`$;|&<>]+)\s+grep\s+/i);
+  if (gitC) {
+    const pasta = desaspar(gitC[1]);
+    if (/^\.\.(?:[\\/]|$)|[\\/]\.\.(?:[\\/]|$)/.test(pasta)) return false;
+    if (relativo(raiz, path.resolve(ctx.dir || raiz, pasta)) === null) return false;
+  }
+  const gitGrep = Boolean(gitC) || /^git\s+grep\s+/i.test(cmd);
   const tokens = cmd.match(/"[^"]*"|'[^']*'|\S+/g) || [];
   for (let i = 1; i < tokens.length; i++) {
     const t = tokens[i].replace(/^["']|["']$/g, '');

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Linha de comando do kit. Usada pelos comandos das IAs e por você no terminal.
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { comandoCli, especialidades } from './adaptadores/gerar.mjs';
@@ -22,6 +22,7 @@ import { depoisDeEditar } from './nucleo/eventos.mjs';
 import { ambienteDoOllama, definirModeloLocal, executarLocal, ligarOllama, modelosAusentes, montarPedidoLocal, statusOllama } from './nucleo/local.mjs';
 import { cheia, listarMelhorias, registrar, resolverMelhorias } from './nucleo/melhorias.mjs';
 import { definirVault, gravarNota, listarNotas, pastas, semFrente, vault } from './nucleo/obsidian.mjs';
+import { iniciarServidorPainel } from './nucleo/painel.mjs';
 import { avisoRunner, criar, descartar, integrar, ver } from './nucleo/paralelo.mjs';
 import { publicar } from './nucleo/publicar.mjs';
 import { detectarIa, executarSessaoCli, lerPendencias, registrarPendencia, removerPendencia, rodarFila, verificarIa } from './nucleo/rodar.mjs';
@@ -29,7 +30,7 @@ import { acharTask, impeditivos, listarTasks, prontas, validar } from './nucleo/
 import { rodarSuite } from './nucleo/testes.mjs';
 
 const [cmd = 'ajuda', ...resto] = process.argv.slice(2);
-const COM_VALOR = new Set(['--forcar', '--ia', '--modelo', '--limite', '--fonte', '--projeto', '--task', '--pasta', '--ler', '--fallback', '--max-passos']);
+const COM_VALOR = new Set(['--forcar', '--ia', '--modelo', '--limite', '--minutos', '--fonte', '--projeto', '--task', '--pasta', '--ler', '--fallback', '--max-passos', '--porta']);
 const OPCOES = {
   concluir: ['--forcar'],
   rodadas: ['--zerar'],
@@ -40,6 +41,7 @@ const OPCOES = {
   rodar: ['--ia', '--modelo', '--limite', '--minutos', '--sem-commits', '--simular', '--sem-autocorrigir'],
   autocorrigir: ['--ia', '--modelo', '--projeto', '--fonte'],
   local: ['--task', '--pasta', '--ler', '--modelo', '--fallback', '--pensar', '--max-passos', '--no-projeto'],
+  painel: ['--porta', '--abrir'],
   sincronizar: ['--simular'],
   migrar: ['--simular'],
   instalar: ['--remover', '--ia', '--simular'],
@@ -546,6 +548,29 @@ const COMANDOS = {
     if (ruim) process.exitCode = 1;
   },
 
+  async painel() {
+    const porta = valorDe('porta') ? Number(valorDe('porta')) : 4789;
+    if (!Number.isInteger(porta) || porta < 0 || porta > 65535) throw new Error('--porta deve ser um número entre 0 e 65535');
+    const p = await iniciarServidorPainel({ porta, raiz: process.cwd() });
+    dizer(`Painel ao vivo em ${p.url} (Ctrl+C para encerrar)`);
+    dizer('Streaming do modelo local (Ollama) ativado enquanto o painel estiver aberto. Zero tokens extras.');
+    if (op('abrir')) {
+      try {
+        const [bin, cmdArgs] = process.platform === 'win32'
+          ? ['cmd', ['/c', 'start', '', p.url]]
+          : process.platform === 'darwin'
+            ? ['open', [p.url]]
+            : ['xdg-open', [p.url]];
+        spawn(bin, cmdArgs, { detached: true, stdio: 'ignore', windowsHide: true }).unref();
+      } catch { /* sem navegador padrão */ }
+    }
+    await new Promise((ok) => {
+      const sair = () => { void p.fechar().then(ok); };
+      process.once('SIGINT', sair);
+      process.once('SIGTERM', sair);
+    });
+  },
+
   ajuda: () => dizer(`comandos: ${Object.keys(COMANDOS).filter((x) => x !== 'ajuda').join(' · ')}`),
 };
 
@@ -570,6 +595,7 @@ const AJUDA_CMD = {
   rodar: 'uso: rodar [alvo] [--ia antigravity|claude|opencode] [--modelo <m>] [--limite N] [--minutos N] [--sem-commits] [--simular] [--sem-autocorrigir]',
   autocorrigir: 'uso: autocorrigir [--ia antigravity|claude|opencode] [--modelo <m>] [--projeto <nome>] [--fonte <dir>]',
   local: 'uso: local status | local ligar | local modelo <m> [--fallback <m2>] [--no-projeto] | local <agente> [--task T-012] [--pasta <dir>] [--ler "<arqs>"] [--modelo <m>] [--pensar] "<instrução>"',
+  painel: 'uso: painel [--porta 4789] [--abrir]',
   modelos: 'uso: modelos [filtro]',
   configurar: 'uso: configurar [<ia> <papel> <modelo#esforço|->]',
   especialidade: 'uso: especialidade <area> "<quando usar>"',

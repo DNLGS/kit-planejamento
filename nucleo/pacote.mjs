@@ -102,7 +102,9 @@ export function montar({ cfg, ia, agente, task, worktree, liberados = [], cli, n
   // partes encolhem no teto; fixos nunca são cortados: sem eles o agente adivinha comando e formato.
   const partes = [];
   const fixos = [];
-  if (worktree) partes.push(`PASTA: ${worktree}\nTrabalhe só nela, com caminhos absolutos. Comandos: cd "${worktree}" && <comando>`);
+  // PowerShell 5.1 (Antigravity no Windows) não aceita "&&": usa Set-Location com ";".
+  const mudarPasta = (p) => (ia === 'antigravity' ? `Set-Location "${p}"; <comando>` : `cd "${p}" && <comando>`);
+  if (worktree) partes.push(`PASTA: ${worktree}\nTrabalhe só nela, com caminhos absolutos. Comandos: ${mudarPasta(worktree)}`);
 
   let idxTask = -1;
   if (task && perfil.base !== 'escriba') {
@@ -140,7 +142,8 @@ export function montar({ cfg, ia, agente, task, worktree, liberados = [], cli, n
 
   // O pedido pode dizer "reescreva", e a task marcar (novo) o que a rodada anterior já criou: sem isto o agente recria e é barrado.
   const prontos = jaExistem(perfil, task, raiz).filter((f) => !ehAnsi(path.resolve(raiz, f)));
-  if (prontos.length) fixos.push(`JÁ EXISTE (só ${ia === 'ollama' ? 'editar_arquivo' : 'edição pontual, Write é recusado'}, mesmo que o pedido diga reescrever): ${prontos.join(' · ')}`);
+  const dicaEditar = { ollama: 'editar_arquivo', antigravity: 'edit_file, write_file é recusado' }[ia] || 'edição pontual, Write é recusado';
+  if (prontos.length) fixos.push(`JÁ EXISTE (só ${dicaEditar}, mesmo que o pedido diga reescrever): ${prontos.join(' · ')}`);
 
   const escreveTudo = perfil.base === 'programador' && semTestador(task);
   if (escreveTudo) {
@@ -180,7 +183,8 @@ export function montar({ cfg, ia, agente, task, worktree, liberados = [], cli, n
   const comandos = Object.entries(comandosDe(perfil, { cfg, task, cli, agente })).map(([k, c]) => `${k}: ${c}`);
   const comandosDaTask = comandos.length;
   if (perfil.busca || perfil.le === 'projeto') {
-    comandos.push('busca: git grep -n "<termo>" (ou rg / Select-String simples, sem ;, |, $ ou subexpressões)');
+    const exemploBusca = worktree ? `git -C "${worktree}" grep -n "<termo>"` : 'git grep -n "<termo>"';
+    comandos.push(`busca: ${exemploBusca} (ou rg / Select-String simples, sem ;, |, $ ou subexpressões)`);
   }
   if (perfil.suite && cli && cfg.comandos.test) comandos.push(`"suíte" já roda ${cfg.comandos.test}: não rode à parte, mesmo que o pedido ou PRONTO cite.`);
   // O comando do Delphi é montado pelo kit e não aparece em PRONTO: não precisa do aviso.
@@ -199,7 +203,7 @@ export function montar({ cfg, ia, agente, task, worktree, liberados = [], cli, n
   // A sessão pode estar numa subpasta, e o comando é relativo à raiz.
   // Com worktree aberta, o ambiente do agente pode anunciar a dela como pasta de trabalho.
   const outraPasta = fs.existsSync(path.join(raiz, '.worktrees')) ? ' (vale esta pasta, mesmo que o ambiente mostre uma worktree)' : '';
-  const onde = worktree ? '' : `Rode na raiz: cd "${raiz}" && <comando>${outraPasta}\n`;
+  const onde = worktree ? '' : `Rode na raiz: ${mudarPasta(raiz)}${outraPasta}\n`;
   if (comandos.length) fixos.push(`# COMANDOS PERMITIDOS (só estes, um por vez; nunca leia/edite por shell)\n${onde}${comandos.join('\n')}`);
   if (['teste', 'codigo'].includes(perfil.escreve)) fixos.push('CÓPIA DE SEGURANÇA: não crie .bak nem copie arquivo (git e "trocar" já guardam).');
 

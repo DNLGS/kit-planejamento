@@ -5,8 +5,12 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { arquivar } from '../nucleo/arquivo.mjs';
+import { compilar } from '../nucleo/build.mjs';
+import { lerConfig } from '../nucleo/config.mjs';
 import { decidir } from '../nucleo/escopo.mjs';
+import { lerEstado } from '../nucleo/estado.mjs';
 import { antes } from '../nucleo/eventos.mjs';
+import { executarLocal, montarPedidoLocal } from '../nucleo/local.mjs';
 import { montar } from '../nucleo/pacote.mjs';
 import { comandoTocaSegredo } from '../nucleo/seguranca.mjs';
 import { acharTask } from '../nucleo/tarefas.mjs';
@@ -83,4 +87,62 @@ test('segredo: propriedade em código continua barrada, e a mensagem diz como es
     assert.match(shell(c), /arquivo de segredo/, c);
     assert.doesNotMatch(shell(c), /propriedade/, c);
   }
+});
+
+test('revisor em worktree: aceita git -C <worktree> grep, barra fora dela e pacote do Antigravity usa PowerShell', (t) => {
+  const p = usar(t, { arquivos: { '.worktrees/T-012/src/cfop.mjs': 'export const a = 1;\n' } });
+  const worktree = path.join(p.raiz, '.worktrees/T-012');
+  const task = acharTask(p.cfg, 'T-012');
+  const d = (comando) => decidir({ cfg: p.cfg, ia: 'antigravity', agente: 'revisor', task, worktree, acao: 'shell', comando });
+
+  assert.equal(d(`git -C "${worktree}" grep -n "abrirA1"`), null);
+  assert.equal(d(`git -C "${path.join(worktree, 'src')}" grep -n "abrirA1"`), null);
+  // Fora da worktree (checkout principal ou outra pasta) continua bloqueado.
+  assert.ok(d(`git -C "${p.raiz}" grep -n "abrirA1"`));
+  assert.ok(d(`git -C "${worktree}/.." grep -n "abrirA1"`));
+  assert.ok(d(`git -C "${worktree}" grep -n "abrirA1"; rm -rf .`));
+
+  const pacAgy = montar({ cfg: p.cfg, ia: 'antigravity', agente: 'revisor', task, worktree, cli: 'kit' });
+  assert.match(pacAgy, /Set-Location ".*T-012"; <comando>/);
+  assert.match(pacAgy, /busca: git -C ".*T-012" grep -n "<termo>"/);
+  assert.doesNotMatch(pacAgy, /cd ".*T-012" &&/);
+});
+
+test('construtor local: roda compilar direto sem chamar o Ollama e grava build e veredito', async (t) => {
+  const p = usar(t, { config: { local: { ativo: true, modelo: 'qwen2.5-coder:14b' }, comandos: { build: 'node -e "console.log(\'  App -> dist/App.dll\')"' } } });
+  const cfg = lerConfig(p.raiz);
+  let chamouModelo = 0;
+  const r = await executarLocal({
+    cfg,
+    agente: 'construtor',
+    pedido: montarPedidoLocal({ task: 'T-012', instrucao: 'Compile o projeto' }),
+    fetchFn: async () => { chamouModelo++; throw new Error('não deveria chamar o Ollama'); },
+  });
+  assert.equal(chamouModelo, 0);
+  assert.equal(r.passos, 0);
+  assert.match(r.resposta, /BUILD: PASSOU/);
+  assert.match(r.resposta, /GERADO: dist\/App\.dll/);
+  assert.match(r.resposta, /VEREDITO: APROVADO/);
+  const estado = lerEstado(cfg.principal);
+  assert.equal(estado.build?.status, 'PASSOU');
+  assert.equal(estado.vereditos['T-012']?.construtor?.veredito, 'APROVADO');
+});
+
+test('build: extrai caminho do artefato gerado da saída de MSBuild/FPC', (t) => {
+  const p = usar(t, { config: { comandos: { build: 'node -e "console.log(\'  Api -> C:/proj/bin/Debug/net8.0/Api.dll\')"' } } });
+  const r = compilar(lerConfig(p.raiz));
+  assert.equal(r.status, 'PASSOU');
+  assert.match(r.texto, /Gerado: C:\/proj\/bin\/Debug\/net8\.0\/Api\.dll/);
+
+  const p2 = usar(t, { config: { comandos: { build: 'node -e "console.log(\'Linking dist/emissor.exe\')"' } } });
+  const r2 = compilar(lerConfig(p2.raiz));
+  assert.equal(r2.status, 'PASSOU');
+  assert.match(r2.texto, /Gerado: .*emissor\.exe/);
+});
+
+test('antigravity: recusa de arquivo existente e pacote citam edit_file', (t) => {
+  const p = usar(t, { arquivos: { 'src/cfop.mjs': 'export const x = 1;\n' } });
+  const task = acharTask(p.cfg, 'T-012');
+  assert.match(decidir({ cfg: p.cfg, ia: 'antigravity', agente: 'programador', task, acao: 'criar', caminho: 'src/cfop.mjs' }), /altere com edit_file/);
+  assert.match(montar({ cfg: p.cfg, ia: 'antigravity', agente: 'programador', task, cli: 'kit' }), /JÁ EXISTE \(só edit_file, write_file é recusado/);
 });

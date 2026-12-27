@@ -7,6 +7,8 @@ import https from 'node:https';
 import path from 'node:path';
 import { especialidades, lerMd, PAPEL_AGENTE } from '../adaptadores/gerar.mjs';
 import { ehAnsi, gravarTrocas, lerFaixa, prepararTrocas, separarTrocas } from './ansi.mjs';
+import { painelAtivo, registrarAtividade } from './atividade.mjs';
+import { compilar } from './build.mjs';
 import { barras, ehTeste, lerTexto, relativo, textoDe } from './caminhos.mjs';
 import { acharTs, checar, consertarImports, textoDosErros } from './checar.mjs';
 import { INSTALADO, lerJson, PADRAO } from './config.mjs';
@@ -709,14 +711,54 @@ export async function ligarOllama(cfg, { status = statusOllama, abrir = abrirOll
 }
 
 // O fetch do Node desiste após 300 s sem cabeçalho ou sem dados, e modelo em offload demora mais que isso: aqui só vale o signal (timeoutMs).
-export function postarSemTeto(url, { method = 'POST', headers = {}, body = '', signal } = {}) {
+// Quando onLinha é informado (painel ao vivo), lê o NDJSON linha a linha e monta exatamente o mesmo objeto final que stream:false.
+export function postarSemTeto(url, { method = 'POST', headers = {}, body = '', signal, onLinha = null } = {}) {
   return new Promise((ok, falha) => {
     const req = (url.startsWith('https:') ? https : http).request(url, { method, headers: { ...headers, 'content-length': Buffer.byteLength(body) }, signal }, async (res) => {
       try {
+        const sucesso = res.statusCode >= 200 && res.statusCode < 300;
+        if (onLinha && sucesso) {
+          let sobra = '';
+          let ultimo = {};
+          let role = 'assistant';
+          let content = '';
+          let thinking = '';
+          const toolCalls = [];
+          const processarLinha = (l) => {
+            const limpa = l.trim();
+            if (!limpa) return;
+            let pedaco;
+            try { pedaco = JSON.parse(limpa); } catch { return; }
+            ultimo = pedaco;
+            const m = pedaco.message || {};
+            if (m.role) role = m.role;
+            if (typeof m.content === 'string' && m.content) content += m.content;
+            if (typeof m.thinking === 'string' && m.thinking) thinking += m.thinking;
+            if (Array.isArray(m.tool_calls) && m.tool_calls.length) toolCalls.push(...m.tool_calls);
+            try { onLinha(pedaco); } catch { /* observar não pode derrubar a leitura */ }
+          };
+          for await (const buf of res) {
+            sobra += buf.toString('utf8');
+            const linhas = sobra.split('\n');
+            sobra = linhas.pop();
+            for (const l of linhas) processarLinha(l);
+          }
+          if (sobra.trim()) processarLinha(sobra);
+          const final = {
+            ...ultimo,
+            message: {
+              role,
+              content,
+              ...(thinking ? { thinking } : {}),
+              ...(toolCalls.length ? { tool_calls: toolCalls } : {}),
+            },
+          };
+          return ok({ ok: true, status: res.statusCode, text: async () => JSON.stringify(final), json: async () => final });
+        }
         const partes = [];
         for await (const p of res) partes.push(p);
         const texto = Buffer.concat(partes).toString('utf8');
-        ok({ ok: res.statusCode >= 200 && res.statusCode < 300, status: res.statusCode, text: async () => texto, json: async () => JSON.parse(texto) });
+        ok({ ok: sucesso, status: res.statusCode, text: async () => texto, json: async () => JSON.parse(texto) });
       } catch (e) { falha(e); }
     });
     req.on('error', falha);
@@ -727,13 +769,14 @@ export function postarSemTeto(url, { method = 'POST', headers = {}, body = '', s
 // repeat_penalty padrão do Ollama (1.1) corrompe sintaxe e JSON; min_p limpa tokens ruins quando a temperatura sobe.
 const OPCOES_CODIGO = { temperature: 0.1, top_p: 0.9, min_p: 0.05, repeat_penalty: 1.02 };
 
-async function chamarOllama({ url, modelo, messages, tools, contexto, pensar, timeoutMs, fetchFn, opcoes = {}, formato, manter }) {
+async function chamarOllama({ url, modelo, messages, tools, contexto, pensar, timeoutMs, fetchFn, opcoes = {}, formato, manter, onStream = null }) {
   const base = String(url || 'http://127.0.0.1:11434').replace(/\/+$/, '');
   const comPrefill = messages.at(-1)?.role === 'assistant';
+  const usarStream = Boolean(onStream) && (fetchFn === postarSemTeto || Boolean(fetchFn?.suportaStream));
   const corpo = {
     model: modelo,
     messages,
-    stream: false,
+    stream: usarStream,
     // Sem isto o Ollama corta o começo da conversa em silêncio (a task e as regras) e o modelo responde sem saber o que foi pedido.
     truncate: false,
     shift: false,
@@ -751,6 +794,13 @@ async function chamarOllama({ url, modelo, messages, tools, contexto, pensar, ti
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify(corpo),
     signal: AbortSignal.timeout(timeoutMs),
+    ...(usarStream && {
+      onLinha: (pedaco) => {
+        const m = pedaco?.message;
+        if (m?.thinking) onStream({ canal: 'pensamento', trecho: m.thinking });
+        if (m?.content) onStream({ canal: 'texto', trecho: m.content });
+      },
+    }),
   });
   if (!res.ok) {
     const txt = await res.text().catch(() => '');
@@ -803,25 +853,68 @@ export function montarPedidoLocal({ task = '', pasta = '', ler = '', instrucao =
   return [...cab, String(instrucao || '').trim()].filter(Boolean).join('\n');
 }
 
+// Agrupa tokens do Ollama a cada ~160 ms antes de gravar no stream do painel: zero impacto na velocidade do modelo.
+function emissorStream(ex) {
+  let canalAtual = '';
+  let buf = '';
+  let ultimoEnvio = 0;
+  const soltar = () => {
+    if (!buf) return;
+    registrarAtividade(ex.cfg, {
+      tipo: 'stream', ia: 'ollama', agente: ex.nomeAgente, agenteId: ex.ctx.agenteId, task: ex.task?.id || '',
+      extra: { modelo: ex.modeloAtivo, canal: canalAtual || 'texto', trecho: buf, passo: ex.passos + ex.passosDasPartes, modo: ex.modo },
+    });
+    buf = '';
+    ultimoEnvio = Date.now();
+  };
+  return {
+    onStream: ({ canal, trecho }) => {
+      if (!trecho) return;
+      if (canalAtual && canalAtual !== canal) soltar();
+      canalAtual = canal;
+      buf += trecho;
+      if (buf.length >= 320 || Date.now() - ultimoEnvio >= 160) soltar();
+    },
+    fim: soltar,
+  };
+}
+
 async function enviar(ex, messages, { comTools = false, opcoes, formato } = {}) {
   const { url, localCfg, contexto, fallback, log } = ex;
   const opcoesConfig = localCfg.opcoes && typeof localCfg.opcoes === 'object' ? localCfg.opcoes : {};
   const mescladas = { ...opcoesConfig, ...opcoes };
-  const chamar = () => chamarOllama({ url, modelo: ex.modeloAtivo, messages, tools: comTools ? ex.tools : undefined, contexto, pensar: ex.pensar, timeoutMs: ex.timeoutMs, fetchFn: ex.fetchFn, opcoes: mescladas, formato, manter: localCfg.manterCarregado });
+  const ativo = painelAtivo();
+  const stream = ativo ? emissorStream(ex) : null;
+  const chamar = () => chamarOllama({ url, modelo: ex.modeloAtivo, messages, tools: comTools ? ex.tools : undefined, contexto, pensar: ex.pensar, timeoutMs: ex.timeoutMs, fetchFn: ex.fetchFn, opcoes: mescladas, formato, manter: localCfg.manterCarregado, onStream: stream?.onStream });
   let res;
   try {
     res = await chamar();
   } catch (e) {
+    stream?.fim();
     if (ex.usouFallback || !fallback || !podeTrocarParaFallback(e)) throw e;
     log(`[local] ${ex.modeloAtivo} falhou (${e.message}); trocando para fallback ${fallback}...`);
     ex.modeloAtivo = fallback;
     ex.usouFallback = true;
     res = await chamar();
+  } finally {
+    stream?.fim();
   }
   ex.evalTokens += Number(res.eval_count || 0);
   ex.evalNs += Number(res.eval_duration || 0);
   ex.ultimoPromptTokens = Number(res.prompt_eval_count || 0);
   if (ex.ultimoPromptTokens > ex.picoContexto) ex.picoContexto = ex.ultimoPromptTokens;
+  const passoAtual = ex.passos + ex.passosDasPartes;
+  const evalDur = Number(res.eval_duration || 0);
+  const evalTok = Number(res.eval_count || 0);
+  registrarAtividade(ex.cfg, {
+    tipo: 'passo', ia: 'ollama', agente: ex.nomeAgente, agenteId: ex.ctx.agenteId, task: ex.task?.id || '',
+    detalhe: `${ex.modeloAtivo} · passo ${passoAtual}${ex.ultimoPromptTokens ? ` · ${ex.ultimoPromptTokens}/${contexto} tok` : ''}`,
+    extra: {
+      modelo: ex.modeloAtivo, passo: passoAtual, limitePassos: ex.limitePassos,
+      promptTokens: ex.ultimoPromptTokens, contexto, modo: ex.modo, evalTokens: evalTok,
+      tokPorSeg: evalDur > 0 ? +(evalTok / (evalDur / 1e9)).toFixed(1) : null,
+    },
+  });
   return res;
 }
 
@@ -1033,11 +1126,37 @@ const peloMapa = (ex) => procurar({
   },
 }).catch((e) => { if (e.formato) return `FALTA: ${e.message}`; throw e; });
 
-// Escolhe o caminho (edição pronta, por partes, mapa ou conversa) e devolve a resposta do agente.
+// Construtor local não precisa do modelo para rodar "compilar": executa direto em ~1s, grava estado e devolve VEREDITO.
+function construirDireto(ex) {
+  ex.modo = 'direto';
+  const r = compilar({ ...ex.cfg, raiz: ex.dirTrabalho }, { sessao: ex.sessao || ex.ctx.agenteId });
+  ex.log(`[local] construtor: compilar direto (${r.status})`);
+  const linhas = [`BUILD: ${r.status}`];
+  const gerado = r.texto.match(/^Gerado:\s*(.+)$/m)?.[1]?.trim();
+  if (gerado) linhas.push(`GERADO: ${gerado}`);
+  const log = r.texto.match(/^Log inteiro:\s*(.+)$/m)?.[1]?.trim();
+  if (r.status === 'PASSOU') {
+    linhas.push('VEREDITO: APROVADO');
+    return linhas.join('\n');
+  }
+  const ambiente = ['SEM COMANDO', 'OCUPADO'].includes(r.status)
+    || /n.o .+ reconhecido|is not recognized|command not found|ENOENT|usado por outro processo|being used by another process/i.test(r.texto);
+  const erros = r.texto.match(/## Erros\n([\s\S]*?)(?=\n## |$)/)?.[1]?.trim();
+  if (erros) linhas.push(`ERROS:\n${erros}`);
+  else if (r.texto.trim()) linhas.push(r.texto.trim().slice(0, 1500));
+  if (log && r.status === 'FALHOU') linhas.push(`LOG: ${log}`);
+  linhas.push(`VEREDITO: REPROVADO${ambiente ? ' - AMBIENTE' : ''}`);
+  return linhas.join('\n');
+}
+
+// Escolhe o caminho (construtor direto, edição pronta, por partes, mapa ou conversa) e devolve a resposta do agente.
 async function responder(ex, prontas, promptUsuario) {
   const { task, perfil, localCfg, instrucao } = ex;
   let resposta = '';
   let recado = '';
+  if (perfil.base === 'construtor') {
+    return construirDireto(ex);
+  }
   if (prontas.length) {
     try {
       const feito = aplicarProntas(ex.ctx, prontas);
@@ -1117,6 +1236,13 @@ export async function executarLocal({
 
   const tools = ferramentasDoPerfil(perfil);
   const inicio = Date.now();
+  const registrarLog = (msg) => {
+    log(msg);
+    registrarAtividade(cfg, {
+      tipo: 'etapa', ia: 'ollama', agente: nomeAgente, agenteId, task: task?.id || '',
+      detalhe: String(msg || ''), extra: { modelo: ex.modeloAtivo, modo: ex.modo },
+    });
+  };
   // Tudo que as etapas compartilham. Da linha em branco em diante, muda durante a execução.
   const ex = {
     cfg,
@@ -1124,6 +1250,7 @@ export async function executarLocal({
     nomeAgente,
     perfil,
     task,
+    sessao,
     instrucao,
     pedidoLivre: separado.resto,
     dirTrabalho,
@@ -1135,7 +1262,7 @@ export async function executarLocal({
     pensar: typeof pensar === 'boolean' ? pensar : Boolean(localCfg.pensar),
     fallback,
     fetchFn,
-    log,
+    log: registrarLog,
     tools,
     nomesTools: new Set(tools.map((t) => t.function.name)),
     corrige: Boolean(task) && perfil.base === 'programador' && localCfg.corrigirPeloTeste !== false,
