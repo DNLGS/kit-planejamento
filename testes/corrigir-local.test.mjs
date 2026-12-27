@@ -1,11 +1,12 @@
 // O que o kit devolve ao modelo local quando ele inventa um nome ou quando o código compila e reprova no teste.
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import test from 'node:test';
 import { checar, consertarImports } from '../nucleo/checar.mjs';
-import { quantasFalhas, simplificacaoSuspeita, trechoDaFalha } from '../nucleo/corrigir.mjs';
+import { falhasDaSaida, quantasFalhas, simplificacaoSuspeita, trechoDaFalha } from '../nucleo/corrigir.mjs';
 import { executarLocal, montarPedidoLocal } from '../nucleo/local.mjs';
 import { exemploQueCabe } from '../nucleo/partes.mjs';
 import { acharTypeScript, arquivosDoTs, mockOllama, projeto, TASK } from './apoio.mjs';
@@ -195,6 +196,21 @@ test('teste reprovado: Ollama que cai no meio da correção não deixa a versão
   ]);
   assert.match(r.resposta, /1 falha\(s\) → 1 falha\(s\), em 1 volta\(s\) \(interrompida: .*conexão caiu/);
   assert.match(codigo(p), /return v;/);
+});
+
+test('teste reprovado: saída TAP (Node 22 sem terminal) separa cada falha e ignora o que passou', (t) => {
+  const p = projeto({ arquivos: { 'tests/tap.test.mjs': "import assert from 'node:assert/strict';\nimport test, { describe } from 'node:test';\ntest('passa', () => {});\ntest('primeira', () => { assert.equal(1, 2); });\ntest('passa também', () => {});\ndescribe('grupo', () => {\n  test('segunda', () => { assert.equal('a', 'b'); });\n  test('passa dentro', () => {});\n});\n" } });
+  t.after(p.fim);
+  const env = { ...process.env };
+  delete env.NODE_TEST_CONTEXT;
+  delete env.NODE_OPTIONS;
+  const { stdout } = spawnSync(process.execPath, ['--test', '--test-reporter=tap', 'tests/tap.test.mjs'], { cwd: p.raiz, env, encoding: 'utf8', windowsHide: true });
+  assert.equal(quantasFalhas(stdout), 2);
+  const falhas = falhasDaSaida(stdout);
+  assert.equal(falhas.length, 2, falhas.join('\n=====\n'));
+  assert.match(falhas[0], /not ok \d+ - primeira[\s\S]*tap\.test\.mjs:4/);
+  assert.match(falhas[1], /not ok \d+ - segunda[\s\S]*tap\.test\.mjs:7/);
+  assert.doesNotMatch(falhas.join('\n'), /passa|grupo/);
 });
 
 test('teste reprovado: falha que não é da task não prende o kit; a volta seguinte olha a próxima', op, async (t) => {
