@@ -9,6 +9,8 @@ import { mascarar } from './seguranca.mjs';
 
 const CHEIO = 1024 * 1024;
 const RESOLVIDO = 'resolvido';
+// Bloqueio repetido só indica agente preso se for em pouco tempo; espalhado em dias é a trava trabalhando.
+const RECENTE = 2 * 3600e3;
 const ORDEM = ['erro', 'sugestao', 'sem veredito', 'bloqueio'];
 const arquivo = () => path.join(INSTALADO(), 'melhorias.jsonl');
 // Senha como opção (-P x, --password x, -pas x). -p sozinho só é senha em alguns programas: "claude -p" e "mkdir -p" não.
@@ -64,18 +66,22 @@ const lerLinhas = () => (fs.existsSync(arquivo()) ? fs.readFileSync(arquivo(), '
 });
 
 // Um grupo por problema, com o caso mais recente de exemplo. voltou = data em que tinha sido dado como corrigido.
+// normal = já avaliado como trava que funcionou. recentes = quantas vezes nas últimas horas.
 export function listarMelhorias({ projeto = '' } = {}) {
   const grupos = new Map();
   const linhas = lerLinhas();
-  const corrigido = new Map(linhas.filter((x) => x.tipo === RESOLVIDO).map((x) => [x.chave, x.quando]));
+  const marcas = new Map(linhas.filter((x) => x.tipo === RESOLVIDO).map((x) => [x.chave, x]));
   for (const { linha, projeto: proj, ...x } of linhas.filter((l) => l.tipo !== RESOLVIDO && (!projeto || l.projeto === projeto))) {
-    const g = grupos.get(x.chave) || { vezes: 0, projetos: [] };
-    grupos.set(x.chave, { ...x, voltou: corrigido.get(x.chave), vezes: g.vezes + 1, projetos: [...new Set([...g.projetos, proj])] });
+    const g = grupos.get(x.chave) || { vezes: 0, recentes: 0, projetos: [] };
+    const marca = marcas.get(x.chave);
+    const recentes = g.recentes + (Date.now() - Date.parse(x.quando) < RECENTE ? 1 : 0);
+    grupos.set(x.chave, { ...x, voltou: marca && !marca.normal ? marca.quando : undefined, normal: Boolean(marca?.normal), recentes, vezes: g.vezes + 1, projetos: [...new Set([...g.projetos, proj])] });
   }
   return [...grupos.values()].sort((a, b) => Boolean(b.voltou) - Boolean(a.voltou) || ORDEM.indexOf(a.tipo) - ORDEM.indexOf(b.tipo) || b.vezes - a.vezes);
 }
 
 // Disjuntor: interrompe a execução quando o kit acumula erros, bloqueios repetidos, atritos ou reprocessos.
+// Bloqueio é a trava funcionando: só conta se já foi dado como defeito e voltou, ou se o mesmo se repete em pouco tempo (agente preso).
 // Devolve null (saudável) ou { motivos, texto } mandando corrigir o kit antes de continuar.
 export function disjuntor(cfg, { taskId = null, estado = null } = {}) {
   const lim = cfg?.disjuntor;
@@ -87,11 +93,12 @@ export function disjuntor(cfg, { taskId = null, estado = null } = {}) {
   const erros = grupos.filter((g) => g.tipo === 'erro').reduce((s, g) => s + g.vezes, 0);
   if (lim.erros > 0 && erros >= lim.erros) motivos.push(`${erros} erro(s) interno(s) do kit`);
 
-  const bloqRep = grupos.find((g) => g.tipo === 'bloqueio' && lim.bloqueiosRepetidos > 0 && g.vezes >= lim.bloqueiosRepetidos);
-  if (bloqRep) motivos.push(`bloqueio repetido ${bloqRep.vezes}x [${bloqRep.chave}]`);
+  const bloqRep = grupos.find((g) => g.tipo === 'bloqueio' && !g.normal && lim.bloqueiosRepetidos > 0 && g.recentes >= lim.bloqueiosRepetidos);
+  if (bloqRep) motivos.push(`bloqueio repetido ${bloqRep.recentes}x em ${RECENTE / 3600e3} h [${bloqRep.chave}]`);
 
-  const totalAtritos = grupos.reduce((s, g) => s + g.vezes, 0);
-  if (lim.atritos > 0 && totalAtritos >= lim.atritos) motivos.push(`${totalAtritos} atritos abertos do kit (${grupos.length} tipos)`);
+  const atritos = grupos.filter((g) => g.tipo !== 'bloqueio' || g.voltou);
+  const totalAtritos = atritos.reduce((s, g) => s + g.vezes, 0);
+  if (lim.atritos > 0 && totalAtritos >= lim.atritos) motivos.push(`${totalAtritos} atritos abertos do kit (${atritos.length} tipos)`);
 
   if (lim.reprocessos > 0) {
     const repMapa = (estado || lerEstado(cfg.principal)).reprocessos || {};
@@ -108,7 +115,7 @@ export function disjuntor(cfg, { taskId = null, estado = null } = {}) {
   return { motivos, texto };
 }
 
-// Tira da caixa o que já foi tratado e lembra a data, para avisar se voltar. normal = trava que funcionou: pode voltar sem aviso.
+// Tira da caixa o que já foi tratado e lembra a data, para avisar se voltar. normal = trava que funcionou: pode voltar sem aviso, e não conta no disjuntor.
 export function resolverMelhorias(chaves, { normal = false } = {}) {
   const soltar = travar(`${arquivo()}.lock`, { espera: 1000 });
   if (!soltar) throw new Error('caixa de melhorias ocupada por outra sessão; tente de novo');
@@ -118,7 +125,7 @@ export function resolverMelhorias(chaves, { normal = false } = {}) {
     const sai = chaves === 'todas' ? abertas : new Set(chaves);
     const falta = [...sai].filter((k) => !abertas.has(k));
     if (falta.length) throw new Error(`não está na lista: ${falta.join(', ')}`);
-    const marcas = normal ? [] : [...sai].map((chave) => JSON.stringify({ quando: new Date().toISOString(), tipo: RESOLVIDO, chave }));
+    const marcas = [...sai].map((chave) => JSON.stringify({ quando: new Date().toISOString(), tipo: RESOLVIDO, chave, ...(normal && { normal: true }) }));
     if (sai.size) fs.writeFileSync(arquivo(), [...todas.filter((x) => !sai.has(x.chave)).map((x) => x.linha), ...marcas].map((l) => `${l}\n`).join(''));
     return sai.size;
   } finally {

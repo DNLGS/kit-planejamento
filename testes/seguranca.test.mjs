@@ -1,7 +1,7 @@
 import './apoio.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { comandoTocaSegredo, perigo } from '../nucleo/seguranca.mjs';
+import { comandoTocaSegredo, perigo, segredosNoTexto } from '../nucleo/seguranca.mjs';
 
 const barra = (lista) => { for (const c of lista) assert.ok(perigo(c), `deveria barrar: ${c}`); };
 const passa = (lista) => { for (const c of lista) assert.equal(perigo(c), null, `deveria passar: ${c}`); };
@@ -90,4 +90,15 @@ test('perigo: script que só cita o comando passa; o que pode executá-lo contin
 test('perigo: DELETE sem WHERE com esquema, colchete ou aspas', () => {
   barra(['DELETE FROM a.b;', 'delete from [dbo].[cliente];', 'psql -c "delete from clientes"', "psql -c 'delete from a.b'"]);
   passa(['DELETE FROM a.b WHERE id = 1;', 'delete from x\nwhere id = 1;', 'delete from [dbo].[cliente] where id = 1;']);
+});
+
+test('segredosNoTexto: reconhece chave e token pelo formato, sem confundir com código', () => {
+  // Montados aqui para o próprio repositório não parecer ter segredo.
+  const c = 'q7Rk2Zp9Lw4Xc8Vb3Nm6Tj5Hy1Gd0FsUa8KeWo3';
+  const pem = `-----BEGIN RSA PRIVATE ${'KEY-----'}`;
+  for (const [tipo, texto] of [
+    ['chave privada', `${pem}\n${c}${c}\n`], ['chave privada', `const k = "${pem}\\n${c}${c}"`], ['token do GitHub', `gh${'o_'}${c}`], ['chave da AWS', `AKIA${'Q7RK2ZP9LW4XC8VB'}`],
+    ['chave de API de IA', `sk-${'ant-'}${c}${c}`], ['chave do Stripe', `sk_${'live_'}${c}`], ['token do Slack', `xoxb-${c}`],
+  ]) assert.deepEqual(segredosNoTexto(texto), [tipo], tipo);
+  for (const texto of [pem, 'sk-learn e task-force', 'const xoxb = 1', `sk_${'test_'}${c}`, 'process.env.GITHUB_TOKEN', `"integrity": "sha512-${c}${c}=="`]) assert.deepEqual(segredosNoTexto(texto), [], texto);
 });

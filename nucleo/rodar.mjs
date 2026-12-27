@@ -6,6 +6,7 @@ import path from 'node:path';
 import { faltasDe } from './andamento.mjs';
 import { autocorrigirKit } from './autocorrigir.mjs';
 import { barras } from './caminhos.mjs';
+import { executarComLimite } from './comlimite.mjs';
 import { INSTALADO, lerJson } from './config.mjs';
 import { garantirPasta } from './estado.mjs';
 import { usaLocal } from './local.mjs';
@@ -154,7 +155,7 @@ export function verificarIa(ia, { executar = spawnSync } = {}) {
   }
 }
 
-export function executarSessaoCli({ ia, prompt, cwd, modelo = '', executar = spawnSync }) {
+export function executarSessaoCli({ ia, prompt, cwd, modelo = '', minutos = 0, executar = executarComLimite }) {
   const env = { ...process.env };
   delete env.CLAUDECODE;
   delete env.CLAUDE_CODE_ENTRYPOINT;
@@ -164,12 +165,12 @@ export function executarSessaoCli({ ia, prompt, cwd, modelo = '', executar = spa
 
   if (ia === 'antigravity') {
     const args = ['-p', prompt, '--mode', 'auto', '--dangerously-skip-permissions', ...(modelo ? ['--model', modelo] : [])];
-    const r = executar('agy', args, { cwd, env, encoding: 'utf8', maxBuffer: 20e6, windowsHide: true });
+    const r = executar('agy', args, { minutos, cwd, env, encoding: 'utf8', maxBuffer: 20e6, windowsHide: true });
     return { status: r.status ?? (r.error ? 1 : 0), saida: `${r.stdout || ''}${r.stderr || ''}${r.error ? `\n${r.error.message}` : ''}` };
   }
   if (ia === 'claude') {
     const args = ['-p', '--permission-mode', 'auto', ...(modelo ? ['--model', modelo] : [])];
-    const r = executar('claude', args, { cwd, env, input: prompt, shell: win, encoding: 'utf8', maxBuffer: 20e6, windowsHide: true });
+    const r = executar('claude', args, { minutos, cwd, env, input: prompt, shell: win, encoding: 'utf8', maxBuffer: 20e6, windowsHide: true });
     return { status: r.status ?? (r.error ? 1 : 0), saida: `${r.stdout || ''}${r.stderr || ''}${r.error ? `\n${r.error.message}` : ''}` };
   }
   if (ia === 'opencode') {
@@ -177,7 +178,7 @@ export function executarSessaoCli({ ia, prompt, cwd, modelo = '', executar = spa
     fs.writeFileSync(tmp, prompt);
     try {
       const args = ['run', '--agent', 'orquestrador', '--auto', ...(modelo ? ['--model', modelo] : []), '--file', tmp, 'Siga exatamente as instrucoes do arquivo anexado.'];
-      const r = executar('opencode', args, { cwd, env, shell: win, encoding: 'utf8', maxBuffer: 20e6, windowsHide: true });
+      const r = executar('opencode', args, { minutos, cwd, env, shell: win, encoding: 'utf8', maxBuffer: 20e6, windowsHide: true });
       return { status: r.status ?? (r.error ? 1 : 0), saida: `${r.stdout || ''}${r.stderr || ''}${r.error ? `\n${r.error.message}` : ''}` };
     } finally {
       try { fs.rmSync(tmp, { force: true }); } catch { /* ok */ }
@@ -244,7 +245,7 @@ export function formatarResumo({ concluidas, pendencias, aguardando, commits, ro
   return linhas.join('\n');
 }
 
-export function rodarFila(cfg, { ia = '', alvo = '', modelo = '', limite = 20, semCommits = false, simular = false, semAutocorrigir = false, cli = 'kit', log = () => {}, executarSessao = executarSessaoCli, verificar = null, autocorrigir = null, prepararLocal = null } = {}) {
+export function rodarFila(cfg, { ia = '', alvo = '', modelo = '', limite = 20, minutos = cfg.limites.minutosPorSessao, semCommits = false, simular = false, semAutocorrigir = false, cli = 'kit', log = () => {}, executarSessao = executarSessaoCli, verificar = null, autocorrigir = null, prepararLocal = null } = {}) {
   conferirAlvo(cfg, alvo);
   const escolhida = detectarIa(ia);
   const pular = new Set(lerPendencias(cfg.principal).map((p) => p.id));
@@ -270,7 +271,7 @@ export function rodarFila(cfg, { ia = '', alvo = '', modelo = '', limite = 20, s
   const autoCfg = cfg.autocorrigir || { ativo: true, maxTentativas: 1 };
   const maxAuto = semAutocorrigir || autoCfg.ativo === false ? 0 : Math.max(0, Number(autoCfg.maxTentativas ?? 1));
   const fnAuto = autocorrigir ?? (executarSessao === executarSessaoCli && maxAuto > 0
-    ? (motivo) => autocorrigirKit({ cfg, ia: escolhida, modelo, cli, motivoDisjuntor: motivo, executarSessao, log })
+    ? (motivo) => autocorrigirKit({ cfg, ia: escolhida, modelo, cli, motivoDisjuntor: motivo, executarSessao: (o) => executarSessao({ ...o, minutos }), log })
     : null);
   let tentativasAuto = 0;
   let verificado = false;
@@ -315,7 +316,7 @@ export function rodarFila(cfg, { ia = '', alvo = '', modelo = '', limite = 20, s
     rodadas++;
     log(`[sessão ${rodadas}/${limite} · ${escolhida}] ${lote.map((t) => t.id).join(', ')}`);
     const prompt = promptDoLote(lote, { cli, semCommits });
-    const res = executarSessao({ ia: escolhida, prompt, cwd: cfg.raiz, modelo });
+    const res = executarSessao({ ia: escolhida, prompt, cwd: cfg.raiz, modelo, minutos });
 
     for (const c of colherCriticos(res.saida)) {
       const t = acharTask(cfg, c.id);

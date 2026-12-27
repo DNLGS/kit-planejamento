@@ -14,7 +14,7 @@ ALVO E OPÇÕES: $ARGUMENTS
 2. Rode o executor autônomo em lote com sessão nova por lote:
    `{{KIT}} rodar [alvo] [opções]`
    - Alvo: um só, e só se o usuário citou uma task (`T-012`), sprint (`S-1`) ou plano que existe em ESTADO. Frase solta não é alvo: rode sem alvo e siga o que ela pede no que couber às opções.
-   - Opções: `--ia`, `--modelo`, `--limite N`, `--sem-commits`.
+   - Opções: `--ia`, `--modelo`, `--limite N`, `--minutos N` (tempo máximo de cada sessão; padrão 180), `--sem-commits`.
    - Agente local ligado → o comando liga o Ollama antes de cada lote. Não ligou, ou a IA bateu no limite de uso → ele para sem criar pendência: mostre o motivo e a hora de voltar, e não execute por outro caminho.
    - Cada lote roda em uma **sessão nova e isolada** (contexto 100% limpo), fazendo teste, código, revisão, verificação, fechamento, commit e, com repositório no GitHub, PR com merge e pull (salvo `sem commits`).
    - Disjuntor do kit disparou → o comando tenta corrigir o kit numa branch e para a fila. Mostre ao usuário a branch e os comandos de aprovação; não junte nem instale por ele.

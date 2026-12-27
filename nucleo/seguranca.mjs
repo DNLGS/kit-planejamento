@@ -157,6 +157,25 @@ export function perigo(cmd) {
   return achou ? achou[1] : null;
 }
 
+// Só formatos inconfundíveis: senha comum em texto não dá para reconhecer sem barrar código legítimo.
+const CONTEUDO_SECRETO = [
+  ['chave privada', /-----BEGIN [A-Z ]*PRIVATE KEY-----(?:\\[nr]|[\s"'+,`])*(?:[\w-]+: [^\n]*\s+)*[A-Za-z0-9+/=]{40,}/g],
+  ['token do GitHub', /\b(?:gh[pousr]_[A-Za-z0-9]{36,}|github_pat_\w{50,})/g],
+  ['token do GitLab', /\bglpat-[\w-]{20,}/g],
+  ['chave da AWS', /\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/g],
+  ['chave do Google', /\bAIza[\w-]{35}/g],
+  ['token do Slack', /\bxox[abprs]-[\w-]{20,}/g],
+  ['chave do Stripe', /\b[sr]k_live_[A-Za-z0-9]{20,}/g],
+  ['chave de API de IA', /\bsk-(?:ant-|proj-)?[\w-]{40,}/g],
+  ['token do npm', /\bnpm_[A-Za-z0-9]{36}\b/g],
+];
+const DE_MENTIRA = /example|exemplo|(.)\1{7,}|12345678|abcdefgh/i;
+
+// Tipos de segredo escritos no texto, sem o valor.
+export const segredosNoTexto = (texto) => CONTEUDO_SECRETO
+  .filter(([, re]) => [...String(texto).matchAll(re)].some(([achado]) => !DE_MENTIRA.test(achado)))
+  .map(([tipo]) => tipo);
+
 export const mascarar = (texto) => String(texto)
   .replace(/\b(bearer\s+)[\w.~+/=-]{8,}/gi, '$1[REDACTED]')
   .replace(/(:\/\/[^\s:/@]+:)[^\s@/]+@/g, '$1[REDACTED]@')

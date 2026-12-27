@@ -37,7 +37,7 @@ const OPCOES = {
   conhecimento: ['--todos', '--projeto', '--fonte', '--geral', '--atualizar'],
   melhorias: ['--normal'],
   custo: ['--todos'],
-  rodar: ['--ia', '--modelo', '--limite', '--sem-commits', '--simular', '--sem-autocorrigir'],
+  rodar: ['--ia', '--modelo', '--limite', '--minutos', '--sem-commits', '--simular', '--sem-autocorrigir'],
   autocorrigir: ['--ia', '--modelo', '--projeto', '--fonte'],
   local: ['--task', '--pasta', '--ler', '--modelo', '--fallback', '--pensar', '--max-passos', '--no-projeto'],
   sincronizar: ['--simular'],
@@ -270,7 +270,7 @@ const COMANDOS = {
     if (acao) throw new Error('use: melhorias [anotar "<texto>" | resolver <código,código|todas> [--normal]]');
     const lista = listarMelhorias();
     if (!lista.length) return dizer('Nenhuma falha ou sugestão sobre o kit.');
-    dizer(lista.map((g) => `[${g.chave}] ${[g.voltou && `VOLTOU (corrigido em ${g.voltou.slice(0, 10)})`, g.tipo, `${g.vezes}x`, g.projetos.join(', '), g.agente, g.ia, g.quando.slice(0, 10), g.kit && `kit ${g.kit}`].filter(Boolean).join(' · ')}\n  ${g.texto}${g.alvo ? `\n  em: ${g.alvo}` : ''}`).join('\n'));
+    dizer(lista.map((g) => `[${g.chave}] ${[g.voltou && `VOLTOU (corrigido em ${g.voltou.slice(0, 10)})`, g.normal && 'NORMAL (trava já avaliada)', g.tipo, `${g.vezes}x`, g.projetos.join(', '), g.agente, g.ia, g.quando.slice(0, 10), g.kit && `kit ${g.kit}`].filter(Boolean).join(' · ')}\n  ${g.texto}${g.alvo ? `\n  em: ${g.alvo}` : ''}`).join('\n'));
     if (cheia()) dizer('AVISO: caixa cheia, bloqueios novos não são guardados até você resolver itens');
   },
 
@@ -293,10 +293,12 @@ const COMANDOS = {
     if (ia && !IAS[ia]) throw new Error(`--ia aceita: ${Object.keys(IAS).join(', ')}`);
     const lim = Number(valorDe('limite') || 20);
     if (!Number.isInteger(lim) || lim < 1) throw new Error('--limite precisa ser um inteiro positivo');
+    const minutos = Number(valorDe('minutos') || c.limites.minutosPorSessao);
+    if (!(minutos >= 0)) throw new Error('--minutos precisa ser um número (0 = sem limite)');
     const semCommits = op('sem-commits') || /\bsem\s+commits?\b/i.test(args.join(' '));
     const alvo = args.join(' ').replace(/\bsem\s+commits?\b/gi, '').trim();
     const r = rodarFila(c, {
-      ia, alvo, modelo: valorDe('modelo'), limite: lim, semCommits, simular: op('simular'), semAutocorrigir: op('sem-autocorrigir'), cli: comandoCli(),
+      ia, alvo, modelo: valorDe('modelo'), limite: lim, minutos, semCommits, simular: op('simular'), semAutocorrigir: op('sem-autocorrigir'), cli: comandoCli(),
       log: (m) => dizer(m),
     });
     dizer(r.texto);
@@ -316,7 +318,7 @@ const COMANDOS = {
       cli: comandoCli(),
       fonte: valorDe('fonte'),
       projeto: valorDe('projeto'),
-      executarSessao: executarSessaoCli,
+      executarSessao: (o) => executarSessaoCli({ ...o, minutos: c.limites.minutosPorSessao }),
       log: (m) => dizer(m),
     });
     dizer(r.motivo);
@@ -560,7 +562,7 @@ const AJUDA_CMD = {
   pendencias: 'uso: pendencias [registrar T-012 "<motivo>" ["<rec>"] | resolver T-012|todas | limpar]',
   melhorias: 'uso: melhorias [anotar "<texto>" | resolver <código,código|todas> [--normal]]',
   custo: 'uso: custo [T-012] [--todos]',
-  rodar: 'uso: rodar [alvo] [--ia antigravity|claude|opencode] [--modelo <m>] [--limite N] [--sem-commits] [--simular] [--sem-autocorrigir]',
+  rodar: 'uso: rodar [alvo] [--ia antigravity|claude|opencode] [--modelo <m>] [--limite N] [--minutos N] [--sem-commits] [--simular] [--sem-autocorrigir]',
   autocorrigir: 'uso: autocorrigir [--ia antigravity|claude|opencode] [--modelo <m>] [--projeto <nome>] [--fonte <dir>]',
   local: 'uso: local status | local ligar | local modelo <m> [--fallback <m2>] [--no-projeto] | local <agente> [--task T-012] [--pasta <dir>] [--ler "<arqs>"] [--modelo <m>] [--pensar] "<instrução>"',
   modelos: 'uso: modelos [filtro]',
