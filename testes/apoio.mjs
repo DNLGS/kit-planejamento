@@ -48,7 +48,7 @@ export function projeto({ config = {}, arquivos = {}, git = false } = {}) {
     fs.writeFileSync(path.join(raiz, f), t);
   }
   if (git) {
-    const g = (...a) => execFileSync('git', ['-C', raiz, '-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'core.autocrlf=false', ...a], { stdio: ['ignore', 'pipe', 'ignore'], encoding: 'utf8' });
+    const g = (...a) => execFileSync('git', ['-C', raiz, '-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'core.autocrlf=false', ...a], { stdio: ['ignore', 'pipe', 'ignore'], encoding: 'utf8', windowsHide: true });
     g('init', '-q', '-b', 'main');
     g('add', 'src', 'docs', '.kit/config.json');
     g('commit', '-qm', 'init');

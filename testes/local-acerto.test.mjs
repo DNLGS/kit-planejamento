@@ -194,7 +194,10 @@ test('fatos: FEITO sem arquivo alterado ou com teste falhando vira FALTA; no tes
   assert.match(mentiu.resposta, /^FALTA: o relato diz FEITO, mas o kit conferiu: nenhum arquivo foi alterado\nFEITO: implementei/);
   assert.match(mentiu.resposta, /CONFERIDO PELO KIT \(vale mais que o relato\)\n- alterados: nenhum arquivo$/);
 
-  const falhou = await rodar(p, [codigo('ruim'), dizer('FEITO: ok\nTESTES: passou')]);
+  // Sem TypeScript no projeto a falha volta na conversa, até 2 vezes.
+  const feito = dizer('FEITO: ok\nTESTES: passou');
+  const falhou = await rodar(p, [codigo('ruim'), feito, feito, feito]);
+  assert.match(ultima(falhou.chamadas[2]), /^O teste falhou, e ele está certo[\s\S]*AssertionError[\s\S]*ruim/);
   assert.match(falhou.resposta, /^FALTA: .*`node --test tests\/cfop\.test\.mjs` falhou\n/);
   assert.match(falhou.resposta, /`node --test tests\/cfop\.test\.mjs`: falhou\n[\s\S]*ruim/);
 

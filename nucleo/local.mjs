@@ -7,13 +7,15 @@ import https from 'node:https';
 import path from 'node:path';
 import { especialidades, lerMd, PAPEL_AGENTE } from '../adaptadores/gerar.mjs';
 import { ehAnsi, gravarTrocas, lerFaixa, prepararTrocas, separarTrocas } from './ansi.mjs';
-import { barras, lerTexto, relativo } from './caminhos.mjs';
-import { checar, consertarImports, textoDosErros } from './checar.mjs';
+import { barras, lerTexto, relativo, textoDe } from './caminhos.mjs';
+import { acharTs, checar, consertarImports, textoDosErros } from './checar.mjs';
 import { INSTALADO, lerJson } from './config.mjs';
+import { corrigirPeloTeste, FOLGA, trechoDaFalha } from './corrigir.mjs';
 import { encerrar, preparar, vincular } from './despacho.mjs';
 import { perfilDe } from './escopo.mjs';
 import { antes, depoisDeEditar } from './eventos.mjs';
 import { arquivosPorPartes, escreverPorPartes, montarBase, restantes } from './partes.mjs';
+import { procurar } from './procurar.mjs';
 import { ehSegredo } from './seguranca.mjs';
 import { acharTask, comandosDoPronto, ehFormatadorEmMassa } from './tarefas.mjs';
 
@@ -24,6 +26,7 @@ const MAX_SAIDA_SHELL = 6000;
 const MAX_RECUSAS = 3;
 // Vezes em que o kit devolve "FEITO" de arquivo que não compila antes de aceitar a resposta.
 const MAX_COBRANCAS = 2;
+const DESISTIU = /^\W*(FALTA|ESCALAR)\b/;
 const MAX_RESPOSTA_PARTE = 2048;
 const BYTE_ANSI = new Map(Array.from({ length: 256 }, (_, i) => [new TextDecoder('windows-1252').decode(Uint8Array.of(i)), i]));
 
@@ -341,6 +344,20 @@ function aplicarProntas(ctx, prontas) {
 }
 
 // O que o kit viu, para o orquestrador não depender do relato do modelo. "motivo" preenchido desmente um FEITO.
+// Teste só desta task, tirado do PRONTO: a suíte inteira é do verificador.
+function comandosDeTeste({ cfg }, task) {
+  const suite = [cfg.comandos.test, cfg.comandos.testReport].map((c) => c?.trim());
+  return comandosDoPronto(task).livres.filter((c) => !suite.includes(c) && !ehFormatadorEmMassa(c, cfg) && /test|jest|spec/i.test(c)).slice(0, 2);
+}
+
+function rodarTestes(ctx, task) {
+  const feitos = comandosDeTeste(ctx, task).map((comando) => {
+    const saida = executarFerramenta(ctx, 'executar_comando', { comando });
+    return { comando, saida, passou: saida.startsWith('exit=0\n') };
+  });
+  return { feitos, passou: feitos.every((f) => f.passou), saida: feitos.filter((f) => !f.passou).map((f) => f.saida).join('\n') };
+}
+
 function conferirTrabalho(ctx, task, base) {
   const arquivos = alterados(ctx);
   const rel = (abs) => relativo(ctx.dir, abs) ?? abs;
@@ -354,16 +371,12 @@ function conferirTrabalho(ctx, task, base) {
     motivo = `${quebrados.map((q) => q.rel).join(', ')} não compila`;
     linhas.push('- testes: não rodei, porque não compila');
   } else if (arquivos.length) {
-    const { cfg } = ctx;
-    const suite = [cfg.comandos.test, cfg.comandos.testReport].map((c) => c?.trim());
-    const comandos = comandosDoPronto(task).livres.filter((c) => !suite.includes(c) && !ehFormatadorEmMassa(c, cfg) && /test|jest|spec/i.test(c));
-    for (const comando of comandos.slice(0, 2)) {
-      const saida = executarFerramenta(ctx, 'executar_comando', { comando });
-      const passou = saida.startsWith('exit=0\n');
+    const { feitos } = rodarTestes(ctx, task);
+    for (const { comando, saida, passou } of feitos) {
       linhas.push(`- \`${comando}\`: ${passou ? 'passou' : `falhou${base === 'testador' ? ' (antes do código, é o esperado: confira se é pelo motivo certo)' : ''}\n${saida.slice(-1500)}`}`);
       if (!passou && base !== 'testador') motivo = `\`${comando}\` falhou`;
     }
-    if (!comandos.length) linhas.push('- testes: PRONTO não tem comando de teste só desta task; rode a suíte');
+    if (!feitos.length) linhas.push('- testes: PRONTO não tem comando de teste só desta task; rode a suíte');
   }
   return { motivo, texto: `CONFERIDO PELO KIT (vale mais que o relato)\n${linhas.join('\n')}` };
 }
@@ -581,7 +594,7 @@ export function postarSemTeto(url, { method = 'POST', headers = {}, body = '', s
   });
 }
 
-async function chamarOllama({ url, modelo, messages, tools, contexto, pensar, timeoutMs, fetchFn, opcoes = {} }) {
+async function chamarOllama({ url, modelo, messages, tools, contexto, pensar, timeoutMs, fetchFn, opcoes = {}, formato, manter }) {
   const base = String(url || 'http://127.0.0.1:11434').replace(/\/+$/, '');
   const corpo = {
     model: modelo,
@@ -593,6 +606,8 @@ async function chamarOllama({ url, modelo, messages, tools, contexto, pensar, ti
     options: { num_ctx: contexto, temperature: 0.1, ...opcoes },
   };
   if (tools?.length) corpo.tools = tools;
+  if (formato) corpo.format = formato;
+  if (manter) corpo.keep_alive = manter;
   if (typeof pensar === 'boolean') corpo.think = pensar;
 
   const res = await fetchFn(`${base}/api/chat`, {
@@ -689,6 +704,7 @@ export async function executarLocal({
   const nomesTools = new Set(tools.map((t) => t.function.name));
   const ctx = { cfg, agente: nomeAgente, agenteId, dir: dirTrabalho, cli, jaRegistrados: new Set(), originais: new Map() };
 
+  const corrige = Boolean(task) && perfil.base === 'programador' && localCfg.corrigirPeloTeste !== false;
   const inicio = Date.now();
   let passos = 0;
   let evalTokens = 0;
@@ -697,8 +713,8 @@ export async function executarLocal({
   let usouFallback = false;
   const recusas = new Map();
 
-  const enviar = async (messages, { comTools = false, opcoes } = {}) => {
-    const chamar = () => chamarOllama({ url, modelo: modeloAtivo, messages, tools: comTools ? tools : undefined, contexto, pensar: pensarFlag, timeoutMs, fetchFn, opcoes });
+  const enviar = async (messages, { comTools = false, opcoes, formato } = {}) => {
+    const chamar = () => chamarOllama({ url, modelo: modeloAtivo, messages, tools: comTools ? tools : undefined, contexto, pensar: pensarFlag, timeoutMs, fetchFn, opcoes, formato, manter: localCfg.manterCarregado });
     let res;
     try {
       res = await chamar();
@@ -745,7 +761,7 @@ export async function executarLocal({
           if (aliviar(messages)) continue;
           return `FALTA: a resposta do modelo local foi cortada no limite do contexto (${contexto} tokens). ${DICA_CONTEXTO}`;
         }
-        const quebrados = /^\W*(FALTA|ESCALAR)\b/.test(textoLimpo) ? [] : naoCompila(ctx);
+        const quebrados = DESISTIU.test(textoLimpo) ? [] : naoCompila(ctx);
         if (quebrados.length && cobrancas < MAX_COBRANCAS) {
           cobrancas++;
           messages.push({ role: 'assistant', content: msg.content || '' }, {
@@ -753,6 +769,15 @@ export async function executarLocal({
             content: `Ainda não compila. Corrija com editar_arquivo antes do RETORNO:\n${quebrados.map((q) => `${q.rel}\n${textoDosErros(q.erros)}`).join('\n')}`,
           });
           continue;
+        }
+        // Com TypeScript no projeto, a correção é por função, no fim. Sem ele, só resta mostrar a falha aqui.
+        if (cobrancas < MAX_COBRANCAS && corrige && !quebrados.length && !DESISTIU.test(textoLimpo) && alterados(ctx).length && !acharTs(dirTrabalho)) {
+          const t = rodarTestes(ctx, task);
+          if (!t.passou) {
+            cobrancas++;
+            messages.push({ role: 'assistant', content: msg.content || '' }, { role: 'user', content: `O teste falhou, e ele está certo. Corrija o código com editar_arquivo antes do RETORNO:\n${trechoDaFalha(t.saida)}` });
+            continue;
+          }
         }
         return textoLimpo || 'FALTA: resposta vazia do modelo local';
       }
@@ -782,40 +807,79 @@ export async function executarLocal({
     return limparPensamento((await enviarCabendo(false)).message?.content) || 'FALTA: limite de passos atingido sem resposta final.';
   };
 
+  let passosDasPartes = 0;
+  const perguntarParte = async (messages, { temperatura = 0.1, formato } = {}) => {
+    passosDasPartes++;
+    const res = await enviar(messages, { formato, opcoes: { temperature: temperatura, num_predict: MAX_RESPOSTA_PARTE, ...(formato ? {} : { stop: ['\n```'] }) } });
+    return { texto: String(res.message?.content || '').replace(/<think>[\s\S]*?<\/think>\s*/gi, ''), cortada: res.done_reason === 'length' };
+  };
+  const gravarParte = (rel, conteudo) => {
+    const abs = path.resolve(dirTrabalho, rel);
+    const cheio = fs.existsSync(abs) && fs.statSync(abs).size > 0;
+    const bloqueio = travar(ctx, { acao: cheio ? 'editar' : 'criar', caminho: abs });
+    if (!bloqueio) gravar(ctx, abs, () => salvarMantendoCodificacao(abs, conteudo));
+    return bloqueio || '';
+  };
+
+  // Compila, mas o teste do PRONTO reprova: uma função por vez, até 3 voltas sem melhora. Falha daqui não derruba o que já foi escrito.
+  const corrigir = async () => {
+    const arquivos = alterados(ctx).map((abs) => barras(relativo(dirTrabalho, abs) ?? abs));
+    if (!arquivos.length || naoCompila(ctx).length || !comandosDeTeste(ctx, task).length) return '';
+    try {
+      const r = await corrigirPeloTeste({
+        dir: dirTrabalho,
+        arquivos,
+        original: (rel) => textoDe(ctx.originais.get(path.resolve(dirTrabalho, rel)) || Buffer.alloc(0)).replace(/\r\n/g, '\n'),
+        baseDe: (rel) => montarBase({ cfg, dir: dirTrabalho, task, instrucao, contexto: contexto - FOLGA, prontos: arquivos.filter((a) => a !== rel) }),
+        pedido: instrucao || task.titulo,
+        perguntar: perguntarParte,
+        gravar: gravarParte,
+        testar: () => rodarTestes(ctx, task),
+        log,
+      });
+      return r ? `\n${r.texto}` : '';
+    } catch (e) {
+      log(`[local] correção pelo teste interrompida: ${e.message}`);
+      return '';
+    }
+  };
+
   // Arquivo novo sai por partes. Devolve a resposta pronta ou, se ainda há arquivo para editar, o recado para a conversa.
   const porPartes = async () => {
     const novos = arquivosPorPartes({ task, dir: dirTrabalho, pedido: instrucao });
     if (!novos.length) return {};
-    let passosDasPartes = 0;
-    const perguntar = async (messages, { temperatura }) => {
-      passosDasPartes++;
-      const res = await enviar(messages, { opcoes: { temperature: temperatura, num_predict: MAX_RESPOSTA_PARTE, stop: ['\n```'] } });
-      return { texto: String(res.message?.content || '').replace(/<think>[\s\S]*?<\/think>\s*/gi, ''), cortada: res.done_reason === 'length' };
-    };
-    const gravarParte = (rel, conteudo) => {
-      const abs = path.resolve(dirTrabalho, rel);
-      const cheio = fs.existsSync(abs) && fs.statSync(abs).size > 0;
-      const bloqueio = travar(ctx, { acao: cheio ? 'editar' : 'criar', caminho: abs });
-      if (!bloqueio) gravar(ctx, abs, () => salvarMantendoCodificacao(abs, conteudo));
-      return bloqueio || '';
-    };
     const feitos = [];
     for (const [i, rel] of novos.entries()) {
       const base = montarBase({ cfg, dir: dirTrabalho, task, instrucao, contexto, prontos: novos.slice(0, i) });
-      const r = await escreverPorPartes({ dir: dirTrabalho, rel, base, pedido: instrucao || task.titulo, perguntar, gravar: gravarParte, aindaNaoExistem: novos.slice(i + 1), log });
-      if (!r.criado) return { passosDasPartes, resposta: `FALTA: ${rel} — o modelo local não conseguiu nem o esqueleto: ${r.erro}` };
+      const r = await escreverPorPartes({ dir: dirTrabalho, rel, base, pedido: instrucao || task.titulo, perguntar: perguntarParte, gravar: gravarParte, aindaNaoExistem: novos.slice(i + 1), log });
+      if (!r.criado) return { resposta: `FALTA: ${rel} — o modelo local não conseguiu nem o esqueleto: ${r.erro}` };
       if (r.faltam.length) {
         const erros = r.faltam.map((x) => `${x.nome}: ${x.erro}`).join('\n');
-        return { passosDasPartes, resposta: `FALTA: ${rel} — ficou sem código em ${r.faltam.map((x) => x.nome).join(', ')} (marcado com "KIT: falta escrever"; delegar de novo continua daí)\n${erros}${r.feitas.length ? `\nEscritos: ${r.feitas.join(', ')}` : ''}` };
+        return { resposta: `FALTA: ${rel} — ficou sem código em ${r.faltam.map((x) => x.nome).join(', ')} (marcado com "KIT: falta escrever"; delegar de novo continua daí)\n${erros}${r.feitas.length ? `\nEscritos: ${r.feitas.join(', ')}` : ''}` };
       }
       feitos.push(`${rel} (${r.feitas.length} função(ões))`);
     }
     const resto = restantes({ task, novos, pedido: instrucao });
-    if (!resto.length) return { passosDasPartes, resposta: `FEITO: escrito por partes: ${feitos.join(' · ')}` };
-    return { passosDasPartes, recado: `\n\nJÁ ESCRITO POR VOCÊ, conferido pelo kit: ${feitos.join(' · ')}. Não recrie.\nFALTA AGORA só: ${resto.join(' · ')}. Depois entregue o RETORNO.` };
+    if (!resto.length) return { resposta: `FEITO: escrito por partes: ${feitos.join(' · ')}` };
+    return { recado: `\n\nJÁ ESCRITO POR VOCÊ, conferido pelo kit: ${feitos.join(' · ')}. Não recrie.\nFALTA AGORA só: ${resto.join(' · ')}. Depois entregue o RETORNO.` };
   };
 
-  let passosDasPartes = 0;
+  // Leitor: o kit procura e confere; o modelo só escolhe e responde, em JSON com lista fechada.
+  const peloMapa = () => procurar({
+    dir: dirTrabalho,
+    pedido: separado.resto,
+    contexto,
+    log,
+    perguntar: async (messages, formato) => {
+      for (const temperature of [0, 0.3]) {
+        passos++;
+        const res = await enviar(messages, { formato, opcoes: { temperature, num_predict: 800 } });
+        try { return JSON.parse(limparPensamento(res.message?.content)); } catch { /* cortada ou fora do formato: mais uma vez */ }
+      }
+      throw Object.assign(new Error('o modelo local não respondeu no formato pedido'), { formato: true });
+    },
+  }).catch((e) => { if (e.formato) return `FALTA: ${e.message}`; throw e; });
+
   try {
     let recado = '';
     if (separado.arquivos.length) {
@@ -829,11 +893,12 @@ export async function executarLocal({
     }
     if (!respostaFinal && task && perfil.base === 'programador' && localCfg.porPartes !== false) {
       const r = await porPartes();
-      passosDasPartes = r.passosDasPartes || 0;
       respostaFinal = r.resposta || '';
       recado += r.recado || '';
     }
+    if (!respostaFinal && perfil.base === 'leitor' && localCfg.leitorPorMapa !== false) respostaFinal = await peloMapa() || '';
     respostaFinal ||= await conversar(promptUsuario + recado);
+    if (corrige && !DESISTIU.test(respostaFinal)) respostaFinal += await corrigir();
   } catch (e) {
     if (!estourouContexto(e)) {
       if (cfg.ativo) encerrar(cfg, agenteId, `FALTA: erro no modelo local (${modeloAtivo}) — ${e.message}`);

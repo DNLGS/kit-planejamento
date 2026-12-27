@@ -110,10 +110,15 @@ O kit anota sozinho, sem gastar tokens, o que deu errado nele em qualquer projet
 Modelo pequeno erra mais com pedido grande e não percebe o próprio erro. Por isso o kit:
 
 - **Escreve arquivo novo por partes** (JS e TS, em projeto com TypeScript): pede o esqueleto, depois uma função por vez, e a cada uma manda só o item dela. O que não compila volta para o modelo com a linha errada marcada, em até 4 tentativas; a função que não sai tenta de novo no fim, com as outras já prontas. Para desligar: `"local": { "porPartes": false }`.
+- **Leitor com lista fechada**: o kit indexa o projeto (declarações, rotas, casos de teste, títulos de documento), e o modelo só escolhe entre lugares que existem. Todo trecho citado é conferido no arquivo; a linha quem dá é o kit. `NÃO ACHEI` só depois de duas voltas e com a lista do que foi olhado. Nome de código citado na pergunta (`renovarToken`) é buscado pelo kit no projeto inteiro. Para desligar: `"local": { "leitorPorMapa": false }`.
+- **Devolve o teste reprovado**: compila, mas o teste do PRONTO falha → o modelo recebe o caso de teste, a falha e a função, uma falha por vez, e para depois de 3 voltas sem melhora. Só fica a versão que falha menos. Falha de ambiente (banco fora do ar, comando que não existe) não vira correção. Passar no teste não prova a regra: o retorno cita as funções mudadas para alguém comparar com o CONTRATO. Para desligar: `"local": { "corrigirPeloTeste": false }`.
+- **Barra nome inventado também em arquivo de teste** (TypeScript): pacote, exportação e método de biblioteca que não existem. O que ainda falta criar no próprio projeto continua permitido, porque o teste nasce antes.
+- **Mostra a declaração real no erro**: a assinatura do método parecido e os campos do tipo pedido, em vez de só "não existe".
+- **Segura o modelo na memória por 30 minutos** entre uma delegação e outra (`"manterCarregado": "30m"`; o padrão do Ollama é 5). Para liberar a memória antes: `ollama stop <modelo>`.
 - **Confere a cada gravação**: sintaxe de JS e JSON, e tipos em TypeScript. Import que falta o próprio kit acrescenta, sem gastar tentativa do modelo. Outras linguagens não são conferidas, e o retorno diz isso.
 - **Aplica edição pronta sem modelo**: `TROCAR: <arquivo>` no pedido, com blocos `<<<<<<<`, `=======`, `>>>>>>>` em linhas inteiras.
 - **Não confia no relato**: o retorno termina com `CONFERIDO PELO KIT` (arquivos alterados, compilação e o teste da task). "FEITO" desmentido vira `FALTA`.
-- **Fala curto com ele**: instruções próprias em `textos/agentes/_local/` e, no pedido de cada função, nada das outras.
+- **Fala curto com ele**: instruções próprias em `textos/agentes/_local/` e, no pedido de cada função, nada das outras. Do arquivo de exemplo que não cabe inteiro vão as funções parecidas com o pedido.
 - **Avisa quando o contexto estoura**: o Ollama cortaria o começo do pedido em silêncio. O kit tira o resultado mais antigo da conversa e, se ainda não couber, devolve `FALTA`.
 - **Confere o modelo ao ligar**: `local ligar` lê as variáveis `OLLAMA_*` do Windows e falha se o modelo configurado não estiver instalado (com fallback instalado, só avisa).
 

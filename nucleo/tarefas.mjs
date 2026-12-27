@@ -149,7 +149,7 @@ export function prontas(cfg) {
 function manifestos(raiz) {
   let arquivos;
   try {
-    arquivos = execFileSync('git', ['-C', raiz, 'ls-files', '--cached', '--others', '--exclude-standard'], { encoding: 'utf8', maxBuffer: 50e6, stdio: ['ignore', 'pipe', 'ignore'] }).split('\n');
+    arquivos = execFileSync('git', ['-C', raiz, 'ls-files', '--cached', '--others', '--exclude-standard'], { encoding: 'utf8', maxBuffer: 50e6, stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true }).split('\n');
   } catch {
     arquivos = fs.readdirSync(raiz, { recursive: true }).map(String).filter((f) => !/(^|[\\/])(node_modules|\.git|\.worktrees)[\\/]/.test(f));
   }

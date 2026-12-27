@@ -3,14 +3,16 @@
 import { spawnSync } from 'node:child_process';
 import * as nodeCrypto from 'node:crypto';
 import fs from 'node:fs';
-import { createRequire } from 'node:module';
+import { createRequire, isBuiltin } from 'node:module';
 import path from 'node:path';
-import { barras, ehTeste, lerTexto, relativo } from './caminhos.mjs';
+import { barras, ehDependencia, ehTeste, lerTexto, relativo } from './caminhos.mjs';
 
 const TS = /\.[mc]?tsx?$/i;
 const JS = /\.([mc]?js|jsx)$/i;
-// Teste nasce antes do código: módulo ou membro que ainda não existe é o esperado, não erro do teste.
+// Teste nasce antes do código: módulo ou membro do projeto que ainda não existe é o esperado. De biblioteca, é invenção.
 const AINDA_NAO_EXISTE = new Set([2305, 2307, 2339, 2551, 2614, 2724]);
+// O que falta vira any, e o parâmetro que dependia dele fica sem tipo: some quando o código nascer.
+const CONSEQUENCIA = new Set([7006, 7031, 2347]);
 const MAX_ERROS = 8;
 
 const modulos = new Map();
@@ -74,27 +76,134 @@ function programa(ts, proj, raizes, extra) {
   return guardado.antigo;
 }
 
-// "Não existe em X" ou "X não é lista": o modelo não sabe o que X tem e chuta de novo. Diz os membros de verdade.
-function membrosDoTipo(ts, checker, sf, d) {
-  if (![2339, 2488, 2551].includes(d.code) || d.start === undefined) return '';
+// Nó em que o erro começa.
+function noDoErro(ts, sf, d) {
   let no = sf;
   for (let filho = sf; filho; filho = ts.forEachChild(no, (x) => (x.getStart(sf) <= d.start && d.start < x.end ? x : undefined))) no = filho;
+  return no;
+}
+
+// Em "a.b" que não existe, o "a"; em "const { b } = a", o "a".
+function donoDoMembro(ts, sf, d) {
+  let no = noDoErro(ts, sf, d);
   while (no.parent && !ts.isPropertyAccessExpression(no.parent) && !ts.isVariableDeclaration(no.parent) && no.parent.getStart(sf) === d.start) no = no.parent;
-  let alvo = no;
-  if (d.code !== 2488 && ts.isPropertyAccessExpression(no.parent)) alvo = no.parent.expression;
-  else for (let p = no; p; p = p.parent) if (ts.isVariableDeclaration(p) && p.initializer) { alvo = p.initializer; break; }
-  // crypto global (o do navegador) no lugar do módulo do Node: listar os membros dele levaria ao caminho errado.
+  if (d.code !== 2488 && ts.isPropertyAccessExpression(no.parent)) return no.parent.expression;
+  for (let p = no; p; p = p.parent) if (ts.isVariableDeclaration(p) && p.initializer) return p.initializer;
+  return no;
+}
+
+const moduloDoErro = (ts, checker, sf, d) => {
+  let no = noDoErro(ts, sf, d);
+  while (no && !ts.isImportDeclaration(no) && !ts.isExportDeclaration(no)) no = no.parent;
+  return no?.moduleSpecifier ? checker.getSymbolAtLocation(no.moduleSpecifier) : null;
+};
+
+const curto = (s, max) => { const x = s.replace(/\s+/g, ' '); return x.length > max ? `${x.slice(0, max)}…` : x; };
+const palavras = (n) => n.replace(/([a-z\d])([A-Z])/g, '$1 $2').toLowerCase().split(/[\s_$]+/).filter((x) => x.length > 1);
+// Mais parecido primeiro: "enviarTudo" tem de mostrar "enviar", não os 12 primeiros da lista.
+function parecidos(nome, simbolos) {
+  const alvo = palavras(nome);
+  const nota = (s) => palavras(s.name).reduce((n, p) => n + (alvo.includes(p) ? 2 : alvo.some((a) => a.startsWith(p.slice(0, 4)) || p.startsWith(a.slice(0, 4))) ? 1 : 0), 0);
+  return simbolos.map((s) => ({ s, n: nota(s) })).filter((x) => x.n).sort((a, b) => b.n - a.n).slice(0, 3).map((x) => x.s);
+}
+function comTipo(ts, checker, sf, s) {
+  const real = s.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(s) : s;
+  if (!(real.flags & ts.SymbolFlags.Value)) return s.name;
+  const tipo = checker.getTypeOfSymbolAtLocation(real, sf);
+  const [chamada] = tipo.getCallSignatures();
+  return curto(chamada ? `${s.name}${checker.signatureToString(chamada)}` : `${s.name}: ${checker.typeToString(tipo)}`, 180);
+}
+
+// "Não existe em X", "X não é lista" ou "o módulo não exporta": o modelo não sabe o que X tem e chuta de novo. Diz os nomes de verdade e a assinatura dos parecidos.
+function membrosDoTipo(ts, checker, sf, d) {
+  if (![2339, 2488, 2551, 2305, 2614, 2724].includes(d.code) || d.start === undefined) return '';
   const nome = sf.text.slice(d.start, d.start + (d.length || 0));
-  if (alvo.kind === ts.SyntaxKind.Identifier && alvo.text === 'crypto' && nome in nodeCrypto) return ` Isso é o crypto global. Ponha import { ${nome} } from 'node:crypto'; antes do código e chame ${nome}(...) direto.`;
-  const nomes = checker.getPropertiesOfType(checker.getApparentType(checker.getTypeAtLocation(alvo))).map((s) => s.name).filter((n) => /^[A-Za-z]\w*$/.test(n));
-  return nomes.length ? ` Esse tipo tem: ${nomes.slice(0, 12).join(', ')}${nomes.length > 12 ? '…' : ''}` : '';
+  let simbolos;
+  let dono = 'Esse tipo';
+  if ([2305, 2614, 2724].includes(d.code)) {
+    const modulo = moduloDoErro(ts, checker, sf, d);
+    if (!modulo) return '';
+    simbolos = checker.getExportsOfModule(modulo);
+    dono = 'Esse módulo';
+  } else {
+    const alvo = donoDoMembro(ts, sf, d);
+    // crypto global (o do navegador) no lugar do módulo do Node: listar os membros dele levaria ao caminho errado.
+    if (alvo.kind === ts.SyntaxKind.Identifier && alvo.text === 'crypto' && nome in nodeCrypto) return ` Isso é o crypto global. Ponha import { ${nome} } from 'node:crypto'; antes do código e chame ${nome}(...) direto.`;
+    simbolos = checker.getPropertiesOfType(checker.getApparentType(checker.getTypeAtLocation(alvo)));
+  }
+  simbolos = simbolos.filter((s) => /^[A-Za-z]\w*$/.test(s.name));
+  if (!simbolos.length) return '';
+  const perto = parecidos(nome, simbolos);
+  const nomes = [...new Set([...perto, ...simbolos])].map((s) => s.name);
+  return ` ${dono} tem: ${nomes.slice(0, 12).join(', ')}${nomes.length > 12 ? '…' : ''}${perto.length ? `. Assinatura: ${perto.map((s) => comTipo(ts, checker, sf, s)).join(' | ')}` : ''}`;
+}
+
+// Chamada com argumento errado ou faltando: mostra a assinatura real e os campos do tipo pedido, que o modelo não viu.
+function assinaturaDaChamada(ts, checker, sf, d) {
+  if (![2345, 2353, 2554, 2555, 2739, 2740, 2741, 2769].includes(d.code) || d.start === undefined) return '';
+  const chama = (x) => ts.isCallExpression(x) || ts.isNewExpression(x);
+  let no = noDoErro(ts, sf, d);
+  while (no && !chama(no) && !ts.isStatement(no)) no = no.parent;
+  if (!no || !chama(no)) return '';
+  const feitas = checker.getTypeAtLocation(no.expression)[ts.isNewExpression(no) ? 'getConstructSignatures' : 'getCallSignatures']();
+  if (!feitas.length) return '';
+  const nome = no.expression.name?.text || curto(no.expression.getText(sf), 40);
+  const campos = feitas[0].parameters.map((p) => checker.getNonNullableType(checker.getTypeOfSymbolAtLocation(p, no)))
+    .filter((t) => t.isClassOrInterface?.() || (t.flags & ts.TypeFlags.Object && t.aliasSymbol))
+    .filter((t) => !t.symbol?.declarations?.some((x) => /[\\/]node_modules[\\/]/.test(x.getSourceFile().fileName)))
+    .map((t) => `${checker.typeToString(t)} = { ${checker.getPropertiesOfType(t).slice(0, 12).map((s) => `${s.name}${s.flags & ts.SymbolFlags.Optional ? '?' : ''}: ${curto(checker.typeToString(checker.getTypeOfSymbolAtLocation(s, no)), 50)}`).join('; ')} }`);
+  return ` Assinatura: ${feitas.slice(0, 3).map((x) => curto(`${nome}${checker.signatureToString(x)}`, 220)).join(' | ')}${campos.length ? `. ${curto(campos.slice(0, 2).join('. '), 300)}` : ''}`;
+}
+
+// Módulo que é do projeto: caminho relativo, apelido do tsconfig, pacote do próprio repositório ou já declarado no package.json.
+function moduloDoProjeto(raiz, abs, proj, nome) {
+  if (/^[./#]/.test(nome) || isBuiltin(nome)) return true;
+  if (/^node:/.test(nome)) return false;
+  const { paths = {}, baseUrl } = proj.options;
+  if (Object.keys(paths).some((p) => (p.includes('*') ? p !== '*' && nome.startsWith(p.split('*')[0]) : p === nome))) return true;
+  const partes = nome.split('/');
+  if (baseUrl && fs.existsSync(path.join(baseUrl, partes[0]))) return true;
+  const pacote = partes.slice(0, nome.startsWith('@') ? 2 : 1).join('/');
+  for (let d = path.dirname(abs); relativo(raiz, d) !== null; d = path.dirname(d)) {
+    try {
+      const p = JSON.parse(lerTexto(path.join(d, 'package.json')));
+      if (p.name === pacote || ['dependencies', 'devDependencies', 'peerDependencies', 'optionalDependencies'].some((k) => p[k]?.[pacote])) return true;
+    } catch { /* pasta sem package.json */ }
+    const ligado = path.join(d, 'node_modules', pacote);
+    if (fs.existsSync(ligado) && !ehDependencia(barras(fs.realpathSync(ligado)))) return true;
+    if (path.dirname(d) === d) break;
+  }
+  return false;
+}
+
+// Só acusa com certeza: classe, interface ou módulo declarado inteiro fora do projeto, ou objeto escrito no próprio teste.
+function membroInventado(ts, p, sf, tipo) {
+  if (tipo.isUnion()) {
+    const partes = tipo.types.filter((t) => !(t.flags & (ts.TypeFlags.Undefined | ts.TypeFlags.Null)));
+    return partes.length > 0 && partes.every((t) => membroInventado(ts, p, sf, t));
+  }
+  const s = p.getTypeChecker().getApparentType(tipo).symbol;
+  if (!s?.declarations?.length) return false;
+  if (s.declarations.every((x) => ts.isObjectLiteralExpression(x) && x.getSourceFile() === sf)) return true;
+  return Boolean(s.flags & (ts.SymbolFlags.Class | ts.SymbolFlags.Interface | ts.SymbolFlags.Module | ts.SymbolFlags.Enum)) && s.declarations.every((x) => deFora(p, x.getSourceFile()));
+}
+const deFora = (p, fonte) => p.isSourceFileDefaultLibrary(fonte) || ehDependencia(barras(fonte.fileName));
+
+// Em arquivo de teste: o que falta ainda vai ser criado no projeto (esperado), ou o modelo inventou nome de biblioteca?
+function aindaVaiNascer(ts, p, proj, raiz, abs, sf, d) {
+  if (!AINDA_NAO_EXISTE.has(d.code) || d.start === undefined) return false;
+  try {
+    if (d.code === 2307) return moduloDoProjeto(raiz, abs, proj, sf.text.slice(d.start, d.start + d.length).replace(/^['"`]|['"`]$/g, ''));
+    if ([2339, 2551].includes(d.code)) return !membroInventado(ts, p, sf, p.getTypeChecker().getTypeAtLocation(donoDoMembro(ts, sf, d)));
+    const modulo = moduloDoErro(ts, p.getTypeChecker(), sf, d);
+    return !modulo?.declarations?.length || !modulo.declarations.every((x) => deFora(p, x.getSourceFile()));
+  } catch { return true; }
 }
 
 // Usou fora do bloco uma variável que só existe dentro dele, ou passou outra no lugar dela. O compilador só diz que o nome ou o tipo não serve.
 function variavelDoBloco(ts, checker, sf, d) {
   if (![2304, 2552, 2345].includes(d.code) || d.start === undefined) return '';
-  let no = sf;
-  for (let filho = sf; filho; filho = ts.forEachChild(no, (x) => (x.getStart(sf) <= d.start && d.start < x.end ? x : undefined))) no = filho;
+  let no = noDoErro(ts, sf, d);
   if (d.code === 2345) while (no.parent && !(ts.isCallExpression(no.parent) && no.parent.arguments.includes(no))) no = no.parent;
   if (!no.parent) return '';
   const esperado = d.code === 2345 ? checker.getContextualType(no) : null;
@@ -139,10 +248,16 @@ function checarTs(ts, raiz, abs) {
   const p = programa(ts, proj, [abs], { noEmit: true, declaration: false, declarationMap: false, emitDeclarationOnly: false });
   const sf = p.getSourceFile(barras(abs));
   if (!sf) return [];
-  return p.getSemanticDiagnostics(sf).map((d) => {
+  const teste = ehTeste(relativo(raiz, abs) ?? abs);
+  const todos = p.getSemanticDiagnostics(sf);
+  let lista = teste ? todos.filter((d) => !aindaVaiNascer(ts, p, proj, raiz, abs, sf, d)) : todos;
+  if (lista.length < todos.length) lista = lista.filter((d) => !CONSEQUENCIA.has(d.code));
+  return lista.map((d) => {
     const e = deTs(ts, sf, false)(d);
     try {
-      const dica = membrosDoTipo(ts, p.getTypeChecker(), sf, d) + variavelDoBloco(ts, p.getTypeChecker(), sf, d);
+      const c = p.getTypeChecker();
+      if (d.code === 2307 && !moduloDoProjeto(raiz, abs, proj, sf.text.slice(d.start + 1, d.start + d.length - 1))) return { ...e, texto: `${e.texto.split(' or its ')[0]}. Esse pacote não existe neste projeto: use só o que está no package.json ou o que o Node já tem.` };
+      const dica = (variavelDoBloco(ts, c, sf, d) || assinaturaDaChamada(ts, c, sf, d)) + membrosDoTipo(ts, c, sf, d);
       return dica ? { ...e, texto: `${e.texto.split(/\s{2,}/)[0].replace(/\.?$/, '.')}${dica}` } : e; // com dica, o detalhe do compilador só atrapalha
     } catch { return e; }
   });
@@ -164,10 +279,7 @@ export function checar(raiz, abs) {
     }
     if (!TS.test(nome) && !JS.test(nome)) return null;
     const ts = acharTs(path.dirname(abs));
-    if (ts) {
-      const teste = ehTeste(relativo(raiz, abs) ?? abs);
-      return checarTs(ts, raiz, abs).filter((e) => !teste || !AINDA_NAO_EXISTE.has(e.codigo));
-    }
+    if (ts) return checarTs(ts, raiz, abs);
     // JSX em .js é erro para o node, não para o projeto.
     return /\.[mc]?js$/i.test(nome) && !/<\/|\/>/.test(lerTexto(abs)) ? checarNode(abs) : null;
   } catch {
@@ -225,7 +337,7 @@ function semImportsErrados(ts, sf, diagnosticos) {
 
 // Conserto mecânico de imports, pelo próprio TypeScript: acerta os que faltam ou vieram do módulo errado (só com o que o projeto já usa) ou tira os que sobraram.
 // Fazer o modelo reescrever tudo por causa de um import custa minutos e às vezes estraga o resto. Devolve o texto novo ou null.
-function ajustarImports(raiz, abs, sobrando) {
+function ajustarImports(raiz, abs, sobrando, erros) {
   let guardado;
   try {
     const ts = acharTs(path.dirname(abs));
@@ -237,8 +349,11 @@ function ajustarImports(raiz, abs, sobrando) {
     const original = fs.readFileSync(abs, 'utf8');
     let atual = original;
     if (!sobrando) {
-      const diagnosticos = s.getSemanticDiagnostics(barras(abs)).filter((d) => [...NOME_ERRADO, ...MODULO_ERRADO].includes(d.code));
-      atual = semImportsErrados(ts, s.getProgram().getSourceFile(barras(abs)), diagnosticos);
+      const sf = s.getProgram().getSourceFile(barras(abs));
+      // Só o que foi acusado: em teste, o import de módulo que ainda vai nascer tem de ficar.
+      const acusado = (d) => erros.some((e) => e.codigo === d.code && e.linha === sf.getLineAndCharacterOfPosition(d.start).line + 1);
+      const diagnosticos = s.getSemanticDiagnostics(barras(abs)).filter((d) => [...NOME_ERRADO, ...MODULO_ERRADO].includes(d.code) && acusado(d));
+      atual = semImportsErrados(ts, sf, diagnosticos);
       if (atual !== original) guardado.rascunho = { chave: chave(abs), texto: atual, versao: `r${Date.now()}` };
     }
     const formato = ts.getDefaultFormatCodeSettings(atual.includes('\r\n') ? '\r\n' : '\n');
@@ -260,7 +375,7 @@ export function consertarImports(raiz, abs, { gravar, conferir, sobrando = false
   const antes = conferir();
   if (!antes.length || (!sobrando && !erroDeImport(antes))) return { erros: antes, mudou: false };
   const original = fs.readFileSync(abs, 'utf8');
-  const novo = ajustarImports(raiz, abs, sobrando);
+  const novo = ajustarImports(raiz, abs, sobrando, antes);
   if (!novo) return { erros: antes, mudou: false };
   gravar(novo);
   const depois = conferir();

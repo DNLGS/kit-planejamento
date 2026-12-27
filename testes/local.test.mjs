@@ -85,7 +85,7 @@ test('local: programador lê, cria arquivo no escopo, respeita bloqueio de segre
 });
 
 test('local: troca automaticamente para o modelo fallback quando o principal falha com 404/timeout', async (t) => {
-  const p = projeto({ config: { local: { ativo: true, modelo: 'qwen3:8b', fallback: 'qwen2.5-coder:7b' } } });
+  const p = projeto({ config: { local: { ativo: true, leitorPorMapa: false, modelo: 'qwen3:8b', fallback: 'qwen2.5-coder:7b' } } });
   t.after(p.fim);
   const cfg = lerConfig(p.raiz);
   const logs = [];
@@ -157,7 +157,7 @@ test('local: interpreta tool call emitido como JSON no texto (estilo qwen2.5-cod
   assert.equal(c.length, 1);
   assert.equal(c[0].function.name, 'ler_arquivo');
 
-  const p = projeto({ config: { local: { ativo: true, modelo: 'qwen2.5-coder:7b' } } });
+  const p = projeto({ config: { local: { ativo: true, leitorPorMapa: false, modelo: 'qwen2.5-coder:7b' } } });
   t.after(p.fim);
   const cfg = lerConfig(p.raiz);
   const { fetchFn } = mockOllama([
@@ -250,7 +250,7 @@ test('local: chamada ao Ollama não usa o fetch do Node (corta em 300 s); só o 
     res.end(JSON.stringify({ message: { role: 'assistant', content: 'ACHADO: ação' } }));
   });
   await new Promise((r) => { srv.listen(0, '127.0.0.1', r); });
-  const p = projeto({ config: { local: { ativo: true, url: `http://127.0.0.1:${srv.address().port}`, modelo: 'lento', fallback: 'rapido', timeoutMs: 1000 } } });
+  const p = projeto({ config: { local: { ativo: true, leitorPorMapa: false, url: `http://127.0.0.1:${srv.address().port}`, modelo: 'lento', fallback: 'rapido', timeoutMs: 1000 } } });
   const original = globalThis.fetch;
   globalThis.fetch = () => { throw new Error('não deveria usar fetch'); };
   t.after(() => { globalThis.fetch = original; srv.closeAllConnections(); srv.close(); p.fim(); });

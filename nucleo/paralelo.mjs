@@ -9,7 +9,7 @@ import { acharTask, direta } from './tarefas.mjs';
 
 const git = (dir, ...a) => {
   try {
-    return execFileSync('git', ['-C', dir, ...a], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).replace(/\s+$/, '');
+    return execFileSync('git', ['-C', dir, ...a], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true }).replace(/\s+$/, '');
   } catch (e) {
     throw new Error(`git ${a[0]}: ${(e.stderr || e.message).trim()}`);
   }

@@ -6,6 +6,7 @@ import { ehConfigDeLint, ehConfigDeTeste, lerLista, lerTexto } from './caminhos.
 import { acharTs, assinaturas, checar, consertarImports, textoDosErros } from './checar.mjs';
 import { mapa, textoDoMapa } from './mapa.mjs';
 import { citados } from './pacote.mjs';
+import { ordenar } from './procurar.mjs';
 import { semTestador } from './tarefas.mjs';
 
 export const MARCA = 'KIT: falta escrever';
@@ -66,15 +67,22 @@ function comRecuo(ts, sf, no, alvo) {
 const trocarTrecho = (texto, ini, fim, novo) => texto.slice(0, ini) + novo + texto.slice(fim);
 
 // O kit esvazia os corpos: pedir ao modelo não basta, ele adianta o código e erra tudo de uma vez.
-export function esvaziar(ts, nome, texto) {
+export function esvaziar(ts, nome, texto, so = null) {
   const sf = abrir(ts, nome, texto);
-  const lista = funcoes(ts, sf);
+  const lista = funcoes(ts, sf).filter((f) => !so || (f.nome === so.nome && f.dono === so.dono));
   let novo = texto;
   for (const { no, alvo } of [...lista].reverse()) {
     const r = recuo(texto, alvo.getStart(sf));
     novo = trocarTrecho(novo, no.body.getStart(sf), no.body.end, `{\n${r}  throw new Error('${MARCA}');\n${r}}`);
   }
   return novo;
+}
+
+// As funções do arquivo com o texto, a assinatura e as linhas de cada uma.
+export function funcoesDe(ts, nome, texto) {
+  const sf = abrir(ts, nome, texto);
+  const linha = (pos) => sf.getLineAndCharacterOfPosition(pos).line + 1;
+  return funcoes(ts, sf).map((f) => ({ nome: f.nome, dono: f.dono, texto: f.alvo.getText(sf), linha: linha(f.alvo.getStart(sf)), fim: linha(f.alvo.end), margem: recuo(texto, f.alvo.getStart(sf)), assinatura: texto.slice(f.alvo.getStart(sf), f.no.body.getStart(sf)).trim() }));
 }
 
 const interna = (ts, f) => (f.alvo.modifiers || []).some((m) => m.kind === ts.SyntaxKind.PrivateKeyword) || /^#/.test(f.nome)
@@ -250,6 +258,26 @@ const LETRAS_POR_TOKEN = 3.2;
 
 // O que o modelo consulta para o código combinar com o projeto: as declarações reais, um arquivo que já funciona e a task.
 // "prontos": arquivos desta task escritos antes deste.
+// Exemplo que não cabe inteiro: ficam os imports, a casca da classe e as funções mais parecidas com o pedido; as outras viram só a assinatura.
+// Cortar o fim deixava de fora justamente a função que servia de modelo.
+export function exemploQueCabe(ts, nome, texto, assunto, cabe) {
+  if (texto.length <= cabe) return texto;
+  const sf = abrir(ts, nome, texto);
+  const lista = sf.parseDiagnostics?.length ? [] : funcoes(ts, sf);
+  if (!lista.length) return null;
+  const notas = ordenar(lista.map((f, i) => ({ i, rel: '', nome: f.nome, comentario: '', nota: '', corpo: f.alvo.getText(sf) })), assunto);
+  const fora = new Set(lista.map((_, i) => i));
+  const montar = () => [...lista.entries()].reverse().reduce((t, [i, { no }]) => (fora.has(i) ? trocarTrecho(t, no.body.getStart(sf), no.body.end, '{ … }') : t), texto);
+  let melhor = montar();
+  if (melhor.length > cabe) return null;
+  for (const { item } of notas) {
+    fora.delete(item.i);
+    const com = montar();
+    if (com.length <= cabe) melhor = com; else fora.add(item.i);
+  }
+  return fora.size < lista.length ? melhor : null;
+}
+
 export function montarBase({ cfg, dir, task, instrucao, contexto, prontos = [] }) {
   const existe = (a) => !/[*?]/.test(a.caminho) && fs.existsSync(path.resolve(dir, a.caminho)) && fs.statSync(path.resolve(dir, a.caminho)).isFile();
   const fixo = [taskEnxuta(task), citados(cfg, task.texto)].filter(Boolean).join('\n');
@@ -262,7 +290,11 @@ export function montarBase({ cfg, dir, task, instrucao, contexto, prontos = [] }
   const outros = lidos.filter((a) => !/\.[mc]?tsx?$/i.test(a.caminho)).map((a) => textoDoMapa(a.caminho, mapa(path.resolve(dir, a.caminho), { faixa: a.faixa })));
   por('OUTROS ARQUIVOS (linha: declaração)', outros.join('\n').slice(0, Math.min(2000, Math.max(0, Math.floor(cabe / 3)))));
   for (const a of lerLista(task.campos.PADRAO).filter(existe)) {
-    const linhas = lerTexto(path.resolve(dir, a.caminho)).replace(/\r\n/g, '\n').split('\n').slice(...(a.faixa ? [a.faixa[0] - 1, a.faixa[1]] : []));
+    const abs = path.resolve(dir, a.caminho);
+    const inteiro = lerTexto(abs).replace(/\r\n/g, '\n');
+    const ts = !a.faixa && /\.[mc]?[jt]sx?$/i.test(a.caminho) ? acharTs(path.dirname(abs)) : null;
+    const escolhido = ts && exemploQueCabe(ts, a.caminho, inteiro, `${task.titulo} ${task.campos.FAZER || ''} ${instrucao}`, cabe);
+    const linhas = (escolhido || inteiro).split('\n').slice(...(a.faixa ? [a.faixa[0] - 1, a.faixa[1]] : []));
     // Exemplo cortado ainda mostra o estilo; menos que isso só ocupa espaço.
     while (linhas.length && linhas.join('\n').length > cabe) linhas.pop();
     if (linhas.length >= 15) por(`EXEMPLO, já funciona no projeto: ${a.caminho}`, `\`\`\`\n${linhas.join('\n').trimEnd()}\n\`\`\``);
@@ -271,10 +303,9 @@ export function montarBase({ cfg, dir, task, instrucao, contexto, prontos = [] }
 }
 
 // perguntar(messages, { temperatura }) → { texto, cortada } · gravar(rel, conteudo) → '' ou o motivo do bloqueio
-// aindaNaoExistem: arquivos da mesma task que virão depois; importar um deles não é erro deste.
-export async function escreverPorPartes({ dir, rel, base, pedido, perguntar, gravar, aindaNaoExistem = [], log = () => {} }) {
+// Pede um trecho ao modelo, encaixa no arquivo, grava e confere. aindaNaoExistem: arquivos da mesma task que virão depois; importar um deles não é erro deste.
+export function escritor({ dir, rel, perguntar, gravar, aindaNaoExistem = [], log = () => {} }) {
   const abs = path.resolve(dir, rel);
-  const antes = fs.existsSync(abs) ? lerTexto(abs) : null;
   const ts = () => acharTs(path.dirname(abs));
   const linguagem = /tsx?$/i.test(rel) ? 'ts' : 'js';
   const viraDepois = (e) => e.codigo === 2307 && aindaNaoExistem.some((c) => e.texto.includes(path.basename(c).replace(/\.\w+$/, '')));
@@ -293,12 +324,12 @@ export async function escreverPorPartes({ dir, rel, base, pedido, perguntar, gra
 
   // Pede, encaixa, grava e confere; o erro volta para o modelo. Devolve { texto } aceito ou { erro }.
   // alvo: a função pedida (null = esqueleto). A resposta já começa com a assinatura dela: ele não repete o arquivo nem muda o contrato.
-  const tentar = async (alvo, pergunta, aplicar, anterior) => {
+  const tentar = async (alvo, pergunta, aplicar, anterior, tentativas = TENTATIVAS) => {
     const comeco = `\`\`\`${linguagem}\n${alvo ? `${alvo.margem}${alvo.assinatura} {\n` : ''}`; // com o recuo do arquivo que ele está vendo
     const vistos = new Set();
     let ultimo = '';
     let recado = '';
-    for (let n = 0; n < TENTATIVAS; n++) {
+    for (let n = 0; n < tentativas; n++) {
       const r = await perguntar([
         { role: 'system', content: SISTEMA }, { role: 'user', content: pergunta + recado }, { role: 'assistant', content: comeco },
       ], { temperatura: TEMPERATURAS[n] });
@@ -330,6 +361,12 @@ export async function escreverPorPartes({ dir, rel, base, pedido, perguntar, gra
     }
     return { erro: ultimo };
   };
+  return { abs, ts, linguagem, erros, tentar };
+}
+
+export async function escreverPorPartes({ dir, rel, base, pedido, perguntar, gravar, aindaNaoExistem = [], log = () => {} }) {
+  const { abs, ts, linguagem, erros, tentar } = escritor({ dir, rel, perguntar, gravar, aindaNaoExistem, log });
+  const antes = fs.existsSync(abs) ? lerTexto(abs) : null;
 
   let texto = antes;
   if (!antes?.includes(MARCA)) {
