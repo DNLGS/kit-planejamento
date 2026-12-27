@@ -105,6 +105,18 @@ O kit anota sozinho, sem gastar tokens, o que deu errado nele em qualquer projet
 - O tempo e as reprovações de cada agente ficam em `~/.kit-agentes/custo.jsonl`.
 - `/kit-melhorias`, no repositório do kit, junta os casos repetidos, separa defeito de trava que funcionou e propõe a correção.
 
+## Agente local (Ollama)
+
+Modelo pequeno erra mais com pedido grande e não percebe o próprio erro. Por isso o kit:
+
+- **Escreve arquivo novo por partes** (JS e TS, em projeto com TypeScript): pede o esqueleto, depois uma função por vez, e a cada uma manda só o item dela. O que não compila volta para o modelo com a linha errada marcada, em até 4 tentativas; a função que não sai tenta de novo no fim, com as outras já prontas. Para desligar: `"local": { "porPartes": false }`.
+- **Confere a cada gravação**: sintaxe de JS e JSON, e tipos em TypeScript. Import que falta o próprio kit acrescenta, sem gastar tentativa do modelo. Outras linguagens não são conferidas, e o retorno diz isso.
+- **Aplica edição pronta sem modelo**: `TROCAR: <arquivo>` no pedido, com blocos `<<<<<<<`, `=======`, `>>>>>>>` em linhas inteiras.
+- **Não confia no relato**: o retorno termina com `CONFERIDO PELO KIT` (arquivos alterados, compilação e o teste da task). "FEITO" desmentido vira `FALTA`.
+- **Fala curto com ele**: instruções próprias em `textos/agentes/_local/` e, no pedido de cada função, nada das outras.
+- **Avisa quando o contexto estoura**: o Ollama cortaria o começo do pedido em silêncio. O kit tira o resultado mais antigo da conversa e, se ainda não couber, devolve `FALTA`.
+- **Confere o modelo ao ligar**: `local ligar` lê as variáveis `OLLAMA_*` do Windows e falha se o modelo configurado não estiver instalado (com fallback instalado, só avisa).
+
 ## Uso fora do chat
 
 `node ~/.kit-agentes/cli.mjs <comando>`, na pasta do projeto:
@@ -119,7 +131,7 @@ O kit anota sozinho, sem gastar tokens, o que deu errado nele em qualquer projet
 - `compilar`: faz o build e mostra só os erros; funciona também em pasta sem kit
 - `validar [T-012]`: confere as tasks sem usar IA
 - `modelos [filtro]`: modelos reais, preço e esforços aceitos
-- `local status | local ligar | local modelo <m> [--fallback <m2>] | local <agente> [--task T-012] "<pedido>"`: delega subagente localmente no Ollama com as mesmas travas e estado do kit
+- `local status | local ligar | local modelo <m> [--fallback <m2>] | local <agente> [--task T-012] "<pedido>"`: delega subagente localmente no Ollama com as mesmas travas e estado do kit. Sem a instrução na linha, ela vem da entrada padrão
 - `configurar opencode programar <modelo#esforço>`: troca um papel (`-` volta a herdar da sessão)
 
 Padrão da máquina para todos os projetos: `~/.kit-agentes/padrao.json`, no mesmo formato de `.kit/config.json`.

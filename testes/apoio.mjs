@@ -1,5 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
+import { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import { lerConfig, normalizar } from '../nucleo/config.mjs';
@@ -58,3 +59,44 @@ export function projeto({ config = {}, arquivos = {}, git = false } = {}) {
   };
   return { raiz, cofre, nota, cfg: lerConfig(raiz), fim: () => [raiz, cofre].forEach((d) => fs.rmSync(d, { recursive: true, force: true, maxRetries: 3 })) };
 }
+
+// Ollama de mentira: devolve as respostas em ordem e guarda o que foi pedido.
+export function mockOllama(respostas) {
+  let i = 0;
+  const chamadas = [];
+  const fetchFn = async (url, init) => {
+    const body = init?.body ? JSON.parse(init.body) : null;
+    chamadas.push({ url, body });
+    const resp = respostas[i++];
+    if (!resp) throw new Error('sem resposta mockada');
+    if (typeof resp === 'function') return resp(body, chamadas.length);
+    return {
+      ok: true,
+      status: 200,
+      async json() { return resp; },
+      async text() { return JSON.stringify(resp); },
+    };
+  };
+  return { fetchFn, chamadas };
+}
+
+// O kit não tem dependências: os testes de TypeScript usam o que a máquina já tem (global ou do VS Code). Sem nenhum, são pulados.
+export function acharTypeScript() {
+  const pastas = [process.env.KIT_TS, process.env.APPDATA && path.join(process.env.APPDATA, 'npm', 'node_modules', 'typescript'), '/usr/lib/node_modules/typescript', '/usr/local/lib/node_modules/typescript'];
+  for (const base of [process.env.LOCALAPPDATA && path.join(process.env.LOCALAPPDATA, 'Programs', 'Microsoft VS Code'), '/usr/share/code']) {
+    if (!base || !fs.existsSync(base)) continue;
+    const versoes = ['.', ...fs.readdirSync(base)];
+    pastas.push(...versoes.map((v) => path.join(base, v, 'resources', 'app', 'extensions', 'node_modules', 'typescript')));
+  }
+  return pastas.find((p) => {
+    try { return p && typeof createRequire(path.join(p, 'x.js'))(p).createProgram === 'function'; } catch { return false; }
+  }) || '';
+}
+
+// Faz require('typescript') funcionar no projeto temporário sem criar link para a pasta de verdade.
+export const arquivosDoTs = (pasta) => ({
+  'node_modules/typescript/package.json': '{"name":"typescript","main":"index.js"}',
+  'node_modules/typescript/index.js': `module.exports = require(${JSON.stringify(pasta)});\n`,
+  'package.json': '{"type":"module"}',
+  'tsconfig.json': JSON.stringify({ compilerOptions: { target: 'es2022', module: 'nodenext', moduleResolution: 'nodenext', strict: true, noEmit: true, noUnusedLocals: true, types: [], experimentalDecorators: true }, include: ['src', 'tests'] }),
+});

@@ -19,7 +19,7 @@ import { custos } from './nucleo/custo.mjs';
 import { conferir, doKit } from './nucleo/despacho.mjs';
 import { atualizar, garantirPasta } from './nucleo/estado.mjs';
 import { depoisDeEditar } from './nucleo/eventos.mjs';
-import { definirModeloLocal, executarLocal, ligarOllama, montarPedidoLocal, statusOllama } from './nucleo/local.mjs';
+import { definirModeloLocal, executarLocal, ligarOllama, modelosAusentes, montarPedidoLocal, statusOllama } from './nucleo/local.mjs';
 import { cheia, listarMelhorias, registrar, resolverMelhorias } from './nucleo/melhorias.mjs';
 import { definirVault, gravarNota, listarNotas, pastas, semFrente, vault } from './nucleo/obsidian.mjs';
 import { avisoRunner, criar, descartar, integrar, ver } from './nucleo/paralelo.mjs';
@@ -333,6 +333,8 @@ const COMANDOS = {
       if (st.modelos.length) {
         dizer(`Modelos instalados:\n${st.modelos.map((m) => `- ${m.nome}${m.tamanhoGb ? ` (${m.tamanhoGb} GB)` : ''}${m.quantizacao ? ` · ${m.quantizacao}` : ''}`).join('\n')}`);
       }
+      const faltam = st.online ? modelosAusentes(c, st) : [];
+      if (c.local?.ativo && faltam.length) dizer(`AVISO: modelo da config não instalado: ${faltam.join(', ')}. Rode "local ligar" para ver o que fazer`);
       if (st.carregados.length) {
         dizer(`Carregados agora:\n${st.carregados.map((m) => `- ${m.nome} · VRAM ${m.vramGb}/${m.totalGb} GB`).join('\n')}`);
       }

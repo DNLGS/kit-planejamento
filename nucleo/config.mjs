@@ -30,6 +30,8 @@ export const PADRAO = {
     maxPassos: 18,
     timeoutMs: 180000,
     pensar: false,
+    // Arquivo novo em JS ou TS: o kit pede uma função por vez e confere cada uma (precisa de TypeScript no projeto).
+    porPartes: true,
   },
   limites: { linhasPorLeitura: 300, linhasPorTask: 1500, linhasLeitor: 6000, pacote: 8000, rodadas: 3, paralelo: 4, fila: 10 },
   // Interrompe a execução quando o kit acumula erros, bloqueios repetidos, atritos ou reprocessos: pede para corrigir o kit antes de continuar.

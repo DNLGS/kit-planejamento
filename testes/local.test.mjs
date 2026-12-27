@@ -3,32 +3,13 @@ import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import test from 'node:test';
-import { projeto } from './apoio.mjs';
+import { mockOllama, projeto } from './apoio.mjs';
 import { lerConfig } from '../nucleo/config.mjs';
 import { lerEstado } from '../nucleo/estado.mjs';
 import { aoIniciar } from '../nucleo/eventos.mjs';
 import { definirModeloLocal, executarLocal, extrairToolCallsDoTexto, ferramentasDoPerfil, ligarOllama, montarPedidoLocal, postarSemTeto, resolverAgenteLocal } from '../nucleo/local.mjs';
 import { listarMelhorias } from '../nucleo/melhorias.mjs';
 import { perfilDe } from '../nucleo/escopo.mjs';
-
-function mockOllama(respostas) {
-  let i = 0;
-  const chamadas = [];
-  const fetchFn = async (url, init) => {
-    const body = init?.body ? JSON.parse(init.body) : null;
-    chamadas.push({ url, body });
-    const resp = respostas[i++];
-    if (!resp) throw new Error('sem resposta mockada');
-    if (typeof resp === 'function') return resp(body, chamadas.length);
-    return {
-      ok: true,
-      status: 200,
-      async json() { return resp; },
-      async text() { return JSON.stringify(resp); },
-    };
-  };
-  return { fetchFn, chamadas };
-}
 
 test('local: resolve nomes de papel e agente e expõe só ferramentas do perfil', () => {
   assert.equal(resolverAgenteLocal('ler'), 'leitor');
