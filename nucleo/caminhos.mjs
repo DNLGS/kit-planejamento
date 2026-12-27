@@ -69,10 +69,8 @@ export function contarLinhas(arquivo) {
 }
 
 // Fonte Delphi antigo costuma ser Windows-1252; lido como UTF-8 vira caractere inválido.
-export function lerTexto(arquivo) {
-  const b = fs.readFileSync(arquivo);
-  return isUtf8(b) ? b.toString('utf8') : new TextDecoder('windows-1252').decode(b);
-}
+export const textoDe = (b) => (isUtf8(b) ? b.toString('utf8') : new TextDecoder('windows-1252').decode(b));
+export const lerTexto = (arquivo) => textoDe(fs.readFileSync(arquivo));
 
 // Interpreta uma lista "a.pas (novo, teste) · `b c.ts`:10-40 · src/x/**" → [{ caminho, faixa, novo, teste }]
 // Faixa sozinha repete o arquivo anterior: "a.sql:1-52 · :118-252".

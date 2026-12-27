@@ -13,7 +13,7 @@ import { ehSegredo, mascarar } from './seguranca.mjs';
 const env = { ...process.env, GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'never', GH_PROMPT_DISABLED: '1' };
 const executar = (programa) => (dir, a, timeout = 120e3) => {
   try {
-    return execFileSync(programa, a, { cwd: dir, env, timeout, encoding: 'utf8', maxBuffer: 20e6, stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+    return execFileSync(programa, a, { cwd: dir, env, timeout, encoding: 'utf8', maxBuffer: 20e6, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true }).trim();
   } catch (e) {
     const motivo = e.code === 'ENOENT' ? 'não instalado' : e.code === 'ETIMEDOUT' ? 'demorou demais' : `${e.stderr || ''}${e.stdout || ''}`.trim() || e.message;
     throw Object.assign(new Error(mascarar(`${programa} ${a[0]}: ${motivo}`)), { code: e.code });

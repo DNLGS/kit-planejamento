@@ -1,0 +1,368 @@
+// O que faz o modelo local errar menos: contexto sem corte silencioso, conferência ao gravar, edição pronta, fatos no RETORNO e escrita por partes.
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import { createRequire } from 'node:module';
+import path from 'node:path';
+import test from 'node:test';
+import { acharTypeScript, arquivosDoTs, mockOllama, projeto, TASK } from './apoio.mjs';
+import { separarTrocas } from '../nucleo/ansi.mjs';
+import { checar } from '../nucleo/checar.mjs';
+import { ambienteDoOllama, executarLocal, ligarOllama, montarPedidoLocal, promptSistema } from '../nucleo/local.mjs';
+import { arquivosPorPartes, encaixar, semOutras } from '../nucleo/partes.mjs';
+import { acharTask } from '../nucleo/tarefas.mjs';
+
+const dizer = (content, extra = {}) => ({ message: { role: 'assistant', content }, ...extra });
+const chamar = (...cs) => ({ message: { role: 'assistant', content: '', tool_calls: cs.map(([name, args]) => ({ function: { name, arguments: args } })) } });
+const criar = (caminho, conteudo) => chamar(['escrever_arquivo', { caminho, conteudo }]);
+const erroHttp = (status, texto) => async () => ({ ok: false, status, async text() { return texto; } });
+const ESTOURO = '{"error":"request (5745 tokens) exceeds the available context size (4096 tokens), try increasing it"}';
+const local = { ativo: true, modelo: 'principal:14b', fallback: 'reserva:8b' };
+const comTask = (task, resto = {}) => ({ config: { local }, ...resto, arquivos: { 'docs/planos/cfop.md': `# Plano CFOP\n\n## Sprint 1\n\n${task}`, ...resto.arquivos } });
+const rodar = (p, respostas, op = {}) => {
+  const m = mockOllama(respostas);
+  return executarLocal({ cfg: p.cfg, agente: 'programador', pedido: montarPedidoLocal({ task: 'T-012', instrucao: op.instrucao ?? 'Implemente' }), fetchFn: m.fetchFn, ...op }).then((r) => ({ ...r, chamadas: m.chamadas }));
+};
+const ultima = (chamada) => chamada.body.messages.at(-1).content;
+const ts = acharTypeScript();
+const semTs = ts ? false : 'nenhum TypeScript nesta máquina';
+
+test('local ligar: no ar sem o modelo configurado não é "ligado"', async () => {
+  const cfg = (extra = {}) => ({ local: { ativo: true, url: 'http://127.0.0.1:11434', papeis: ['ler'], ...local, ...extra } });
+  const com = (...nomes) => ({ status: async () => ({ online: true, modelos: nomes.map((nome) => ({ nome })) }) });
+
+  assert.deepEqual(await ligarOllama(cfg(), com('principal:14b')), { ok: true, texto: 'Ollama no ar (http://127.0.0.1:11434).' });
+  assert.equal((await ligarOllama(cfg({ modelo: 'solto' }), com('solto:latest'))).ok, true);
+
+  const reserva = await ligarOllama(cfg(), com('reserva:8b'));
+  assert.equal(reserva.ok, true);
+  assert.match(reserva.texto, /AVISO: falta o modelo principal:14b; vai usar o fallback reserva:8b/);
+
+  const outro = await ligarOllama(cfg(), com('outro:7b'));
+  assert.equal(outro.ok, false);
+  assert.match(outro.texto, /Falta o modelo principal:14b\. Instalados: outro:7b\. Baixe com "ollama pull principal:14b"/);
+
+  let vezes = 0;
+  const vazio = await ligarOllama(cfg(), { status: async () => (vezes++ ? { online: true, modelos: [] } : { online: false, modelos: [] }), abrir: () => () => '', esperaMs: 50, intervaloMs: 1 });
+  assert.deepEqual([vazio.ok, vazio.ligou], [false, true]);
+  assert.match(vazio.texto, /OLLAMA_MODELS/);
+  assert.equal((await ligarOllama(cfg({ modelosPorPapel: { ler: 'leve:3b' } }), com('principal:14b'))).ok, false);
+});
+
+test('local ligar: o servidor recebe as variáveis OLLAMA_* do registro, e o que já está no ambiente tem prioridade', () => {
+  const env = ambienteDoOllama('http://127.0.0.1:9999', { env: { PATH: 'x', OLLAMA_VULKAN: '0' }, registro: () => ({ OLLAMA_MODELS: 'E:\\modelos', OLLAMA_VULKAN: '1', OLLAMA_HOST: '0.0.0.0' }) });
+  assert.deepEqual(env, { PATH: 'x', OLLAMA_MODELS: 'E:\\modelos', OLLAMA_VULKAN: '0', OLLAMA_HOST: '127.0.0.1:9999' });
+});
+
+test('contexto: pede erro em vez de corte silencioso; estourou, tira o resultado mais antigo e mantém task e regras', async (t) => {
+  const p = projeto({ config: { local } });
+  t.after(p.fim);
+  const ler = (inicio) => chamar(['ler_arquivo', { caminho: 'src/grande.mjs', inicio, fim: inicio + 60 }]);
+  const r = await rodar(p, [ler(400), ler(420), erroHttp(400, ESTOURO), dizer('FALTA: nada')]);
+
+  const { body } = r.chamadas[0];
+  assert.deepEqual([body.truncate, body.shift, body.options.num_ctx], [false, false, 16384]);
+  const antes = r.chamadas[2].body.messages;
+  const depois = r.chamadas[3].body.messages;
+  assert.equal(depois.length, antes.length);
+  assert.deepEqual(depois.slice(0, 2), antes.slice(0, 2));
+  assert.match(antes[3].content, /linha 401/);
+  assert.match(depois[3].content, /retirado pelo kit/);
+  assert.deepEqual(depois.at(-1), antes.at(-1));
+  assert.equal(r.usouFallback, false);
+});
+
+test('contexto: sem o que tirar, devolve FALTA com a saída, sem passar para o fallback', async (t) => {
+  const p = projeto({ config: { local } });
+  t.after(p.fim);
+  const grande = await rodar(p, [erroHttp(400, ESTOURO)]);
+  assert.match(grande.resposta, /^FALTA: o pedido não cabe no contexto do modelo local \(16384 tokens\)\. Divida a task/);
+  assert.equal(grande.usouFallback, false);
+
+  const cortada = await rodar(p, [dizer('FEITO: tudo pron', { done_reason: 'length' })]);
+  assert.match(cortada.resposta, /^FALTA: a resposta do modelo local foi cortada no limite do contexto/);
+});
+
+test('conferência: o modelo recebe o erro da gravação, não consegue dizer FEITO com arquivo quebrado e o kit desmente', async (t) => {
+  const p = projeto({ config: { local } });
+  t.after(p.fim);
+  const ok = await rodar(p, [
+    criar('src/cfop.mjs', 'export function validarCfop( {\n  return "";\n}\n'),
+    dizer('FEITO: pronto'),
+    chamar(['editar_arquivo', { caminho: 'src/cfop.mjs', antigo: 'validarCfop( {', novo: 'validarCfop() {' }]),
+    dizer('FEITO: pronto'),
+  ]);
+  assert.match(ultima(ok.chamadas[1]), /^OK: src\/cfop\.mjs gravado\.\nAinda não compila[\s\S]*linha \d+: SyntaxError/);
+  assert.match(ultima(ok.chamadas[2]), /^Ainda não compila\. Corrija com editar_arquivo antes do RETORNO:\nsrc\/cfop\.mjs\nlinha \d+/);
+  assert.equal(ultima(ok.chamadas[3]), 'OK: src/cfop.mjs atualizado.');
+  assert.match(ok.resposta, /^FEITO: pronto/);
+
+  fs.rmSync(path.join(p.raiz, 'src/cfop.mjs'));
+  const teimoso = await rodar(p, [criar('src/cfop.mjs', 'const = 1;\n'), dizer('FEITO: a'), dizer('FEITO: b'), dizer('FEITO: c')]);
+  assert.match(teimoso.resposta, /^FALTA: o relato diz FEITO, mas o kit conferiu: src\/cfop\.mjs não compila\nFEITO: c/);
+  assert.match(teimoso.resposta, /testes: não rodei, porque não compila/);
+});
+
+test('conferência: tipos do TypeScript do projeto; teste pode importar o que ainda não existe', { skip: semTs }, (t) => {
+  const p = projeto({ arquivos: {
+    ...arquivosDoTs(ts),
+    'src/soma.ts': 'export const soma = (a: number, b: number): number => a + b;\n',
+    'src/ruim.ts': "import { soma } from './soma.js';\n\nexport const x: string = soma(1, 2);\n",
+    'src/sem-sintaxe.ts': 'export const = 1;\n',
+    'tests/novo.test.ts': "import { futuro } from '../src/futuro.js';\nimport { soma, media } from '../src/soma.js';\n\nexport const y: string = soma(1, 2);\nfuturo(media);\n",
+    'dados.json': '{"a": }',
+  } });
+  t.after(p.fim);
+  const de = (f) => checar(p.raiz, path.join(p.raiz, f));
+  assert.deepEqual(de('src/soma.ts'), []);
+  assert.deepEqual(de('src/ruim.ts').map((e) => [e.linha, e.codigo]), [[3, 2322]]);
+  assert.equal(de('src/sem-sintaxe.ts')[0].sintaxe, true);
+  assert.deepEqual(de('tests/novo.test.ts').map((e) => [e.linha, e.codigo]), [[4, 2322]]);
+  assert.match(de('dados.json')[0].texto, /JSON inválido/);
+  assert.equal(de('docs/CONSTITUTION.md'), null);
+  // Mudou no disco, muda a resposta: a memória do compilador não pode guardar a versão antiga.
+  fs.writeFileSync(path.join(p.raiz, 'src/soma.ts'), 'export const soma = (a: number, b: number): string => `${a + b}`;\n');
+  assert.deepEqual(de('src/ruim.ts'), []);
+});
+
+const TROCA = (arq, de, para) => `TROCAR: ${arq}\n<<<<<<<\n${de}\n=======\n${para}\n>>>>>>>`;
+
+test('conferência: diz onde a variável certa existe, em vez de só recusar o tipo', { skip: semTs }, (t) => {
+  const corpo = (dentro, fora, extra = '') => `export class Conexao { abrir = true; }
+export async function comBanco<T>(fn: (trx: Conexao) => Promise<T>): Promise<T> { return fn(new Conexao()); }
+async function ler(c: Conexao, id: string): Promise<string> { return String(c.abrir) + id; }
+export async function ver(ctx: { id: string }${extra}): Promise<string> {
+  const id = await comBanco(async (trx) => {
+    ${dentro}
+  });
+  return ${fora};
+}
+`;
+  const p = projeto({ arquivos: { ...arquivosDoTs(ts), 'src/a.ts': corpo("return ler(trx, 'a');", 'ler(ctx, id)'), 'src/b.ts': corpo("return ler(trx, 'a');", 'ler(trx, id)'), 'src/c.ts': corpo("return ler(trx, 'a');", 'ler(ctx, id)', ', conexao: Conexao'), 'src/d.ts': corpo("return ler(trx, 'a');", '(await ler(new Conexao(), 5)) + id') } });
+  t.after(p.fim);
+  const erro = (arq) => { const e = checar(p.raiz, path.join(p.raiz, arq)); assert.equal(e.length, 1, JSON.stringify(e)); return e[0].texto; };
+  const dica = 'só existe dentro do bloco que começa em "const id = await comBanco(async (trx) => {": ponha esta linha lá dentro, antes de o bloco fechar.';
+  assert.equal(erro('src/a.ts'), `Argument of type '{ id: string; }' is not assignable to parameter of type 'Conexao'. trx tem o tipo certo, mas ${dica}`);
+  assert.equal(erro('src/b.ts'), `Cannot find name 'trx'. trx ${dica}`);
+  assert.match(erro('src/c.ts'), / Use conexao\.$/);
+  fs.writeFileSync(path.join(p.raiz, 'src/e.ts'), "declare const crypto: { randomUUID(): string };\nexport const a = crypto.randomBytes(32);\n");
+  assert.match(erro('src/e.ts'), /crypto global\. Ponha import \{ randomBytes \} from 'node:crypto'; antes do código e chame randomBytes\(\.\.\.\) direto\.$/);
+  assert.doesNotMatch(erro('src/d.ts'), /Use |bloco/); // texto ou número: várias serviriam, a dica só confundiria
+});
+
+test('edição pronta: o kit aplica sem chamar o modelo, com as mesmas travas, e tudo ou nada', async (t) => {
+  const p = projeto({ config: { local }, arquivos: { 'src/cfop.mjs': 'export const a = 1;\r\nexport const b = 2;\r\n' } });
+  t.after(p.fim);
+  const ler = () => fs.readFileSync(path.join(p.raiz, 'src/cfop.mjs'), 'utf8');
+
+  const feito = await rodar(p, [], { instrucao: TROCA('src/cfop.mjs', 'export const b = 2;', 'export const b = 3;') });
+  assert.equal(feito.chamadas.length, 0);
+  assert.match(feito.resposta, /^FEITO: edição pronta aplicada pelo kit, sem modelo: src\/cfop\.mjs \(1 trecho\)/);
+  assert.match(feito.resposta, /- alterados: src\/cfop\.mjs/);
+  assert.equal(ler(), 'export const a = 1;\r\nexport const b = 3;\r\n');
+
+  const nada = await rodar(p, [], { instrucao: `${TROCA('src/cfop.mjs', 'export const a = 1;', 'export const a = 9;')}\n${TROCA('src/cfop.mjs', 'não existe', 'x')}` });
+  assert.match(nada.resposta, /^FALTA: edição pronta não aplicada, nada foi alterado — src\/cfop\.mjs: trecho não encontrado/);
+  const fora = await rodar(p, [], { instrucao: TROCA('src/outro.mjs', 'export const x = 1;', 'export const x = 2;') });
+  assert.match(fora.resposta, /^FALTA: .*fora de ARQ/);
+  assert.equal(ler(), 'export const a = 1;\r\nexport const b = 3;\r\n');
+
+  const dois = await rodar(p, [], { instrucao: `${TROCA('src/cfop.mjs', 'export const a = 1;', 'export const a = 5;')}\n${TROCA('src/cfop.mjs', 'export const b = 3;', 'export const b = 6;')}` });
+  assert.match(dois.resposta, /src\/cfop\.mjs \(2 trechos\)/);
+  assert.equal(ler(), 'export const a = 5;\r\nexport const b = 6;\r\n');
+
+  const misto = await rodar(p, [dizer('FEITO: resto')], { instrucao: `${TROCA('src/cfop.mjs', 'export const a = 5;', 'export const a = 7;')}\n\nDepois crie a função c.` });
+  assert.match(misto.chamadas[0].body.messages[1].content, /Depois crie a função c\.[\s\S]*O KIT JÁ APLICOU: src\/cfop\.mjs \(1 trecho\)\. Não refaça\./);
+  assert.doesNotMatch(misto.chamadas[0].body.messages[1].content, /<<<<<<</);
+});
+
+test('edição pronta: separa blocos do pedido e recusa bloco malformado', () => {
+  const r = separarTrocas(`TASK: T-012\n${TROCA('src/a.mjs', 'x', 'y')}\n\n<<<<<<<\nTROCAR: z\n=======\n>>>>>>>\nExplique.`);
+  assert.deepEqual(r.arquivos, [{ caminho: 'src/a.mjs', trocas: [{ de: ['x'], para: ['y'] }, { de: ['TROCAR: z'], para: [] }] }]);
+  assert.equal(r.resto, 'TASK: T-012\nExplique.');
+  assert.deepEqual(separarTrocas('só texto <<<<<<< no meio'), { arquivos: [], resto: 'só texto <<<<<<< no meio' });
+  assert.throws(() => separarTrocas('TROCAR: a.mjs\n<<<<<<<\nx\n>>>>>>>'));
+});
+
+test('fatos: FEITO sem arquivo alterado ou com teste falhando vira FALTA; no testador, falhar é o esperado', async (t) => {
+  const task = TASK.replace('`npm test` verde', '`node --test tests/cfop.test.mjs` · `npm test` verdes');
+  const teste = (valor) => `import assert from 'node:assert/strict';\nimport test from 'node:test';\nimport { validarCfop } from '../src/cfop.mjs';\n\ntest('cfop', () => assert.equal(validarCfop(), '${valor}'));\n`;
+  const p = projeto(comTask(task, { arquivos: { 'tests/cfop.test.mjs': teste('ok') } }));
+  t.after(p.fim);
+  const codigo = (v) => criar('src/cfop.mjs', `export const validarCfop = () => '${v}';\n`);
+
+  const mentiu = await rodar(p, [dizer('FEITO: implementei tudo\nTESTES: passou')]);
+  assert.match(mentiu.resposta, /^FALTA: o relato diz FEITO, mas o kit conferiu: nenhum arquivo foi alterado\nFEITO: implementei/);
+  assert.match(mentiu.resposta, /CONFERIDO PELO KIT \(vale mais que o relato\)\n- alterados: nenhum arquivo$/);
+
+  // Sem TypeScript no projeto a falha volta na conversa, até 2 vezes.
+  const feito = dizer('FEITO: ok\nTESTES: passou');
+  const falhou = await rodar(p, [codigo('ruim'), feito, feito, feito]);
+  assert.match(ultima(falhou.chamadas[2]), /^O teste falhou, e ele está certo[\s\S]*AssertionError[\s\S]*ruim/);
+  assert.match(falhou.resposta, /^FALTA: .*`node --test tests\/cfop\.test\.mjs` falhou\n/);
+  assert.match(falhou.resposta, /`node --test tests\/cfop\.test\.mjs`: falhou\n[\s\S]*ruim/);
+
+  const passou = await rodar(p, [chamar(['editar_arquivo', { caminho: 'src/cfop.mjs', antigo: 'ruim', novo: 'ok' }]), dizer('FEITO: ok')]);
+  assert.match(passou.resposta, /^FEITO: ok\n\nCONFERIDO PELO KIT[\s\S]*- alterados: src\/cfop\.mjs\n- `node --test tests\/cfop\.test\.mjs`: passou$/);
+
+  const testador = await rodar(p, [chamar(['editar_arquivo', { caminho: 'tests/cfop.test.mjs', antigo: "'ok'", novo: "'outro'" }]), dizer('FEITO: teste')], { agente: 'testador' });
+  assert.match(testador.resposta, /^FEITO: teste\n[\s\S]*falhou \(antes do código, é o esperado/);
+});
+
+const TASK_TS = TASK
+  .replace('- ARQ: src/cfop.mjs (novo) · tests/cfop.test.mjs (novo, teste)', '- ARQ: src/cfop.controller.ts (novo) · src/cfop.service.ts (novo) · tests/cfop.test.ts (novo, teste)')
+  .replace('- LER: src/grande.mjs:400-480 · src/cte.mjs', '- LER: src/banco.ts')
+  .replace('- PADRÃO: copiar estilo de src/cte.mjs', '- PADRÃO: nenhum');
+const BANCO = 'export class Banco {\n  async ler(id: string): Promise<string> {\n    return id;\n  }\n}\nexport const Injetavel = () => (alvo: unknown): void => void alvo;\n';
+const projetoTs = (extra = {}) => projeto(comTask(TASK_TS, { arquivos: { ...arquivosDoTs(ts), 'src/banco.ts': BANCO, ...extra } }));
+const ESQUELETO = `Claro:
+\`\`\`ts
+import { Banco, Injetavel } from './banco.js';
+
+@Injetavel()
+export class CfopService {
+  constructor(private readonly banco: Banco) {}
+
+  async ver(id: string): Promise<string> {
+    return this.banco.inventado(id);
+  }
+
+  private limpar(texto: string): string {
+    return texto;
+  }
+}
+\`\`\``;
+const PEDIDO_TS = 'Escreva cfop.service.ts.\n- ver(id: string): lê do banco e limpa\n  usa this.banco.ler\n- limpar(texto: string): tira espaços\nNunca registre em log.';
+
+test('por partes: o kit esvazia o esqueleto, pede uma função por vez, devolve o erro do compilador e junta tudo', { skip: semTs }, async (t) => {
+  const p = projetoTs();
+  t.after(p.fim);
+  const r = await rodar(p, [
+    dizer(ESQUELETO),
+    dizer('  return texto.trim();\n}'), // continuou da assinatura
+    dizer('```ts\nasync ver(id: string): Promise<string> {\n  return this.limpar(await this.banco.buscar(id));\n}\n```'), // começou de novo
+    dizer("```ts\nimport { randomUUID } from 'node:crypto';\nimport { Banco } from './banco.js';\nasync ver(id: string): Promise<string> {\n  return this.limpar(await this.banco.ler(id));\n}\n```"),
+    dizer('```ts\nasync ver(id: string): Promise<string> {\n  return this.limpar(await this.banco.ler(id));\n}\n```'),
+  ], { instrucao: PEDIDO_TS });
+
+  const conversa = r.chamadas.map((c) => c.body.messages);
+  assert.equal(r.chamadas.every((c) => !c.body.tools), true);
+  assert.match(conversa[0][1].content, /DECLARAÇÕES[\s\S]*src\/banco\.ts[\s\S]*ler\(id: string\): Promise<string>[\s\S]*ESCREVA AGORA só o ESQUELETO de src\/cfop\.service\.ts/);
+  // A interna vem antes: ver chama limpar. E cada pedido só fala da sua função.
+  assert.match(conversa[1][1].content, /KIT: falta escrever[\s\S]*ESCREVA AGORA só o método limpar da classe CfopService/);
+  assert.doesNotMatch(conversa[1][1].content, /inventado|lê do banco e limpa|usa this\.banco\.ler/);
+  assert.match(conversa[1][1].content, /tira espaços\nNunca registre em log/);
+  // A resposta já começa na assinatura, e a correção traz a linha errada marcada, com o que o tipo tem de verdade.
+  assert.deepEqual(conversa[2].map((m) => m.role), ['system', 'user', 'assistant']);
+  assert.equal(conversa[2][2].content, '```ts\n  async ver(id: string): Promise<string> {\n');
+  assert.match(conversa[3][1].content, /RECUSOU ESTE CÓDIGO[\s\S]*return this\.limpar\(await this\.banco\.buscar\(id\)\); \/\/ ← ERRO: .*'buscar'.* Esse tipo tem: ler\n/);
+  assert.ok(r.chamadas[3].body.options.temperature > r.chamadas[2].body.options.temperature);
+
+  assert.match(r.resposta, /^FEITO: escrito por partes: src\/cfop\.service\.ts \(2 função\(ões\)\)/);
+  assert.equal(fs.readFileSync(path.join(p.raiz, 'src/cfop.service.ts'), 'utf8').includes('KIT: falta escrever'), false);
+  assert.match(fs.readFileSync(path.join(p.raiz, 'src/cfop.service.ts'), 'utf8'), /@Injetavel\(\)\nexport class CfopService \{[\s\S]*private limpar\(texto: string\): string \{\n\s+return texto\.trim\(\);/);
+});
+
+test('por partes: função que não sai fica marcada, vira FALTA, e a próxima delegação continua daí', { skip: semTs }, async (t) => {
+  const p = projetoTs();
+  t.after(p.fim);
+  const limpar = dizer('```ts\nprivate limpar(texto: string): string {\n  return texto.trim();\n}\n```');
+  const ruim = dizer('```ts\nasync ver(id: string): Promise<string> {\n  return 1;\n}\n```');
+  const calou = dizer('  return 1 as any;\n}');
+  const r = await rodar(p, [dizer(ESQUELETO), limpar, calou, ruim, ruim, ruim], { instrucao: PEDIDO_TS });
+  assert.match(r.chamadas[3].body.messages[1].content, /RECUSADA: Não cale o compilador/);
+  assert.match(r.chamadas.at(-1).body.messages[1].content, /MESMO CÓDIGO[\s\S]*de outro jeito/);
+  assert.match(r.resposta, /^FALTA: src\/cfop\.service\.ts — ficou sem código em ver [\s\S]*ver: linha \d+: TS2322[\s\S]*Escritos: limpar/);
+
+  const de = await rodar(p, [dizer('```ts\nasync ver(id: string): Promise<string> {\n  return this.limpar(await this.banco.ler(id));\n}\n```')], { instrucao: PEDIDO_TS });
+  assert.equal(de.chamadas.length, 1);
+  assert.match(de.resposta, /^FEITO: escrito por partes/);
+});
+
+test('por partes: a função que não saiu volta uma vez no fim, com as vizinhas já prontas', { skip: semTs }, async (t) => {
+  const p = projetoTs();
+  t.after(p.fim);
+  const ruim = dizer('  return 1;\n}');
+  const r = await rodar(p, [dizer(ESQUELETO), ruim, ruim, ruim, ruim, dizer('  return this.limpar(await this.banco.ler(id));\n}'), dizer('  return texto.trim();\n}')], { instrucao: PEDIDO_TS });
+  assert.equal(r.chamadas.length, 7);
+  assert.match(r.chamadas[6].body.messages[1].content, /await this\.banco\.ler\(id\)[\s\S]*só o método limpar/);
+  assert.match(r.resposta, /^FEITO: escrito por partes/);
+});
+
+test('imports: o kit põe o que falta e tira o que sobra, sem gastar tentativa do modelo', { skip: semTs }, async (t) => {
+  const p = projetoTs({ 'src/tipos.ts': 'export type Uf = string;\n' });
+  t.after(p.fim);
+  const ler = () => fs.readFileSync(path.join(p.raiz, 'src/cfop.service.ts'), 'utf8');
+  const r = await rodar(p, [
+    dizer("```ts\nimport { Injetavel, Uf } from './banco.js';\nimport { Banco } from './nao-existe.js';\n\nexport class CfopService {\n  constructor(private readonly banco: Banco) {}\n\n  async ver(uf: Uf): Promise<string> {}\n}\n```"),
+    dizer('```ts\nasync ver(uf: Uf): Promise<string> {\n  return this.banco.ler(uf);\n}\n```'),
+  ], { instrucao: 'Escreva cfop.service.ts.' });
+  assert.match(r.resposta, /^FEITO: escrito por partes/);
+  assert.match(ler(), /import \{ Banco \} from '\.\/banco\.js';/);
+  assert.match(ler(), /import \{ Uf \} from '\.\/tipos\.js';/);
+  assert.doesNotMatch(ler(), /Injetavel/);
+
+  const conversa = await rodar(p, [
+    chamar(['editar_arquivo', { caminho: 'src/cfop.service.ts', antigo: 'return this.banco.ler(uf);', novo: 'Injetavel();\n  return this.banco.ler(uf);' }]),
+    dizer('FEITO: ok'),
+  ], { instrucao: 'Corrija cfop.service.ts.' });
+  assert.equal(ultima(conversa.chamadas.at(-1)), 'OK: src/cfop.service.ts atualizado. O kit acertou os imports.');
+  assert.match(ler(), /import \{[^}]*Injetavel[^}]*\} from '\.\/banco\.js';/);
+});
+
+test('por partes: serviço antes do controller, só com TypeScript no projeto e dá para desligar', { skip: semTs }, async (t) => {
+  const p = projetoTs();
+  const semNada = projeto(comTask(TASK_TS));
+  t.after(() => { p.fim(); semNada.fim(); });
+  const de = (q, pedido) => arquivosPorPartes({ task: acharTask(q.cfg, 'T-012'), dir: q.raiz, pedido });
+  assert.deepEqual(de(p, 'Implemente'), ['src/cfop.service.ts', 'src/cfop.controller.ts']);
+  assert.deepEqual(de(p, 'Só o cfop.controller.ts'), ['src/cfop.controller.ts']);
+  assert.deepEqual(de(semNada, 'Implemente'), []);
+  fs.writeFileSync(path.join(p.raiz, 'src/cfop.service.ts'), 'export const a = 1;\n');
+  assert.deepEqual(de(p, 'Corrija cfop.service.ts'), []);
+  assert.deepEqual(de(p, 'Implemente'), ['src/cfop.controller.ts']);
+  fs.rmSync(path.join(p.raiz, 'src/cfop.service.ts'));
+
+  p.cfg.local.porPartes = false;
+  const r = await rodar(p, [dizer('FALTA: nada')]);
+  assert.ok(r.chamadas[0].body.tools.length);
+});
+
+test('por partes: parêntese que ficou aberto volta com a linha onde abriu, não só "esperava )"', { skip: semTs }, async (t) => {
+  const p = projetoTs();
+  t.after(p.fim);
+  const aberto = dizer("    return Promise.resolve(id).then(async (x) => {\n      const nome = await this.banco.ler(x);\n    return this.limpar(nome);\n  }");
+  const r = await rodar(p, [dizer(ESQUELETO), dizer('    return texto.trim();\n  }'), aberto, dizer('    return this.limpar(await this.banco.ler(id));\n  }')], { instrucao: PEDIDO_TS });
+  const recado = r.chamadas[3].body.messages[1].content;
+  assert.match(recado, /RECUSADA: Resposta recusada: o parêntese aberto em "return Promise\.resolve\(id\)\.then\(async \(x\) => \{" não foi fechado/);
+  assert.match(recado, /async ver\(id: string\): Promise<string> \{\n {4}return Promise\.resolve\(id\)\.then\(async \(x\) => \{ \/\/ ← ERRO: /);
+  assert.match(r.resposta, /^FEITO: escrito por partes/);
+});
+
+test('por partes: o método entra com o recuo da classe, sem mexer no texto entre crases', { skip: semTs }, () => {
+  const lib = createRequire(import.meta.url)(ts);
+  const base = 'export class A {\n  um(id: string): string {\n    throw new Error(\'x\');\n  }\n\n  dois(): number {\n    return 2;\n  }\n}\n';
+  const certo = base.replace("throw new Error('x');", 'const sql = `\nselect 1\n  where id = ${\n      id\n    }\n`;\n\n    return sql;');
+  const como = (corpo) => encaixar(lib, 'a.ts', base, { nome: 'um', dono: 'A' }, corpo).texto;
+  assert.equal(como('um(id: string): string {\n  const sql = `\nselect 1\n  where id = ${\n    id\n  }\n`;\n\n  return sql;\n}'), certo);
+  assert.equal(como('um(id: string): string {\n    const sql = `\nselect 1\n  where id = ${\n      id\n    }\n`;\n\n    return sql;\n  }'), certo);
+  assert.equal(como('um(id: string): string {\n        const sql = `\nselect 1\n  where id = ${\n          id\n        }\n`;\n\n        return sql;\n      }'), certo);
+});
+
+test('por partes: pedido sem os itens das outras funções', () => {
+  const pedido = 'Regras gerais.\n- criar(a): grava\n  1. insert\n\n  2. devolve\n- `ver`(b): lê\n  select\n- criarVarios(c): repete\nNunca logue.';
+  assert.equal(semOutras(pedido, 'ver', ['criar', 'ver']), 'Regras gerais.\n- `ver`(b): lê\n  select\n- criarVarios(c): repete\nNunca logue.');
+  assert.equal(semOutras(pedido, 'ver', ['ver']), pedido);
+});
+
+test('instruções curtas: o modelo local recebe só o que serve a ele, sem ferramenta que não tem', (t) => {
+  const p = projeto({ config: { local } });
+  t.after(p.fim);
+  for (const agente of ['programador', 'testador']) {
+    const texto = promptSistema(p.cfg, agente, 'kit');
+    assert.doesNotMatch(texto, /\b(Read|Grep|Edit|Write)\b|\{\{KIT\}\}/);
+    assert.match(texto, /FEITO:[\s\S]*FALTA:[\s\S]*editar_arquivo/);
+    assert.ok(texto.length < 2500, `${agente}: ${texto.length}`);
+  }
+  // Quem dá veredito continua com as regras completas.
+  assert.match(promptSistema(p.cfg, 'verificador', 'kit'), /VEREDITO: APROVADO \| REPROVADO[\s\S]*REPROVADO - AMBIENTE/);
+});

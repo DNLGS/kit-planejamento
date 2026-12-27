@@ -32,7 +32,7 @@ const proprio = (cfg, agente) => /^[\w-]+$/.test(agente)
 
 function alterados(raiz) {
   try {
-    const git = (...a) => execFileSync('git', ['-C', raiz, ...a], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).split('\n').filter(Boolean);
+    const git = (...a) => execFileSync('git', ['-C', raiz, ...a], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true }).split('\n').filter(Boolean);
     const locais = [...git('diff', '--name-only', '--relative', 'HEAD'), ...git('ls-files', '--others', '--exclude-standard')];
     return (locais.length ? locais : git('show', '--name-only', '--relative', '--format=', 'HEAD')).map((caminho) => ({ caminho, faixa: null }));
   } catch {

@@ -21,16 +21,16 @@ function casa(t) {
   };
   delete env.CLAUDE_PROJECT_DIR;
   const rodar = (cwd, ...a) => {
-    const r = spawnSync(process.execPath, [CLI, ...a], { cwd, env, encoding: 'utf8' });
+    const r = spawnSync(process.execPath, [CLI, ...a], { cwd, env, encoding: 'utf8', windowsHide: true });
     return { ...r, tudo: r.stdout + r.stderr };
   };
   const hook = (e) => {
-    const r = spawnSync(process.execPath, [path.join(dir, '.kit-agentes/adaptadores/claude/hook.mjs')], { env, input: JSON.stringify(e), encoding: 'utf8' });
+    const r = spawnSync(process.execPath, [path.join(dir, '.kit-agentes/adaptadores/claude/hook.mjs')], { env, input: JSON.stringify(e), encoding: 'utf8', windowsHide: true });
     assert.equal(r.status, 0, r.stderr);
     return r.stdout ? JSON.parse(r.stdout) : null;
   };
   const hookAgy = (e) => {
-    const r = spawnSync(process.execPath, [path.join(dir, '.kit-agentes/adaptadores/antigravity/hook.mjs')], { env, input: JSON.stringify(e), encoding: 'utf8' });
+    const r = spawnSync(process.execPath, [path.join(dir, '.kit-agentes/adaptadores/antigravity/hook.mjs')], { env, input: JSON.stringify(e), encoding: 'utf8', windowsHide: true });
     assert.equal(r.status, 0, r.stderr);
     return r.stdout ? JSON.parse(r.stdout) : null;
   };
@@ -396,8 +396,8 @@ test('hook do Claude: falha não segura outra sessão, veredito ausente é cobra
 
   // CLAUDE_PROJECT_DIR no checkout principal, sessão numa worktree: o planejador lê e escreve na worktree.
   const wt = path.join(p.raiz, '.claude/worktrees/x');
-  spawnSync('git', ['-C', p.raiz, 'worktree', 'add', '-q', '-b', 'x', wt]);
-  const naWt = (extra) => JSON.parse(spawnSync(process.execPath, [c.p('.kit-agentes/adaptadores/claude/hook.mjs')], { env: { ...process.env, KIT_CASA: c.dir, CLAUDE_PROJECT_DIR: p.raiz }, input: JSON.stringify({ cwd: wt, session_id: 'W', hook_event_name: 'PreToolUse', ...extra }), encoding: 'utf8' }).stdout || 'null');
+  spawnSync('git', ['-C', p.raiz, 'worktree', 'add', '-q', '-b', 'x', wt], { windowsHide: true });
+  const naWt = (extra) => JSON.parse(spawnSync(process.execPath, [c.p('.kit-agentes/adaptadores/claude/hook.mjs')], { env: { ...process.env, KIT_CASA: c.dir, CLAUDE_PROJECT_DIR: p.raiz }, input: JSON.stringify({ cwd: wt, session_id: 'W', hook_event_name: 'PreToolUse', ...extra }), encoding: 'utf8', windowsHide: true }).stdout || 'null');
   const pl = naWt({ tool_name: 'Agent', tool_input: { subagent_type: 'planejador', prompt: 'planeje' } }).hookSpecificOutput.updatedInput.prompt;
   const tp = c.p('p1.jsonl');
   fs.writeFileSync(tp, JSON.stringify({ message: { content: pl } }));

@@ -19,7 +19,7 @@ import { custos } from './nucleo/custo.mjs';
 import { conferir, doKit } from './nucleo/despacho.mjs';
 import { atualizar, garantirPasta } from './nucleo/estado.mjs';
 import { depoisDeEditar } from './nucleo/eventos.mjs';
-import { definirModeloLocal, executarLocal, ligarOllama, montarPedidoLocal, statusOllama } from './nucleo/local.mjs';
+import { definirModeloLocal, executarLocal, ligarOllama, modelosAusentes, montarPedidoLocal, statusOllama } from './nucleo/local.mjs';
 import { cheia, listarMelhorias, registrar, resolverMelhorias } from './nucleo/melhorias.mjs';
 import { definirVault, gravarNota, listarNotas, pastas, semFrente, vault } from './nucleo/obsidian.mjs';
 import { avisoRunner, criar, descartar, integrar, ver } from './nucleo/paralelo.mjs';
@@ -333,6 +333,8 @@ const COMANDOS = {
       if (st.modelos.length) {
         dizer(`Modelos instalados:\n${st.modelos.map((m) => `- ${m.nome}${m.tamanhoGb ? ` (${m.tamanhoGb} GB)` : ''}${m.quantizacao ? ` · ${m.quantizacao}` : ''}`).join('\n')}`);
       }
+      const faltam = st.online ? modelosAusentes(c, st) : [];
+      if (c.local?.ativo && faltam.length) dizer(`AVISO: modelo da config não instalado: ${faltam.join(', ')}. Rode "local ligar" para ver o que fazer`);
       if (st.carregados.length) {
         dizer(`Carregados agora:\n${st.carregados.map((m) => `- ${m.nome} · VRAM ${m.vramGb}/${m.totalGb} GB`).join('\n')}`);
       }
@@ -489,7 +491,7 @@ const COMANDOS = {
         const s = fs.existsSync(path.join(dir, 'settings.json')) ? fs.readFileSync(path.join(dir, 'settings.json'), 'utf8') : '';
         ver(s.includes('.kit-agentes'), 'Claude Code: hooks no settings.json', 'instalar de novo');
         const hook = path.join(INSTALADO(), 'adaptadores', 'claude', 'hook.mjs');
-        const testar = (entrada) => { try { return execFileSync(process.execPath, [hook], { input: JSON.stringify(entrada), encoding: 'utf8', env: { ...process.env, KIT_SEM_REGISTRO: '1' } }); } catch (e) { return e.message; } };
+        const testar = (entrada) => { try { return execFileSync(process.execPath, [hook], { input: JSON.stringify(entrada), encoding: 'utf8', env: { ...process.env, KIT_SEM_REGISTRO: '1' }, windowsHide: true }); } catch (e) { return e.message; } };
         ver(/deny/.test(testar({ hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command: 'rm -rf x' }, cwd: process.cwd() })), 'Claude Code: hook bloqueia comando perigoso');
         ver(s && !/hooks[\\/]+sdd/.test(s), 'Claude Code: sem hooks do kit antigo', 'remova as entradas hooks/sdd do settings.json');
       }
@@ -497,7 +499,7 @@ const COMANDOS = {
       if (ia === 'antigravity') {
         ver(fs.existsSync(path.join(dir, 'plugin.json')) && fs.existsSync(path.join(dir, 'hooks.json')), 'Antigravity: plugin.json e hooks.json', 'instalar de novo');
         const hook = path.join(INSTALADO(), 'adaptadores', 'antigravity', 'hook.mjs');
-        const testar = (entrada) => { try { return execFileSync(process.execPath, [hook], { input: JSON.stringify(entrada), encoding: 'utf8', env: { ...process.env, KIT_SEM_REGISTRO: '1' } }); } catch (e) { return e.message; } };
+        const testar = (entrada) => { try { return execFileSync(process.execPath, [hook], { input: JSON.stringify(entrada), encoding: 'utf8', env: { ...process.env, KIT_SEM_REGISTRO: '1' }, windowsHide: true }); } catch (e) { return e.message; } };
         ver(/deny/.test(testar({ hookEventName: 'PreToolUse', toolCall: { name: 'run_command', args: { CommandLine: 'rm -rf x' } }, cwd: process.cwd() })), 'Antigravity: hook bloqueia comando perigoso');
       }
     }

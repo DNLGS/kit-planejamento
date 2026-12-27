@@ -3,32 +3,13 @@ import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import test from 'node:test';
-import { projeto } from './apoio.mjs';
+import { mockOllama, projeto } from './apoio.mjs';
 import { lerConfig } from '../nucleo/config.mjs';
 import { lerEstado } from '../nucleo/estado.mjs';
 import { aoIniciar } from '../nucleo/eventos.mjs';
 import { definirModeloLocal, executarLocal, extrairToolCallsDoTexto, ferramentasDoPerfil, ligarOllama, montarPedidoLocal, postarSemTeto, resolverAgenteLocal } from '../nucleo/local.mjs';
 import { listarMelhorias } from '../nucleo/melhorias.mjs';
 import { perfilDe } from '../nucleo/escopo.mjs';
-
-function mockOllama(respostas) {
-  let i = 0;
-  const chamadas = [];
-  const fetchFn = async (url, init) => {
-    const body = init?.body ? JSON.parse(init.body) : null;
-    chamadas.push({ url, body });
-    const resp = respostas[i++];
-    if (!resp) throw new Error('sem resposta mockada');
-    if (typeof resp === 'function') return resp(body, chamadas.length);
-    return {
-      ok: true,
-      status: 200,
-      async json() { return resp; },
-      async text() { return JSON.stringify(resp); },
-    };
-  };
-  return { fetchFn, chamadas };
-}
 
 test('local: resolve nomes de papel e agente e expõe só ferramentas do perfil', () => {
   assert.equal(resolverAgenteLocal('ler'), 'leitor');
@@ -104,7 +85,7 @@ test('local: programador lê, cria arquivo no escopo, respeita bloqueio de segre
 });
 
 test('local: troca automaticamente para o modelo fallback quando o principal falha com 404/timeout', async (t) => {
-  const p = projeto({ config: { local: { ativo: true, modelo: 'qwen3:8b', fallback: 'qwen2.5-coder:7b' } } });
+  const p = projeto({ config: { local: { ativo: true, leitorPorMapa: false, modelo: 'qwen3:8b', fallback: 'qwen2.5-coder:7b' } } });
   t.after(p.fim);
   const cfg = lerConfig(p.raiz);
   const logs = [];
@@ -176,7 +157,7 @@ test('local: interpreta tool call emitido como JSON no texto (estilo qwen2.5-cod
   assert.equal(c.length, 1);
   assert.equal(c[0].function.name, 'ler_arquivo');
 
-  const p = projeto({ config: { local: { ativo: true, modelo: 'qwen2.5-coder:7b' } } });
+  const p = projeto({ config: { local: { ativo: true, leitorPorMapa: false, modelo: 'qwen2.5-coder:7b' } } });
   t.after(p.fim);
   const cfg = lerConfig(p.raiz);
   const { fetchFn } = mockOllama([
@@ -269,7 +250,7 @@ test('local: chamada ao Ollama não usa o fetch do Node (corta em 300 s); só o 
     res.end(JSON.stringify({ message: { role: 'assistant', content: 'ACHADO: ação' } }));
   });
   await new Promise((r) => { srv.listen(0, '127.0.0.1', r); });
-  const p = projeto({ config: { local: { ativo: true, url: `http://127.0.0.1:${srv.address().port}`, modelo: 'lento', fallback: 'rapido', timeoutMs: 1000 } } });
+  const p = projeto({ config: { local: { ativo: true, leitorPorMapa: false, url: `http://127.0.0.1:${srv.address().port}`, modelo: 'lento', fallback: 'rapido', timeoutMs: 1000 } } });
   const original = globalThis.fetch;
   globalThis.fetch = () => { throw new Error('não deveria usar fetch'); };
   t.after(() => { globalThis.fetch = original; srv.closeAllConnections(); srv.close(); p.fim(); });

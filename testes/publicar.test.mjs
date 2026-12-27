@@ -16,7 +16,7 @@ function comRemoto(t, { config = {}, checks = () => '' } = {}) {
   const pasta = fs.mkdtempSync(path.join(process.env.TEMP, 'remoto-'));
   const remoto = path.join(pasta, 'r.git');
   const outro = path.join(pasta, 'outro');
-  const em = (dir) => (...a) => execFileSync('git', ['-C', dir, ...a], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+  const em = (dir) => (...a) => execFileSync('git', ['-C', dir, ...a], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true }).trim();
   const g = em(p.raiz);
   const identificar = (f) => { f('config', 'user.name', 't'); f('config', 'user.email', 't@t'); f('config', 'core.autocrlf', 'false'); };
   identificar(g);

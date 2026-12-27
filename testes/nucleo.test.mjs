@@ -75,7 +75,7 @@ test('defeito 6: gravações simultâneas no estado não se perdem', async (t) =
   const p = usar(t);
   const url = pathToFileURL(path.resolve('nucleo/estado.mjs')).href;
   const codigo = (n) => `import(${JSON.stringify(url)}).then(({atualizar})=>{for(let i=0;i<20;i++)atualizar(${JSON.stringify(p.raiz)},(e)=>{e.sujo['${n}-'+i]=1})})`;
-  await Promise.all([1, 2, 3, 4].map((n) => new Promise((ok, erro) => spawn(process.execPath, ['-e', codigo(n)], { stdio: 'inherit' }).on('exit', (c) => (c ? erro(new Error(`saída ${c}`)) : ok())))));
+  await Promise.all([1, 2, 3, 4].map((n) => new Promise((ok, erro) => spawn(process.execPath, ['-e', codigo(n)], { stdio: 'inherit', windowsHide: true }).on('exit', (c) => (c ? erro(new Error(`saída ${c}`)) : ok())))));
   assert.equal(Object.keys(lerEstado(p.raiz).sujo).length, 80);
 });
 
@@ -102,7 +102,7 @@ test('config: quebrada vale o padrão e avisa; sem projeto fica inativa; modelo 
 test('config: worktree usa a config e o estado do checkout principal', (t) => {
   const p = usar(t, { git: true });
   const wt = `${p.raiz}-T-012`;
-  execFileSync('git', ['-C', p.raiz, 'worktree', 'add', '-q', wt, '-b', 'kit/T-012'], { stdio: 'ignore' });
+  execFileSync('git', ['-C', p.raiz, 'worktree', 'add', '-q', wt, '-b', 'kit/T-012'], { stdio: 'ignore', windowsHide: true });
   t.after(() => fs.rmSync(wt, { recursive: true, force: true, maxRetries: 3 }));
   fs.rmSync(path.join(wt, '.kit'), { recursive: true });
   const c = lerConfig(path.join(wt, 'src'));
@@ -533,7 +533,7 @@ test('despacho: sem marca, só vincula quando não há dúvida', (t) => {
 test('despacho: segunda task no mesmo checkout pede worktree, e a worktree isola', (t) => {
   const p = usar(t, { git: true, arquivos: { 'docs/planos/b.md': TASK.replace('T-012', 'T-013').replaceAll('cfop.', 'uf.') } });
   const wt = `${p.raiz}-T-013`;
-  execFileSync('git', ['-C', p.raiz, 'worktree', 'add', '-q', wt, '-b', 'kit/T-013'], { stdio: 'ignore' });
+  execFileSync('git', ['-C', p.raiz, 'worktree', 'add', '-q', wt, '-b', 'kit/T-013'], { stdio: 'ignore', windowsHide: true });
   t.after(() => fs.rmSync(wt, { recursive: true, force: true, maxRetries: 3 }));
   vincular(p.cfg, 'a', 'programador', pedir(p, 'programador', 'TASK: T-012').prompt);
   assert.match(pedir(p, 'programador', 'TASK: T-013').negar, /worktree/);
@@ -595,7 +595,7 @@ test('arquivar: move plano concluído e sprint fechada; recusa pendente', (t) =>
 
 test('paralelo: cria, reserva, integra num commit e limpa sem tocar no node_modules', (t) => {
   const p = usar(t, { git: true, arquivos: { '.gitignore': 'node_modules/\n.env\n', 'node_modules/x/i.js': '1' } });
-  const g = (...a) => execFileSync('git', ['-C', p.raiz, ...a], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
+  const g = (...a) => execFileSync('git', ['-C', p.raiz, ...a], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true });
   g('config', 'user.name', 't'); g('config', 'user.email', 't@t');
   assert.throws(() => criar(p.cfg, 'T-012'), /sem commit \(\.gitignore\)/);
   g('add', '.gitignore'); g('commit', '-qm', 'ig');
@@ -623,7 +623,7 @@ test('paralelo: em monorepo, pacote do projeto aponta para a worktree e a limpez
     '.gitignore': 'node_modules/\ndist/\n.env\n', 'node_modules/x/i.js': '1', 'node_modules/@loja/fora/i.js': '1', 'node_modules/@outro/y/i.js': '1',
     'packages/dominio/package.json': '{"name":"@loja/dominio","exports":"./dist/index.js"}', 'packages/dominio/src/index.js': 'principal', 'packages/dominio/dist/index.js': 'compilado',
   } });
-  const g = (...a) => execFileSync('git', ['-C', p.raiz, ...a], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
+  const g = (...a) => execFileSync('git', ['-C', p.raiz, ...a], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true });
   g('config', 'user.name', 't'); g('config', 'user.email', 't@t');
   g('add', '.gitignore', 'packages'); g('commit', '-qm', 'ig');
   fs.symlinkSync(path.join(p.raiz, 'packages/dominio'), path.join(p.raiz, 'node_modules/@loja/dominio'), 'junction');
@@ -665,7 +665,7 @@ test('leitura: recusa por tamanho no modelo local cita os parâmetros da ferrame
 
 test('paralelo: integrar com --forcar libera só a falta de revisão, mantendo a trava de ARQ', (t) => {
   const p = usar(t, { git: true, arquivos: { '.gitignore': '.env\n' } });
-  const g = (...a) => execFileSync('git', ['-C', p.raiz, ...a], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
+  const g = (...a) => execFileSync('git', ['-C', p.raiz, ...a], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true });
   g('config', 'user.name', 't'); g('config', 'user.email', 't@t');
   g('add', '.gitignore'); g('commit', '-qm', 'ig');
   const wt = criar(p.cfg, 'T-012');
@@ -875,7 +875,7 @@ test('suíte ao encerrar: só segura a sessão que editou', (t) => {
 
 test('paralelo: worktree fica dentro do projeto, fora do git, e não suja o checkout principal', (t) => {
   const p = usar(t, { git: true, arquivos: { '.gitignore': '.env\n', 'package.json': '{"devDependencies":{"vitest":"4"}}' } });
-  const g = (...a) => execFileSync('git', ['-C', p.raiz, ...a], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
+  const g = (...a) => execFileSync('git', ['-C', p.raiz, ...a], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true });
   g('config', 'user.name', 't'); g('config', 'user.email', 't@t');
   g('add', '.gitignore', 'package.json'); g('commit', '-qm', 'i');
   const wt = criar(p.cfg, 'T-012');
@@ -1089,7 +1089,7 @@ test('trava: dono morto sai na hora; dono vivo segura, e a mensagem diz quem é'
   const trava = path.join(p.raiz, '.kit/testes.lock');
   // Processo encerrado no meio, sem passar pelo finally.
   const estado = pathToFileURL(path.resolve('nucleo/estado.mjs')).href;
-  execFileSync(process.execPath, ['--input-type=module', '-e', `import { travar } from ${JSON.stringify(estado)}; travar(${JSON.stringify(trava)}); process.exit(0);`]);
+  execFileSync(process.execPath, ['--input-type=module', '-e', `import { travar } from ${JSON.stringify(estado)}; travar(${JSON.stringify(trava)}); process.exit(0);`], { windowsHide: true });
   const morto = donoDaTrava(trava);
   assert.ok(morto.pid);
   assert.equal(rodarSuite(p.cfg, { espera: 0 }).status, 'PASSOU');
@@ -1518,7 +1518,7 @@ test('escopo: comandosExtras alcança revisor, busca somente-leitura segura pass
 
 test('autocorrigir: recusa repo sujo, reverte se npm test falhar, reinstala quando verde e retoma rodarFila', (t) => {
   const p = usar(t);
-  const git = (dir, ...a) => execFileSync('git', ['-C', dir, ...a], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+  const git = (dir, ...a) => execFileSync('git', ['-C', dir, ...a], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true }).trim();
 
   // Cria um repositório git simulando o kit-agentes.
   const repoKit = path.join(path.dirname(p.raiz), `kit-repo-${Date.now()}`);
@@ -1921,4 +1921,35 @@ test('leitura: faixa em LER não tira o acesso a teste pronto; fora dos testes e
   assert.match(d('tests/pronto.test.mjs', { ini: 495, qtd: 20 }, { linhasLidas: 99999 }), /teto de/);
   assert.match(d('src/outro-grande.mjs', { ini: 495, qtd: 20 }, { liberados: [] }), /fora do escopo/);
   assert.match(decidir({ cfg: p.cfg, agente: 'testador', task, acao: 'ler', caminho: 'src/grande.mjs', faixa: { ini: 600, qtd: 20 } }), /leia só 400-480/);
+});
+
+test('processos: nenhum abre janela de console no Windows', () => {
+  // Kit chamado por aplicativo não tem console: cada git ou npm sem windowsHide abre uma janela na cara do usuário.
+  const base = path.join(import.meta.dirname, '..');
+  const arquivos = ['cli.mjs', ...['nucleo', 'adaptadores', 'testes'].flatMap((d) => fs.readdirSync(path.join(base, d), { recursive: true }).map((f) => path.join(d, String(f))))].filter((f) => /\.(mjs|ts)$/.test(f));
+  const abertas = [];
+  let vistas = 0;
+  for (const f of arquivos) {
+    const texto = fs.readFileSync(path.join(base, f), 'utf8');
+    for (const m of texto.matchAll(/(?<![\w.'"])(?:spawn|spawnSync|execFile|execFileSync|execSync|fork)\(/g)) {
+      let fim = m.index + m[0].length;
+      for (let abertos = 1; abertos && fim < texto.length; fim++) {
+        if (texto[fim] === '(') abertos++;
+        else if (texto[fim] === ')') abertos--;
+        else if (/['"`]/.test(texto[fim])) { const q = texto[fim++]; while (fim < texto.length && texto[fim] !== q) fim += texto[fim] === '\\' ? 2 : 1; }
+      }
+      vistas++;
+      if (!texto.slice(m.index, fim).includes('windowsHide: true')) abertas.push(`${f}:${texto.slice(0, m.index).split('\n').length}`);
+    }
+  }
+  assert.ok(vistas > 20, `só achei ${vistas} chamadas`);
+  assert.deepEqual(abertas, []);
+});
+
+test('rodar: a sessão da IA abre sem janela', () => {
+  for (const ia of ['antigravity', 'claude', 'opencode']) {
+    let op;
+    executarSessaoCli({ ia, prompt: 'x', cwd: '.', executar: (bin, args, o) => { op = o; return { status: 0, stdout: '' }; } });
+    assert.equal(op.windowsHide, true, ia);
+  }
 });

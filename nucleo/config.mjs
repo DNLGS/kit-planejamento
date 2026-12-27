@@ -30,6 +30,14 @@ export const PADRAO = {
     maxPassos: 18,
     timeoutMs: 180000,
     pensar: false,
+    // Tempo que o Ollama segura o modelo na memória depois da última resposta. Curto demais recarrega a cada delegação (minutos num modelo grande).
+    manterCarregado: '30m',
+    // Arquivo novo em JS ou TS: o kit pede uma função por vez e confere cada uma (precisa de TypeScript no projeto).
+    porPartes: true,
+    // Compila e reprova no teste do PRONTO: devolve a falha ao modelo, uma função por vez, e só fica com o que falha menos.
+    corrigirPeloTeste: true,
+    // Leitor: o kit monta a lista de lugares do projeto e o modelo só escolhe e responde. false = o modelo busca sozinho.
+    leitorPorMapa: true,
   },
   limites: { linhasPorLeitura: 300, linhasPorTask: 1500, linhasLeitor: 6000, pacote: 8000, rodadas: 3, paralelo: 4, fila: 10 },
   // Interrompe a execução quando o kit acumula erros, bloqueios repetidos, atritos ou reprocessos: pede para corrigir o kit antes de continuar.

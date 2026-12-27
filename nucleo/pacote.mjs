@@ -49,7 +49,7 @@ function testeVizinho(raiz, task) {
 function diff(raiz, arquivos) {
   // O diff pode misturar arquivos UTF-8 e Windows-1252: decodifica linha a linha.
   const linha = (l) => { const b = Buffer.from(l, 'latin1'); return isUtf8(b) ? b.toString() : new TextDecoder('windows-1252').decode(b); };
-  const git = (...a) => execFileSync('git', ['-C', raiz, ...a], { encoding: 'latin1', maxBuffer: 20e6, stdio: ['ignore', 'pipe', 'ignore'] }).split('\n').map(linha).join('\n');
+  const git = (...a) => execFileSync('git', ['-C', raiz, ...a], { encoding: 'latin1', maxBuffer: 20e6, stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true }).split('\n').map(linha).join('\n');
   try {
     const alvo = arquivos.length ? ['--', ...arquivos] : [];
     const novos = git('ls-files', '--others', '--exclude-standard', ...alvo).split('\n').filter(Boolean);

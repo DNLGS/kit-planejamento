@@ -33,7 +33,7 @@ export function candidatos(cfg) {
 function mover(cfg, de, para) {
   fs.mkdirSync(path.dirname(para), { recursive: true });
   try {
-    execFileSync('git', ['-C', cfg.raiz, 'mv', de, para], { stdio: 'ignore' });
+    execFileSync('git', ['-C', cfg.raiz, 'mv', de, para], { stdio: 'ignore', windowsHide: true });
   } catch {
     fs.renameSync(de, para); // fora do git ou ainda não versionado
   }

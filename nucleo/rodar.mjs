@@ -164,12 +164,12 @@ export function executarSessaoCli({ ia, prompt, cwd, modelo = '', executar = spa
 
   if (ia === 'antigravity') {
     const args = ['-p', prompt, '--mode', 'auto', '--dangerously-skip-permissions', ...(modelo ? ['--model', modelo] : [])];
-    const r = executar('agy', args, { cwd, env, encoding: 'utf8', maxBuffer: 20e6 });
+    const r = executar('agy', args, { cwd, env, encoding: 'utf8', maxBuffer: 20e6, windowsHide: true });
     return { status: r.status ?? (r.error ? 1 : 0), saida: `${r.stdout || ''}${r.stderr || ''}${r.error ? `\n${r.error.message}` : ''}` };
   }
   if (ia === 'claude') {
     const args = ['-p', '--permission-mode', 'auto', ...(modelo ? ['--model', modelo] : [])];
-    const r = executar('claude', args, { cwd, env, input: prompt, shell: win, encoding: 'utf8', maxBuffer: 20e6 });
+    const r = executar('claude', args, { cwd, env, input: prompt, shell: win, encoding: 'utf8', maxBuffer: 20e6, windowsHide: true });
     return { status: r.status ?? (r.error ? 1 : 0), saida: `${r.stdout || ''}${r.stderr || ''}${r.error ? `\n${r.error.message}` : ''}` };
   }
   if (ia === 'opencode') {
@@ -177,7 +177,7 @@ export function executarSessaoCli({ ia, prompt, cwd, modelo = '', executar = spa
     fs.writeFileSync(tmp, prompt);
     try {
       const args = ['run', '--agent', 'orquestrador', '--auto', ...(modelo ? ['--model', modelo] : []), '--file', tmp, 'Siga exatamente as instrucoes do arquivo anexado.'];
-      const r = executar('opencode', args, { cwd, env, shell: win, encoding: 'utf8', maxBuffer: 20e6 });
+      const r = executar('opencode', args, { cwd, env, shell: win, encoding: 'utf8', maxBuffer: 20e6, windowsHide: true });
       return { status: r.status ?? (r.error ? 1 : 0), saida: `${r.stdout || ''}${r.stderr || ''}${r.error ? `\n${r.error.message}` : ''}` };
     } finally {
       try { fs.rmSync(tmp, { force: true }); } catch { /* ok */ }
@@ -213,13 +213,13 @@ function erroAmbienteSessao(res, { concluiuNoLote = false } = {}) {
 }
 
 function headAtual(raiz) {
-  try { return execFileSync('git', ['-C', raiz, 'rev-parse', '--short', 'HEAD'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim(); } catch { return ''; }
+  try { return execFileSync('git', ['-C', raiz, 'rev-parse', '--short', 'HEAD'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true }).trim(); } catch { return ''; }
 }
 
 function commitsDesde(raiz, antes) {
   if (!antes) return [];
   try {
-    return execFileSync('git', ['-C', raiz, 'log', '--oneline', `${antes}..HEAD`], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim().split('\n').filter(Boolean);
+    return execFileSync('git', ['-C', raiz, 'log', '--oneline', `${antes}..HEAD`], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true }).trim().split('\n').filter(Boolean);
   } catch { return []; }
 }
 
