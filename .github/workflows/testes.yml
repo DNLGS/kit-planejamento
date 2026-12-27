@@ -1,0 +1,35 @@
+name: testes
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: testes-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  testes:
+    # O kit só é testado no Windows.
+    runs-on: windows-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        node: [22, 24]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+      # Sem TypeScript na máquina, os testes que dependem dele são pulados em silêncio.
+      - name: TypeScript para os testes
+        shell: bash
+        run: |
+          npm install --global typescript@5.9.3
+          echo "KIT_TS=$(npm root --global)/typescript" >> "$GITHUB_ENV"
+      - run: npm test
