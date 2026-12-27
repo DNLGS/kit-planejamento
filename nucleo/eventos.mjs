@@ -7,7 +7,7 @@ import { resumo } from './andamento.mjs';
 import { TROCAS } from './ansi.mjs';
 import { buscar, carregar, formatar } from './aprendizados.mjs';
 import { comandoBuild, editouDesde } from './build.mjs';
-import { contarLinhas, ehDocumento, mesmo, noCheckout, relativo } from './caminhos.mjs';
+import { contarLinhas, ehDocumento, MAX_LINHAS_MD, mesmo, noCheckout, relativo } from './caminhos.mjs';
 import { lerConfig } from './config.mjs';
 import { conferir, edicoesDe, registrarEdicao } from './despacho.mjs';
 import { atualizar, lerEstado } from './estado.mjs';
@@ -15,7 +15,6 @@ import { registrar } from './melhorias.mjs';
 import { comandoTocaSegredo, ehSegredo, perigo, segredoNoComando, semDados } from './seguranca.mjs';
 
 const GRANDE = 30 * 1024; // ~8 mil tokens
-const MD_MAX = 400;
 const BINARIO = /\.(png|jpe?g|gif|webp|bmp|ico|pdf|ipynb)$/i;
 
 function bytesDesde(caminho, linha) {
@@ -60,7 +59,10 @@ export function antes(a) {
 // Extensão pura ("\.pfx" num grep) costuma ser termo de busca. A trava não distingue: continua barrando, e a mensagem diz como procurar.
 function dicaDeBusca(comando) {
   const ext = alvoDo(comando).match(/^\.(pem|key|p12|pfx|jks|keystore)$/i)?.[1];
-  return ext ? `. Era só termo de busca? Procure sem o ponto: "${ext}"` : '';
+  if (ext) return `. Era só termo de busca? Procure sem o ponto: "${ext}"`;
+  // "$_.Key" e "x[0]?.key" também são nome de arquivo para o shell (variável e curinga): a trava fica, e a mensagem diz como escrever.
+  const campo = alvoDo(comando).match(/[$[\]?{}].*\.(pem|key|p12|pfx|jks|keystore)$/i)?.[1];
+  return campo ? `. Era propriedade de objeto em código, não arquivo? Escreva ["${campo}"] no lugar de .${campo}` : '';
 }
 
 function motivoDe(a) {
@@ -90,7 +92,7 @@ export function depoisDeEditar(caminho, sessao) {
   if (rel === null || rel.endsWith(TROCAS) || /^\.(kit|claude|opencode|agents)\//.test(rel)) return null;
   if (ehDocumento(rel, cfg.docsDir)) {
     const n = /\.md$/i.test(rel) ? contarLinhas(caminho) : 0;
-    return n > MD_MAX ? `${rel} tem ${n} linhas (máximo ${MD_MAX}). Divida: índice curto neste arquivo e partes em subpasta de mesmo nome. Sem perder conteúdo` : null;
+    return n > MAX_LINHAS_MD ? `${rel} tem ${n} linhas (máximo ${MAX_LINHAS_MD}). Divida: índice curto neste arquivo e partes em subpasta de mesmo nome. Sem perder conteúdo` : null;
   }
   registrarEdicao(cfg, caminho, sessao);
   const { format } = cfg.comandos;

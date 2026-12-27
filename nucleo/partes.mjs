@@ -211,9 +211,10 @@ export function semOutras(texto, nome, todas) {
   return r.join('\n').trim();
 }
 
+// O fechamento da cerca pode vir recuado ou colado na última linha: deixado no código, vira "Unterminated template literal".
 const codigoDe = (texto) => {
   const s = String(texto || '');
-  return (s.match(/```[\w-]*[ \t]*\r?\n([\s\S]*?)(?:\r?\n```|$)/)?.[1] ?? s).replace(/\r\n/g, '\n').trim();
+  return (s.match(/```[\w-]*[ \t]*\r?\n([\s\S]*?)(?:\r?\n[ \t]*```|```\s*$|$)/)?.[1] ?? s).replace(/\r\n/g, '\n').trim();
 };
 
 // Quem usa os outros vai por último: o serviço antes do controller, o controller antes do módulo que registra os dois.
@@ -355,11 +356,14 @@ export function escritor({ dir, rel, perguntar, gravar, aindaNaoExistem = [], lo
       ], { temperatura: TEMPERATURAS[n] ?? TEMPERATURAS.at(-1) });
       // Modelo que não continua a resposta começa de novo: vale o que ele escreveu.
       const recomecou = /^\s*(```|import\b|export\b|class\b|@\w)/.test(r.texto);
-      const versoes = (recomecou ? [r.texto] : [comeco + r.texto, r.texto]).map((x) => codigoDe(x).replace(/ *\/\/ ← ERRO:.*$/gm, ''));
+      // Recomeçou sem abrir a cerca: ele continuou a que o kit abriu, e o fechamento dela vem no fim.
+      const inteira = /^\s*```/.test(r.texto) ? r.texto : prefillLivre + r.texto;
+      const versoes = (recomecou ? [inteira] : [comeco + r.texto, r.texto]).map((x) => codigoDe(x).replace(/ *\/\/ ← ERRO:.*$/gm, ''));
       let novo = { erro: 'Resposta cortada por ser longa demais. Escreva mais curto.' };
       if (!r.cortada) {
         const lidas = versoes.map((v) => (CALA_ERRO.test(v) ? { erro: 'Não cale o compilador com any, "as unknown as" nem @ts-ignore: use o tipo certo.' } : aplicar(v)));
-        novo = lidas.find((x) => x.texto) || lidas[0];
+        // Conversa antes do bloco ("Claro:"): o erro que vale é o do código, não o da conversa.
+        novo = lidas.find((x) => x.texto) || (/```[a-z]\w*[ \t]*\r?\n/i.test(r.texto) ? lidas.at(-1) : lidas[0]);
       }
       if (novo.texto) {
         const bloqueio = gravar(rel, novo.texto);
@@ -429,7 +433,7 @@ export async function escreverPorPartes({ dir, rel, base, pedido, perguntar, gra
       `${base}\n\nPEDIDO\n${pedido}\n\nESCREVA AGORA só o ESQUELETO de ${rel}: imports, tipos, classe, construtor e a assinatura completa de cada função, com o tipo de retorno. Corpo de toda função: {} vazio. O kit pede o código de cada uma depois.`,
       (codigo) => {
         const sf = abrir(ts(), rel, codigo);
-        if (!codigo || sf.parseDiagnostics?.length) return { erro: sf.parseDiagnostics?.length ? ts().flattenDiagnosticMessageText(sf.parseDiagnostics[0].messageText, ' ') : 'Resposta vazia.' };
+        if (!codigo || sf.parseDiagnostics?.length) return codigo ? problemaDeSintaxe(ts(), sf, codigo, 0) : { erro: 'Resposta vazia.' };
         if (esperadas.length >= 2) {
           const presentes = new Set(funcoes(ts(), sf).map((x) => x.nome));
           const faltando = esperadas.filter((n) => !presentes.has(n));
@@ -519,7 +523,7 @@ export async function escreverTestesPorPartes({ dir, rel, base, casos, vizinho =
     `${base}${guiaVizinho}\n\nPEDIDO\n${pedido}\n\nESCREVA AGORA o início de ${rel}: imports, setup mínimo e os ${lotes[0].length} primeiro(s) caso(s) de teste:\n${lotes[0].map((c) => `- ${c}`).join('\n')}\n\nEscreva só estes casos agora (os próximos vêm depois). Não invente biblioteca fora do package.json.`,
     (codigo) => {
       const sf = abrir(ts(), rel, codigo);
-      if (!codigo || sf.parseDiagnostics?.length) return { erro: sf.parseDiagnostics?.length ? ts().flattenDiagnosticMessageText(sf.parseDiagnostics[0].messageText, ' ') : 'Resposta vazia.' };
+      if (!codigo || sf.parseDiagnostics?.length) return codigo ? problemaDeSintaxe(ts(), sf, codigo, 0) : { erro: 'Resposta vazia.' };
       return { texto: `${codigo.trimEnd()}\n` };
     },
     null,

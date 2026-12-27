@@ -488,3 +488,32 @@ test('testador por partes: escreve arquivo de teste novo em lotes curtos, anexa 
   const fora = anexarTestes(lib, 'x.test.ts', "it('a', () => {});\n", "it('b', () => {});");
   assert.match(fora.texto, /it\('a'[\s\S]*it\('b'/);
 });
+
+test('por partes: fechamento da cerca que o kit abriu não entra no código', { skip: semTs }, async (t) => {
+  const codigo = ESQUELETO.replace(/^[\s\S]*?```ts\n|\n```$/g, '');
+  const metodo = (nome, corpo) => `\`\`\`ts\n${nome} {\n  ${corpo}\n}\n\`\`\``;
+  // O modelo continua a cerca do kit e só a fecha: em linha própria, recuada, colada ou com explicação depois.
+  for (const fim of ['\n```', '\n  ```', '```', '\n```\n\nPronto: `ver` usa o banco.']) {
+    const p = projetoTs();
+    t.after(p.fim);
+    const r = await rodar(p, [
+      dizer(codigo + fim),
+      dizer(metodo('private limpar(texto: string): string', 'return texto.trim();')),
+      dizer(metodo('async ver(id: string): Promise<string>', 'return this.limpar(await this.banco.ler(id));')),
+    ], { instrucao: PEDIDO_TS });
+    assert.match(r.resposta, /^FEITO: escrito por partes/, JSON.stringify(fim));
+    assert.equal(r.chamadas.length, 3, JSON.stringify(fim));
+    assert.doesNotMatch(fs.readFileSync(path.join(p.raiz, 'src/cfop.service.ts'), 'utf8'), /```|Pronto/);
+  }
+});
+
+test('por partes: esqueleto com erro de sintaxe volta com a linha marcada', { skip: semTs }, async (t) => {
+  const p = projetoTs();
+  t.after(p.fim);
+  const r = await rodar(p, [
+    dizer(ESQUELETO.replace('return texto;', 'return `texto;')), dizer(ESQUELETO),
+    dizer('  return texto.trim();\n}'), dizer('    return this.limpar(await this.banco.ler(id));\n  }'),
+  ], { instrucao: PEDIDO_TS });
+  assert.match(r.chamadas[1].body.messages[1].content, /RECUSADA: Unterminated template literal[\s\S]*← ERRO: Unterminated template literal/);
+  assert.match(r.resposta, /^FEITO: escrito por partes/);
+});

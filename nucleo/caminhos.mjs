@@ -57,6 +57,9 @@ export const ehDependencia = (rel) => /(^|\/)(node_modules|site-packages)\//i.te
 const DOCUMENTO = /\.(md|mdx|pdf|docx?|odt|rtf|pptx?|xlsx?)$/i;
 export const ehDocumento = (rel, docsDir) => DOCUMENTO.test(rel) || casa(docsDir, rel);
 
+// Documento maior que isto é dividido em índice e partes.
+export const MAX_LINHAS_MD = 400;
+
 export function contarLinhas(arquivo) {
   try {
     const b = fs.readFileSync(arquivo);

@@ -226,8 +226,13 @@ const COMANDOS = {
 
   arquivar() {
     const c = projeto();
-    if (args.length) for (const n of args) dizer(`${n} → ${arquivar(c, n)}`);
-    else dizer(candidatos(c).map((x) => `${x.nome}: ${x.pendentes.length ? `pendente ${x.pendentes.join(', ')}` : 'pronto para arquivar'}`).join('\n') || 'nenhum plano');
+    if (args.length) {
+      for (const n of args) {
+        const avisos = [];
+        const destino = arquivar(c, n, (x) => avisos.push(x));
+        dizer([`${n} → ${destino}`, ...avisos].join('\n  '));
+      }
+    } else dizer(candidatos(c).map((x) => `${x.nome}: ${x.pendentes.length ? `pendente ${x.pendentes.join(', ')}` : 'pronto para arquivar'}`).join('\n') || 'nenhum plano');
   },
 
   pendencias() {

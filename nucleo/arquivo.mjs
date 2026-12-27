@@ -39,7 +39,17 @@ function mover(cfg, de, para) {
   }
 }
 
-export function arquivar(cfg, nome) {
+// Documentos vivos que ainda citam o caminho antigo: "docs/x.md:12". Quem arquiva decide o que fazer com cada um.
+function referencias(cfg, antigo) {
+  const d = base(cfg);
+  const citado = barras(path.relative(d, antigo)).replace(/\.md$/, '');
+  const re = new RegExp(`(?<![\\w-])${citado.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\w-])`);
+  return fs.readdirSync(d, { recursive: true }).map((f) => barras(f)).filter((f) => f.endsWith('.md') && !f.startsWith('arquivo/'))
+    .flatMap((f) => fs.readFileSync(path.join(d, f), 'utf8').split('\n').flatMap((l, i) => (re.test(l) ? [`${cfg.docsDir}/${f}:${i + 1}`] : [])));
+}
+
+// avisar recebe o que foi junto e o que ainda aponta para o caminho antigo.
+export function arquivar(cfg, nome, avisar = () => {}) {
   const c = candidatos(cfg).find((x) => x.nome === nome);
   if (!c) throw new Error(`plano "${nome}" não encontrado`);
   if (c.pendentes.length) throw new Error(`"${nome}" tem task pendente: ${c.pendentes.join(', ')}`);
@@ -59,7 +69,18 @@ export function arquivar(cfg, nome) {
     fs.writeFileSync(destino, linhas.slice(ini, fim).join('\n'));
     fs.writeFileSync(c.origem, [...linhas.slice(0, ini), ...linhas.slice(fim)].join('\n'));
   } else {
+    // tasks/S-2.md ao lado de tasks/S-2/ é a visão geral do mesmo plano. Com task dentro é outro plano, com pendências próprias.
+    const irmao = `${c.origem}.md`;
+    const vaiJunto = !ext && fs.existsSync(irmao) && !lerTasks(fs.readFileSync(irmao, 'utf8'), irmao).length;
     mover(cfg, c.origem, destino);
+    if (vaiJunto) {
+      let para = `${destino}.md`;
+      for (let i = 2; fs.existsSync(para); i++) para = `${destino}-geral-${i}.md`;
+      mover(cfg, irmao, para);
+      avisar(`foi junto: ${barras(path.relative(cfg.raiz, irmao))} → ${barras(path.relative(cfg.raiz, para))}`);
+    }
+    const citam = referencias(cfg, c.origem);
+    if (citam.length) avisar(`ainda citam o caminho antigo, corrija: ${citam.join(' · ')}`);
   }
   const indice = path.join(morto, 'INDICE.md');
   if (!fs.existsSync(indice)) fs.writeFileSync(indice, '# Arquivo morto\n\n| Mês | Plano | Tasks |\n|---|---|---|\n');

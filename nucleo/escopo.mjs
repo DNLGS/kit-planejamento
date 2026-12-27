@@ -93,11 +93,15 @@ export function tetoLeitura(cfg, perfil, { task, liberados = [], raiz } = {}) {
 function localizar(ctx, caminho) {
   const raiz = ctx.worktree || ctx.cfg.raiz;
   const abs = path.resolve(ctx.dir || ctx.cfg.raiz, caminho);
-  return { rel: relativo(raiz, abs), abs, fora: `${caminho}: fora de ${raiz}. Use caminho absoluto dentro dela` };
+  // O mesmo caminho costuma existir na worktree (node_modules é atalho): dizer qual é evita a rodada perdida, sem abrir o checkout principal.
+  const noPrincipal = ctx.worktree ? relativo(ctx.cfg.raiz, abs) : null;
+  const daqui = noPrincipal && path.join(raiz, noPrincipal);
+  const copia = daqui && fs.existsSync(daqui) ? daqui : null;
+  return { rel: relativo(raiz, abs), abs, copia, fora: `${caminho}: fora de ${raiz}. ${copia ? `Use o mesmo caminho dentro dela: ${copia}` : 'Use caminho absoluto dentro dela'}` };
 }
 
 function ler(ctx, perfil) {
-  const { rel, abs, fora } = localizar(ctx, ctx.caminho || '.');
+  const { rel, abs, copia, fora } = localizar(ctx, ctx.caminho || '.');
   if (ehSegredo(abs)) return `${path.basename(abs)}: arquivo de segredo`;
   // Fora do projeto só entra o que o orquestrador liberou pelo nome completo (um log de servidor, por exemplo).
   // O log que o próprio build gera e a saída truncada de ferramenta do próprio agente também ficam fora.
@@ -110,7 +114,7 @@ function ler(ctx, perfil) {
     ...(ehSaida ? [{ caminho: ctx.saida, faixa: null }] : []),
   ];
   const solto = rel === null && soltos.find((l) => path.isAbsolute(l.caminho) && mesmo(path.resolve(l.caminho), abs));
-  if (rel === null && !solto) return `${fora}. ${FALTA}`;
+  if (rel === null && !solto) return copia ? fora : `${fora}. ${FALTA}`;
   const regras = solto ? [solto] : permitidos(ctx).filter((p) => casa(p.caminho, rel));
   return conferirLeitura(ctx, perfil, rel ?? barras(abs), abs, regras, {
     diagnostico: ehSaida || ehLogBuild || (rel !== null && ehRelatorioTeste(rel)),
@@ -132,8 +136,8 @@ function conferirLeitura(ctx, perfil, rel, abs, regras, { diagnostico = false, s
   const livre = saidaPropria || ehManifesto(rel) || ehConfigDeTeste(rel) || ehConfigDeLint(rel)
     || (perfil.le === 'task' && (ehTeste(rel) || ehRelatorioTeste(rel) || livreConfig || (ctx.acao === 'buscar' && ehTeste(`${rel}/`))))
     || (ctx.acao === 'buscar' && (perfil.busca || pastaLiberada(ctx, rel)))
-    // Quem lê docs/ inteira também busca nela: LER com arquivo de docs não pode estreitar a busca. Arquivo morto continua fora.
-    || (ctx.acao === 'buscar' && perfil.le === 'docs' && emDocs && !casa(`${cfg.docsDir}/arquivo`, rel));
+    // Quem lê docs/ inteira também busca nela: LER com arquivo ou faixa de docs não pode estreitar a busca nem a leitura. Arquivo morto continua fora.
+    || (perfil.le === 'docs' && emDocs && !casa(`${cfg.docsDir}/arquivo`, rel));
   if (!regras.length && !livre) {
     // Busca em pasta mostraria arquivo fora do escopo: diz em quais procurar.
     if (ctx.acao === 'buscar' && perfil.le !== 'projeto') {
