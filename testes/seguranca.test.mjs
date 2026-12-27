@@ -1,7 +1,7 @@
 import './apoio.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { perigo } from '../nucleo/seguranca.mjs';
+import { comandoTocaSegredo, perigo } from '../nucleo/seguranca.mjs';
 
 const barra = (lista) => { for (const c of lista) assert.ok(perigo(c), `deveria barrar: ${c}`); };
 const passa = (lista) => { for (const c of lista) assert.equal(perigo(c), null, `deveria passar: ${c}`); };
@@ -43,6 +43,48 @@ test('perigo: apagar pasta por apelido, abreviação ou outra ordem', () => {
   passa([
     'rm -r pasta', 'rm -f a.txt', 'rm -r a; tail -f b', 'Remove-Item a.txt -Force', 'Remove-Item x -Recurse', 'rd x', "find . -name '*.ts'", 'find . -type f -exec wc -l {} +',
   ]);
+});
+
+test('perigo: script que só cita o comando passa; o que pode executá-lo continua barrado', () => {
+  const grava = (nome, corpo, depois) => `cat > "C:/tmp/${nome}" <<'FIM'\n${corpo}\nFIM\n${depois}`;
+  const cita = "import fs from 'node:fs';\nfs.writeFileSync('a.test.mjs', \"perigo('rm -rf x'); perigo('git reset --hard')\");";
+  passa([
+    grava('editar.mjs', cita, 'node "C:/tmp/editar.mjs"'),
+    grava('editar.mjs', cita, 'node "C:/tmp/editar.mjs" && node --test testes/a.test.mjs 2>&1 | grep -E "^ok" | head -5; git diff --stat'),
+    grava('editar.cjs', "const fs = require('fs');\nfs.writeFileSync('LEIA.md', 'não rode git push --force');", 'node C:/tmp/editar.cjs'),
+    grava('editar.py', "import re, json\nfrom pathlib import Path\nPath('LEIA.md').write_text('não rode git add .')", 'python "C:/tmp/editar.py"'),
+    `node - <<'FIM'\n${cita}\nFIM\ngit status --short`,
+    "python3 - <<'FIM'\nfrom pathlib import Path\nPath('a.md').write_text('rm -rf x')\nFIM",
+  ]);
+  barra([
+    // Tem como abrir processo.
+    grava('a.mjs', "import { execSync } from 'node:child_process';\nexecSync('rm -rf x');", 'node "C:/tmp/a.mjs"'),
+    grava('a.cjs', "require('child_process').execSync('rm -rf x');", 'node C:/tmp/a.cjs'),
+    grava('a.mjs', "const m = 'child_' + 'process';\n(await import(m)).execSync('rm -rf x');", 'node C:/tmp/a.mjs'),
+    grava('a.mjs', "process.getBuiltinModule('child_process').execSync('rm -rf x');", 'node C:/tmp/a.mjs'),
+    grava('a.mjs', "eval(\"x('rm -rf x')\");", 'node C:/tmp/a.mjs'),
+    grava('a.py', "import os\nos.system('rm -rf x')", 'python C:/tmp/a.py'),
+    grava('a.py', "import re, subprocess\nsubprocess.run('rm -rf x', shell=True)", 'python C:/tmp/a.py'),
+    grava('a.py', "__import__('os').system('rm -rf x')", 'python C:/tmp/a.py'),
+    "node - <<'FIM'\nrequire('child_process').execSync('rm -rf x');\nFIM",
+    // Módulo do projeto ou de banco: não dá para saber o que ele faz com o texto.
+    grava('a.mjs', "import { rodar } from './rodar.mjs';\nrodar('rm -rf x');", 'node C:/tmp/a.mjs'),
+    grava('a.mjs', "import pg from 'pg';\nawait new pg.Client().query('DROP TABLE x');", 'node C:/tmp/a.mjs'),
+    // O que o script gravou roda depois, ou o arquivo não é executado como Node/Python.
+    grava('a.mjs', "import fs from 'node:fs';\nfs.writeFileSync('b.sh', 'rm -rf x');", 'node C:/tmp/a.mjs; bash b.sh'),
+    grava('a.mjs', "import fs from 'node:fs';\nfs.writeFileSync('b', 'rm -rf x');", 'node C:/tmp/a.mjs && sh b'),
+    grava('a.mjs', "import fs from 'node:fs';\nfs.writeFileSync('b', 'rm -rf x');", 'node C:/tmp/a.mjs && . ./b'),
+    grava('a.mjs', 'rm -rf x', 'bash C:/tmp/a.mjs'),
+    grava('a.mjs', 'rm -rf x', 'chmod +x C:/tmp/a.mjs; C:/tmp/a.mjs'),
+    grava('a.sh', 'rm -rf x', 'node C:/tmp/a.sh'),
+    // O perigo está fora do script.
+    grava('a.mjs', cita, 'node C:/tmp/a.mjs; rm -rf x'),
+    // Sem aspas no marcador o shell expande o corpo.
+    'node - <<FIM\n$(rm -rf x)\nFIM',
+  ]);
+  // Ler segredo não precisa abrir processo: aí o corpo do script continua valendo.
+  assert.equal(comandoTocaSegredo(grava('a.mjs', "import fs from 'node:fs';\nfs.readFileSync('.env');", 'node C:/tmp/a.mjs')), true);
+  assert.equal(comandoTocaSegredo("node - <<'FIM'\nrequire('fs').readFileSync('.env');\nFIM"), true);
 });
 
 test('perigo: DELETE sem WHERE com esquema, colchete ou aspas', () => {

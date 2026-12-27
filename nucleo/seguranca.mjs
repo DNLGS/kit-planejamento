@@ -21,18 +21,54 @@ const HEREDOC = /^([ \t]*(?:(?:cd|mkdir(?:[ \t]+-p)?)[ \t]+(?:"[^"\n$`]*"|'[^'\n
 // Só olham o arquivo gravado, não o executam. Com pipe depois ("| sh") não vale.
 const SO_OLHA = /(^|[\n;&])[ \t]*(?:wc|ls|git[ \t]+(?:add|diff|status))\b[^\n;&|<>`$()]*(?=[ \t]*(?:\n|;|&&|$))/g;
 
+// Script em Node ou Python que só usa módulo incapaz de abrir processo, shell ou banco: comando citado nele é texto.
+// Lista fechada: módulo do projeto ou de terceiro pode executar o que recebe. Vale contra acidente, não contra quem disfarça o código.
+const NODE_SEGURO = /^(node:)?(fs|fs\/promises|path|os|url|util|assert|assert\/strict|crypto|buffer|string_decoder|querystring|perf_hooks)$/;
+const PYTHON_SEGURO = /^(re|json|pathlib|io|csv|sys|textwrap|datetime|math|collections|itertools|functools|string|hashlib|difflib|unicodedata|typing|dataclasses|__future__)$/;
+function soTexto(corpo, python) {
+  if (python) {
+    if (/__import__|importlib|\b(eval|exec|compile|getattr|globals|modules)\b/.test(corpo)) return false;
+    const modulos = [];
+    const resto = corpo.replace(/\bfrom\s+([\w.]+)\s+import\b[^\n;]*/g, (_, m) => { modulos.push(m); return ''; });
+    for (const m of resto.matchAll(/\bimport\s+([^\n;#]+)/g)) modulos.push(...m[1].split(',').map((p) => p.trim().split(/\s/)[0]));
+    return modulos.every((m) => PYTHON_SEGURO.test(m));
+  }
+  if (/\beval\b|\bFunction\b|\bconstructor\b|getBuiltinModule|createRequire|mainModule|\bbinding\b|\bdlopen\b/.test(corpo)) return false;
+  // import() e require() só com o nome escrito: montado em variável não dá para conferir.
+  const LITERAL = /\b(?:import|require)\s*\(\s*(['"])([^'"\n]+)\1\s*\)/g;
+  if (/\brequire\b(?!\s*\()|\b(?:import|require)\s*\(/.test(corpo.replace(LITERAL, ''))) return false;
+  const modulos = [...[...corpo.matchAll(LITERAL)].map((m) => m[2]), ...[...corpo.matchAll(/\b(?:from|import)\s*(['"])([^'"\n]+)\1/g)].map((m) => m[2])];
+  return modulos.every((m) => NODE_SEGURO.test(m));
+}
+// O script pode gravar um arquivo de comandos; aqui nada mais pode executá-lo.
+const USA_SHELL = /(^|[\s;&|({"'`/\\])(bash|sh|zsh|dash|ksh|pwsh|powershell|cmd|source|eval|xargs|ssh)(\.exe)?(?=[\s"';&|)]|$)|(^|[\n;&|({])\s*(\.\s|["']?\.{0,2}[\\/])|\.(sh|ps1|cmd|bat)\b/im;
+const CHAMA_SCRIPT = /(^|[\n;&|(])([ \t]*(?:time[ \t]+)?(?:node|python3?|py)[ \t]+)("[^"\n$`]*"|'[^'\n]*'|[^\s;&|<>"'`$()]+)/g;
+const SCRIPT_DIRETO = /^([ \t]*(node|python3?|py)(?:[ \t]+-)?[ \t]*<<-?[ \t]*(['"])(\w+)\3[^\n]*)\n([\s\S]*?)\n[ \t]*\4[ \t]*(?=\n|$)/gm;
+const semAspas = (s) => s.replace(/["']/g, '');
+
 // Tira do comando o texto que ele só mostra, procura ou grava, para "echo 'rm -rf x'" não ser lido como um rm.
 // Só formas em que o texto com certeza não é executado; na dúvida devolve o comando como veio e a trava vale.
-export function semDados(cmd, { busca = false } = {}) {
+// script: aceita também o corpo de script que só mexe em texto. Não vale para segredo, que se lê sem abrir processo.
+export function semDados(cmd, { busca = false, script = false } = {}) {
   const base = String(cmd || '')
     .replace(MENSAGEM_GIT, (m, antes, git, _aspa, fim, corpo, pos, todo) => (
       aspasFechadas(todo.slice(0, pos)) && !corpo.split('\n').some((l) => l.trim() === fim) ? `${antes}${git}""` : m))
+    .replace(SCRIPT_DIRETO, (m, cabeca, programa, _aspa, _fim, corpo, pos, todo) => {
+      const resto = `${todo.slice(0, pos)}\n${cabeca}\n${todo.slice(pos + m.length)}`;
+      return script && aspasFechadas(todo.slice(0, pos)) && !USA_SHELL.test(resto) && soTexto(corpo, programa.startsWith('py')) ? cabeca : m;
+    })
     .replace(HEREDOC, (m, cabeca, destino, aspa, _fim, pos, todo) => {
       // Sem aspas o shell expande $ e crase: o corpo só é texto se não tiver nenhum.
       if (!aspa && /[$`]/.test(m.slice(cabeca.length))) return m;
       const resto = (todo.slice(0, pos) + todo.slice(pos + m.length)).replace(SO_OLHA, '$1');
-      // Arquivo citado de novo no mesmo comando pode ser executado nele.
-      return aspasFechadas(todo.slice(0, pos)) && !resto.includes(path.basename(destino.replace(/["']/g, ''))) ? cabeca : m;
+      if (!aspasFechadas(todo.slice(0, pos))) return m;
+      const nome = path.basename(semAspas(destino).replace(/\\/g, '/'));
+      if (!resto.includes(nome)) return cabeca;
+      // Arquivo citado de novo no mesmo comando pode ser executado nele: só passa se for script de texto chamado por Node ou Python.
+      const tipo = nome.match(/\.(?:[cm]?js|(py))$/i);
+      if (!script || !tipo || USA_SHELL.test(resto)) return m;
+      const semChamada = resto.replace(CHAMA_SCRIPT, (c, antes, _programa, alvo) => (path.basename(semAspas(alvo).replace(/\\/g, '/')) === nome ? antes : c));
+      return !semChamada.includes(nome) && soTexto(m.slice(cabeca.length), Boolean(tipo[1])) ? cabeca : m;
     });
   const fora = base.replace(TEXTO, '').replace(/\d?>&\d|\d?>\s*(\/dev\/null|\$null)(?=\s|$)/g, '');
   // Substituição de comando, escape, redirecionamento ou pipe para algo que não seja leitura: pode virar execução.
@@ -114,7 +150,7 @@ const PERIGOS = [
 ];
 
 export function perigo(cmd) {
-  const limpo = semDados(cmd, { busca: true });
+  const limpo = semDados(cmd, { busca: true, script: true });
   // Confere também o comando como veio: o valor de uma opção global (-c alias.x='!...') pode ser o próprio perigo.
   const direto = limpo.replace(/\\\r?\n/g, ' ').replace(GLOBAIS_GIT, 'git');
   const achou = PERIGOS.find(([re]) => re.test(limpo) || re.test(direto));
