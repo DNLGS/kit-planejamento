@@ -11,9 +11,11 @@ import { semTestador } from './tarefas.mjs';
 
 export const MARCA = 'KIT: falta escrever';
 const TENTATIVAS = 4;
-// Repetir com a mesma temperatura devolve o mesmo erro.
-const TEMPERATURAS = [0.1, 0.3, 0.6, 0.8];
+// Repetir com a mesma temperatura devolve o mesmo erro; com min_p=0.05, 0.75 mantém diversidade sem degradar sintaxe.
+const TEMPERATURAS = [0.1, 0.3, 0.55, 0.75];
 const CALA_ERRO = /@ts-(ignore|nocheck|expect-error)|\bas\s+any\b|\bas\s+unknown\s+as\b/;
+const MAX_ARQUIVO_PROMPT = 6500;
+const PALAVRAS_CHAVE = new Set(['if', 'for', 'while', 'switch', 'catch', 'return', 'import', 'export', 'new', 'typeof', 'await', 'throw']);
 // Import que só o corpo usa sobra enquanto o corpo não existe.
 const SEM_USO = new Set([6133, 6138, 6192, 6196, 6198]);
 
@@ -230,17 +232,25 @@ function doPedido(task, pedido, caminhos) {
 }
 
 // Arquivos da task que valem o modo por partes: código novo (ou começado e parado no meio) que o parser do projeto entende.
-export function arquivosPorPartes({ task, dir, pedido }) {
+export function arquivosPorPartes({ task, dir, pedido, testes = false }) {
   const candidatos = (task?.escrita || []).filter(({ caminho, teste }) => {
-    if (teste || /[*?]/.test(caminho) || !/\.[mc]?[jt]sx?$/i.test(caminho) || /\.d\.[mc]?ts$/i.test(caminho)) return false;
+    if (Boolean(teste) !== Boolean(testes) || /[*?]/.test(caminho) || !/\.[mc]?[jt]sx?$/i.test(caminho) || /\.d\.[mc]?ts$/i.test(caminho)) return false;
     if (ehConfigDeTeste(caminho) || ehConfigDeLint(caminho)) return false;
     const abs = path.resolve(dir, caminho);
-    if (fs.existsSync(abs) && fs.statSync(abs).size > 0 && !lerTexto(abs).includes(MARCA)) return false;
+    if (fs.existsSync(abs) && fs.statSync(abs).size > 0 && (testes || !lerTexto(abs).includes(MARCA))) return false;
     let pasta = path.dirname(abs);
     while (!fs.existsSync(pasta) && path.dirname(pasta) !== pasta) pasta = path.dirname(pasta);
     return Boolean(acharTs(pasta));
   }).map((a) => a.caminho).sort((a, b) => peso(a) - peso(b));
   return doPedido(task, pedido, candidatos);
+}
+
+// Casos listados em TESTES da task (separados por "·" ou itens de lista).
+export function casosDeTeste(task) {
+  const bruto = String(task?.campos?.TESTES || '').trim();
+  if (!bruto || /^nenhum/i.test(bruto)) return [];
+  const linhas = bruto.split('\n').flatMap((l) => l.split(/\s*·\s*/)).map((s) => s.replace(/^\s*(?:[-*•]|\d+[.)])\s*/, '').trim()).filter(Boolean);
+  return linhas;
 }
 
 // Arquivos da task que ainda dependem de edição depois dos novos. Teste só é dele quando a task não tem testador.
@@ -313,26 +323,36 @@ export function escritor({ dir, rel, perguntar, gravar, aindaNaoExistem = [], lo
   const desfazer = (texto) => (texto === null ? fs.rmSync(abs, { force: true }) : fs.writeFileSync(abs, texto));
 
   // Código recusado com o erro ao lado da linha. Sem a marca, o modelo devolve o mesmo código; sem o código, perde o que já estava certo.
+  // Erros fora do recorte da função (ex.: import ou cabeçalho da classe) também são mantidos para o modelo não ficar no escuro.
   const marcado = (alvo, lista) => {
-    const linhas = lerTexto(abs).split(/\r?\n/);
+    const bruto = lerTexto(abs);
+    const linhas = bruto.split(/\r?\n/);
     for (const e of lista) if (linhas[e.linha - 1] !== undefined) linhas[e.linha - 1] += ` // ← ERRO: ${e.texto}`;
-    const f = alvo && funcoes(ts(), abrir(ts(), rel, lerTexto(abs))).find((x) => x.nome === alvo.nome && x.dono === alvo.dono);
+    const f = alvo && funcoes(ts(), abrir(ts(), rel, bruto)).find((x) => x.nome === alvo.nome && x.dono === alvo.dono);
     if (!f) return linhas.join('\n').trim();
-    const linhaDe = (pos) => lerTexto(abs).slice(0, pos).split('\n').length;
-    return linhas.slice(linhaDe(f.alvo.getStart()) - 1, linhaDe(f.alvo.end)).join('\n');
+    const linhaDe = (pos) => bruto.slice(0, pos).split('\n').length;
+    const ini = linhaDe(f.alvo.getStart());
+    const fim = linhaDe(f.alvo.end);
+    const fora = lista.filter((e) => e.linha < ini || e.linha > fim).map((e) => `// linha ${e.linha} (fora de ${alvo.nome}): ${linhas[e.linha - 1]?.trim() || e.texto}`);
+    const trecho = linhas.slice(ini - 1, fim).join('\n');
+    return fora.length ? `${[...new Set(fora)].join('\n')}\n${trecho}` : trecho;
   };
 
   // Pede, encaixa, grava e confere; o erro volta para o modelo. Devolve { texto } aceito ou { erro }.
   // alvo: a função pedida (null = esqueleto). A resposta já começa com a assinatura dela: ele não repete o arquivo nem muda o contrato.
   const tentar = async (alvo, pergunta, aplicar, anterior, tentativas = TENTATIVAS) => {
-    const comeco = `\`\`\`${linguagem}\n${alvo ? `${alvo.margem}${alvo.assinatura} {\n` : ''}`; // com o recuo do arquivo que ele está vendo
+    const prefillCompleto = `\`\`\`${linguagem}\n${alvo ? `${alvo.margem}${alvo.assinatura} {\n` : ''}`; // com o recuo do arquivo que ele está vendo
+    const prefillLivre = `\`\`\`${linguagem}\n`;
     const vistos = new Set();
     let ultimo = '';
     let recado = '';
+    let precisaImport = false;
     for (let n = 0; n < tentativas; n++) {
+      // Se o erro anterior pede um import novo (ex.: node:crypto), não abre o corpo "{" no prefill para deixar o modelo escrever o import antes.
+      const comeco = precisaImport ? prefillLivre : prefillCompleto;
       const r = await perguntar([
         { role: 'system', content: SISTEMA }, { role: 'user', content: pergunta + recado }, { role: 'assistant', content: comeco },
-      ], { temperatura: TEMPERATURAS[n] });
+      ], { temperatura: TEMPERATURAS[n] ?? TEMPERATURAS.at(-1) });
       // Modelo que não continua a resposta começa de novo: vale o que ele escreveu.
       const recomecou = /^\s*(```|import\b|export\b|class\b|@\w)/.test(r.texto);
       const versoes = (recomecou ? [r.texto] : [comeco + r.texto, r.texto]).map((x) => codigoDe(x).replace(/ *\/\/ ← ERRO:.*$/gm, ''));
@@ -347,6 +367,7 @@ export function escritor({ dir, rel, perguntar, gravar, aindaNaoExistem = [], lo
         const { erros: lista } = consertarImports(dir, abs, { gravar: (t) => gravar(rel, t), conferir: () => erros(false) });
         if (!lista.length) return { texto: lerTexto(abs).replace(/\r\n/g, '\n') };
         ultimo = textoDosErros(lista);
+        precisaImport = lista.some((e) => [2304, 2305, 2307, 2503].includes(e.codigo) || /\bimport\b/i.test(e.texto));
         const repetido = vistos.has(novo.texto);
         vistos.add(novo.texto);
         recado = repetido
@@ -355,6 +376,7 @@ export function escritor({ dir, rel, perguntar, gravar, aindaNaoExistem = [], lo
         desfazer(anterior);
       } else {
         ultimo = novo.erro;
+        precisaImport = false;
         recado = `\n\nA TENTATIVA ANTERIOR FOI RECUSADA: ${ultimo}${novo.marcado ? `\nCorrija a linha marcada com ← ERRO e devolva o código inteiro, sem a marca:\n\`\`\`${linguagem}\n${novo.marcado}\n\`\`\`` : ''}`;
       }
       log(`[local] ${rel}: ${alvo ? alvo.nome : 'esqueleto'}, tentativa ${n + 1} recusada: ${ultimo.split('\n').slice(0, 3).join(' | ').slice(0, 400)}`);
@@ -364,18 +386,55 @@ export function escritor({ dir, rel, perguntar, gravar, aindaNaoExistem = [], lo
   return { abs, ts, linguagem, erros, tentar };
 }
 
+// Funções nomeadas explicitamente em itens do pedido ("- nome(...):"): o esqueleto precisa trazer todas.
+export function funcoesPedidas(pedido) {
+  const achadas = [];
+  const re = /^\s*(?:[-*•]|\d+[.)])\s*`?(?:(?:export|default|public|private|protected|static|async|function|const)\s+)*([A-Za-z_$#][\w$]*)\s*`?\s*\(/gm;
+  for (const m of String(pedido || '').matchAll(re)) {
+    const nome = m[1];
+    if (!PALAVRAS_CHAVE.has(nome) && !achadas.includes(nome)) achadas.push(nome);
+  }
+  return achadas;
+}
+
+// Quando o arquivo cresce, colapsa corpos de funções já escritas sem relação com a atual para não estourar o contexto.
+export function arquivoCompacto(ts, rel, texto, alvo, assunto, max = MAX_ARQUIVO_PROMPT) {
+  if (texto.length <= max) return texto;
+  const sf = abrir(ts, rel, texto);
+  const lista = sf.parseDiagnostics?.length ? [] : funcoes(ts, sf);
+  if (!lista.length) return texto;
+  const manter = new Set(lista.map((x, i) => ((x.nome === alvo.nome && x.dono === alvo.dono) || x.no.body.getText(sf).includes(MARCA) || new RegExp(`\\b${x.nome.replace(/[$#]/g, '\\$&')}\\b`).test(assunto) ? i : -1)).filter((i) => i >= 0));
+  const prontas = lista.map((x, i) => ({ i, x })).filter(({ i }) => !manter.has(i));
+  const ordem = ordenar(prontas.map(({ i, x }) => ({ i, rel: '', nome: x.nome, comentario: '', nota: '', corpo: x.alvo.getText(sf) })), assunto);
+  const montar = (colapsar) => [...lista.entries()].reverse().reduce((t, [i, { no }]) => (colapsar.has(i) ? trocarTrecho(t, no.body.getStart(sf), no.body.end, '{ /* já escrito */ }') : t), texto);
+  const fora = new Set(prontas.map((p) => p.i));
+  let melhor = montar(fora);
+  for (const { item } of ordem) {
+    fora.delete(item.i);
+    const com = montar(fora);
+    if (com.length <= max) melhor = com; else fora.add(item.i);
+  }
+  return melhor;
+}
+
 export async function escreverPorPartes({ dir, rel, base, pedido, perguntar, gravar, aindaNaoExistem = [], log = () => {} }) {
   const { abs, ts, linguagem, erros, tentar } = escritor({ dir, rel, perguntar, gravar, aindaNaoExistem, log });
   const antes = fs.existsSync(abs) ? lerTexto(abs) : null;
 
   let texto = antes;
   if (!antes?.includes(MARCA)) {
+    const esperadas = funcoesPedidas(pedido);
     const r = await tentar(
       null,
       `${base}\n\nPEDIDO\n${pedido}\n\nESCREVA AGORA só o ESQUELETO de ${rel}: imports, tipos, classe, construtor e a assinatura completa de cada função, com o tipo de retorno. Corpo de toda função: {} vazio. O kit pede o código de cada uma depois.`,
       (codigo) => {
         const sf = abrir(ts(), rel, codigo);
         if (!codigo || sf.parseDiagnostics?.length) return { erro: sf.parseDiagnostics?.length ? ts().flattenDiagnosticMessageText(sf.parseDiagnostics[0].messageText, ' ') : 'Resposta vazia.' };
+        if (esperadas.length >= 2) {
+          const presentes = new Set(funcoes(ts(), sf).map((x) => x.nome));
+          const faltando = esperadas.filter((n) => !presentes.has(n));
+          if (faltando.length) return { erro: `Faltam no esqueleto: ${faltando.join(', ')}. Inclua todas as funções pedidas.` };
+        }
         return { texto: `${esvaziar(ts(), rel, codigo).trimEnd()}\n` };
       },
       antes,
@@ -393,9 +452,11 @@ export async function escreverPorPartes({ dir, rel, base, pedido, perguntar, gra
   const fila = lista.map((f) => ({ f }));
   for (const { f, prontas } of fila) {
     if (prontas === feitas.length) continue;
+    const pedidoFuncao = semOutras(pedido, f.nome, nomes);
+    const visao = arquivoCompacto(ts(), rel, texto, f, `${f.nome} ${pedidoFuncao}`);
     const r = await tentar(
       f,
-      `${base}\n\nARQUIVO ATUAL, ${rel}:\n\`\`\`${linguagem}\n${texto.trimEnd()}\n\`\`\`\n\nPEDIDO\n${semOutras(pedido, f.nome, nomes)}\n\nESCREVA AGORA só ${f.dono ? `o método ${f.nome} da classe ${f.dono}` : `a função ${f.nome}`}, inteiro, com esta assinatura:\n${f.assinatura}\n\nNão repita o resto do arquivo. Precisa de import novo → ponha a linha do import antes.`,
+      `${base}\n\nARQUIVO ATUAL, ${rel}:\n\`\`\`${linguagem}\n${visao.trimEnd()}\n\`\`\`\n\nPEDIDO\n${pedidoFuncao}\n\nESCREVA AGORA só ${f.dono ? `o método ${f.nome} da classe ${f.dono}` : `a função ${f.nome}`}, inteiro, com esta assinatura:\n${f.assinatura}\n\nNão repita o resto do arquivo. Precisa de import novo → ponha a linha do import antes.`,
       (codigo) => encaixar(ts(), rel, texto, f, codigo),
       texto,
     );
@@ -409,4 +470,83 @@ export async function escreverPorPartes({ dir, rel, base, pedido, perguntar, gra
   const faltam = [...falhas].map(([f, erro]) => ({ nome: f.nome, erro }));
   if (!faltam.length) consertarImports(dir, abs, { gravar: (t) => gravar(rel, t), conferir: () => erros(true), sobrando: true });
   return { rel, criado: true, feitas, faltam };
+}
+
+// Encaixa novos casos de teste no arquivo: dentro do último describe(...) se existir, senão no fim do arquivo.
+export function anexarTestes(ts, nome, atual, novoBloco) {
+  const imports = novoBloco.match(IMPORT) || [];
+  const corpo = novoBloco.replace(IMPORT, '').trim();
+  if (!corpo) return { erro: 'Resposta vazia: devolva os casos de teste pedidos.' };
+  const sf = abrir(ts, nome, atual);
+  // Procura o último describe(...) de nível raiz cujo callback é um bloco { ... } para inserir antes do "}".
+  let posInserir = atual.length;
+  let recuoAlvo = '';
+  for (let i = sf.statements.length - 1; i >= 0; i--) {
+    const st = sf.statements[i];
+    if (!ts.isExpressionStatement(st) || !ts.isCallExpression(st.expression)) continue;
+    if (!/\bdescribe\b/.test(st.expression.expression.getText(sf))) continue;
+    const cb = st.expression.arguments.find((a) => ts.isArrowFunction(a) || ts.isFunctionExpression(a));
+    if (cb && ts.isBlock(cb.body)) {
+      posInserir = cb.body.end - 1;
+      const baseRec = recuo(atual, st.getStart(sf));
+      recuoAlvo = `${baseRec}  `;
+      break;
+    }
+  }
+  const blocoIndentado = recuoAlvo
+    ? corpo.split('\n').map((l) => (l.trim() ? `${recuoAlvo}${l}` : l)).join('\n')
+    : corpo;
+  const antes = atual.slice(0, posInserir).trimEnd();
+  const depois = atual.slice(posInserir);
+  const combinado = `${antes}\n\n${blocoIndentado}\n${depois.replace(/^\n*/, '')}`;
+  const sfNovo = abrir(ts, nome, combinado);
+  if (sfNovo.parseDiagnostics?.length) {
+    return { erro: ts.flattenDiagnosticMessageText(sfNovo.parseDiagnostics[0].messageText, ' ') };
+  }
+  return { texto: juntarImports(ts, nome, combinado, imports) };
+}
+
+// Arquivo de teste novo escrito em lotes curtos (2 casos por vez), validado pelo TypeScript (com aindaVaiNascer) a cada lote.
+export async function escreverTestesPorPartes({ dir, rel, base, casos, vizinho = '', pedido, perguntar, gravar, log = () => {} }) {
+  const { abs, ts, linguagem, erros, tentar } = escritor({ dir, rel, perguntar, gravar, log });
+  const loteTam = 2;
+  const lotes = [];
+  for (let i = 0; i < casos.length; i += loteTam) lotes.push(casos.slice(i, i + loteTam));
+  const guiaVizinho = vizinho ? `\n\nTESTE VIZINHO (copie a ferramenta e o estilo):\n\`\`\`${linguagem}\n${vizinho.trimEnd()}\n\`\`\`` : '';
+
+  const primeiro = await tentar(
+    null,
+    `${base}${guiaVizinho}\n\nPEDIDO\n${pedido}\n\nESCREVA AGORA o início de ${rel}: imports, setup mínimo e os ${lotes[0].length} primeiro(s) caso(s) de teste:\n${lotes[0].map((c) => `- ${c}`).join('\n')}\n\nEscreva só estes casos agora (os próximos vêm depois). Não invente biblioteca fora do package.json.`,
+    (codigo) => {
+      const sf = abrir(ts(), rel, codigo);
+      if (!codigo || sf.parseDiagnostics?.length) return { erro: sf.parseDiagnostics?.length ? ts().flattenDiagnosticMessageText(sf.parseDiagnostics[0].messageText, ' ') : 'Resposta vazia.' };
+      return { texto: `${codigo.trimEnd()}\n` };
+    },
+    null,
+  );
+  if (!primeiro.texto) return { rel, criado: false, erro: primeiro.erro, bloqueado: Boolean(primeiro.bloqueado), casosFeitos: 0, faltam: casos };
+  let texto = primeiro.texto;
+  let casosFeitos = lotes[0].length;
+  const faltam = [];
+  log(`[local] ${rel}: base do teste pronta (${casosFeitos}/${casos.length} casos)`);
+
+  for (const lote of lotes.slice(1)) {
+    const r = await tentar(
+      null,
+      `${base}\n\nARQUIVO ATUAL, ${rel}:\n\`\`\`${linguagem}\n${texto.slice(-5000).trimEnd()}\n\`\`\`\n\nESCREVA AGORA só os próximos ${lote.length} caso(s) de teste (apenas os blocos test/it, sem repetir o arquivo nem os imports que já existem):\n${lote.map((c) => `- ${c}`).join('\n')}`,
+      (codigo) => anexarTestes(ts(), rel, texto, codigo),
+      texto,
+    );
+    if (r.texto) {
+      texto = r.texto;
+      casosFeitos += lote.length;
+      log(`[local] ${rel}: +${lote.length} caso(s) (${casosFeitos}/${casos.length})`);
+    } else {
+      faltam.push(...lote);
+      log(`[local] ${rel}: lote falhou (${String(r.erro).split('\n')[0].slice(0, 140)})`);
+      if (r.bloqueado) break;
+    }
+  }
+  if (!faltam.length) consertarImports(dir, abs, { gravar: (t) => gravar(rel, t), conferir: () => erros(true), sobrando: true });
+  return { rel, criado: true, casosFeitos, faltam };
 }

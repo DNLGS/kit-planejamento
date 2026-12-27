@@ -144,7 +144,7 @@ export function conferir({ cfg, ia, agenteId, agente, acao, caminho, faixa, coma
 }
 
 // Fim do subagente: guarda ANOTAR na fila (o que é do kit vai para a caixa de melhorias) e conta as rodadas reprovadas.
-export function encerrar(cfg, agenteId, resposta) {
+export function encerrar(cfg, agenteId, resposta, extra = {}) {
   const texto = String(resposta || '');
   const v = lerEstado(cfg.principal).agentes[agenteId];
   if (!v) return null;
@@ -170,7 +170,7 @@ export function encerrar(cfg, agenteId, resposta) {
       a.contado = true;
     }
   });
-  registrarExecucao(cfg, v, { veredito, ambiente: Boolean(achado?.[2]) });
+  registrarExecucao(cfg, v, { veredito, ambiente: Boolean(achado?.[2]), local: extra.local });
   // Por último: se o Obsidian falhar, o agente já está encerrado e a fila continua guardada.
   // Sem fila em uso é evento repetido. A fila só esvazia se veio anotação ou se ele disse que descartou todas.
   if (base === 'escriba' && filaEmUso(cfg.principal) && /^\W*VEREDITO\W+(APROVADO|OK)/im.test(texto)) {

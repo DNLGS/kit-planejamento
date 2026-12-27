@@ -7,10 +7,12 @@ import { anexar } from './melhorias.mjs';
 const arquivo = () => path.join(INSTALADO(), 'custo.jsonl');
 
 // v: agente do estado. Nunca lança: medir não pode atrapalhar o encerramento.
-export function registrarExecucao(cfg, v, { veredito, ambiente }) {
+export function registrarExecucao(cfg, v, { veredito, ambiente, local }) {
   if (process.env.KIT_SEM_REGISTRO) return;
   try {
-    anexar(arquivo(), { id: v.id, quando: new Date().toISOString(), projeto: path.basename(cfg.principal), task: v.task, agente: v.agente, ia: v.ia, ms: Date.now() - v.inicio, veredito, ambiente });
+    const reg = { id: v.id, quando: new Date().toISOString(), projeto: path.basename(cfg.principal), task: v.task, agente: v.agente, ia: v.ia, ms: Date.now() - v.inicio, veredito, ambiente };
+    if (local && typeof local === 'object') reg.local = local;
+    anexar(arquivo(), reg);
   } catch { /* sem onde registrar */ }
 }
 
@@ -39,9 +41,16 @@ function somar(mapa, chave, base, x) {
 export function custos({ projeto = null, task = '' } = {}) {
   const tasks = new Map();
   const agentes = new Map();
+  const modelosLocais = new Map();
   const autor = new Map();
   for (const x of lerExecucoes().filter((e) => (!projeto || e.projeto === projeto) && (!task || e.task === task))) {
     const a = somar(agentes, `${x.agente}|${x.ia}`, { agente: x.agente, ia: x.ia }, x);
+    if (x.local?.modelo) {
+      const ml = somar(modelosLocais, `${x.local.modelo}|${x.agente}`, { modelo: x.local.modelo, agente: x.agente, fallbacks: 0, passos: 0, picoContexto: 0 }, x);
+      if (x.local.usouFallback) ml.fallbacks++;
+      ml.passos += Number(x.local.passos || 0);
+      if (Number(x.local.picoContexto || 0) > ml.picoContexto) ml.picoContexto = Number(x.local.picoContexto);
+    }
     if (!x.task) continue;
     const k = `${x.projeto}|${x.task}`;
     const t = somar(tasks, k, { projeto: x.projeto, task: x.task, agentes: new Map() }, x);
@@ -52,5 +61,9 @@ export function custos({ projeto = null, task = '' } = {}) {
     if (autor.has(k)) autor.get(k).reprovacoes++;
   }
   const pior = (a, b) => b.reprovacoes - a.reprovacoes || b.ms - a.ms;
-  return { tasks: [...tasks.values()].map((t) => ({ ...t, agentes: [...t.agentes.values()] })).sort(pior), agentes: [...agentes.values()].sort(pior) };
+  return {
+    tasks: [...tasks.values()].map((t) => ({ ...t, agentes: [...t.agentes.values()] })).sort(pior),
+    agentes: [...agentes.values()].sort(pior),
+    locais: [...modelosLocais.values()].sort(pior),
+  };
 }

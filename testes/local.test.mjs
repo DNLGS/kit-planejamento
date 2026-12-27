@@ -5,6 +5,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { mockOllama, projeto } from './apoio.mjs';
 import { lerConfig } from '../nucleo/config.mjs';
+import { custos } from '../nucleo/custo.mjs';
 import { lerEstado } from '../nucleo/estado.mjs';
 import { aoIniciar } from '../nucleo/eventos.mjs';
 import { definirModeloLocal, executarLocal, extrairToolCallsDoTexto, ferramentasDoPerfil, ligarOllama, montarPedidoLocal, postarSemTeto, resolverAgenteLocal } from '../nucleo/local.mjs';
@@ -280,4 +281,72 @@ test('local: trecho "antigo" que não bate devolve o ponto mais parecido do arqu
   assert.match(chamadas[1].body.messages.at(-1).content, /não encontrado[\s\S]*linhas 2-3[\s\S]*export function f\(\) \{\n {4}return x;$/);
   assert.match(chamadas[2].body.messages.at(-1).content, /não encontrado[\s\S]*buscar_texto/);
   assert.match(fs.readFileSync(path.join(p.raiz, 'src/cfop.mjs'), 'utf8'), /return x/); // nada foi alterado
+});
+
+test('local: editar_arquivo aceita deslocamento uniforme de recuo, preserva indentação real e recusa ambíguo', async (t) => {
+  const p = projeto({
+    config: { local: { ativo: true, modelo: 'qwen3:8b' } },
+    arquivos: { 'src/cfop.mjs': 'export function f() {\n    const valor = 10;\n    return valor + 1;\n}\n' },
+  });
+  t.after(p.fim);
+  const { fetchFn, chamadas } = mockOllama([
+    chamar(['editar_arquivo', {
+      caminho: 'src/cfop.mjs',
+      antigo: '  const valor = 10;  \n  return valor + 1;',
+      novo: '  const valor = 20;\n  return valor + 2;',
+    }]),
+    { message: { role: 'assistant', content: 'FEITO: ok' } },
+  ]);
+  const r = await executarLocal({ cfg: lerConfig(p.raiz), agente: 'programador', pedido: montarPedidoLocal({ task: 'T-012', instrucao: 'Ajuste' }), fetchFn });
+  assert.match(chamadas[1].body.messages.at(-1).content, /OK: src\/cfop\.mjs atualizado \(recuo ajustado\)\./);
+  assert.equal(fs.readFileSync(path.join(p.raiz, 'src/cfop.mjs'), 'utf8'), 'export function f() {\n    const valor = 20;\n    return valor + 2;\n}\n');
+  assert.match(r.resposta, /^FEITO: ok/);
+});
+
+test('local: resgata tool call após narração, cutuca resposta parada e usa opções seguras de código', async (t) => {
+  const permitidas = new Set(['ler_arquivo']);
+  const achado = extrairToolCallsDoTexto('Vou conferir o arquivo agora:\n{"name": "ler_arquivo", "arguments": {"caminho": "src/cte.mjs"}}', permitidas);
+  assert.equal(achado.length, 1);
+  assert.equal(achado[0].function.arguments.caminho, 'src/cte.mjs');
+
+  const p = projeto({ config: { local: { ativo: true, leitorPorMapa: false, modelo: 'qwen3:8b', pensar: true, opcoes: { top_k: 20 } } } });
+  t.after(p.fim);
+  const { fetchFn, chamadas } = mockOllama([
+    { prompt_eval_count: 1500, message: { role: 'assistant', content: 'Vou ler o arquivo src/cte.mjs agora:' } },
+    { prompt_eval_count: 1800, message: { role: 'assistant', content: 'ACHADO: emitir\nONDE: src/cte.mjs:1' } },
+  ]);
+  const r = await executarLocal({ cfg: lerConfig(p.raiz), agente: 'leitor', pedido: montarPedidoLocal({ ler: 'src/cte.mjs', instrucao: 'Ache emitir' }), fetchFn });
+  assert.equal(r.passos, 2);
+  assert.equal(r.picoContexto, 1800);
+  assert.equal(chamadas[0].body.options.repeat_penalty, 1.02);
+  assert.equal(chamadas[0].body.options.min_p, 0.05);
+  assert.equal(chamadas[0].body.options.top_k, 20);
+  assert.equal(chamadas[0].body.options.num_predict, 4096);
+  assert.equal(chamadas[0].body.think, true);
+  assert.match(chamadas[1].body.messages.at(-1).content, /não chamou nenhuma ferramenta nem entregou o RETORNO/);
+  assert.match(r.resposta, /ACHADO: emitir/);
+});
+
+test('local: compacta resultados antigos em lote proativamente quando prompt_eval_count chega a 78% do contexto', async (t) => {
+  const p = projeto({ config: { local: { ativo: true, modelo: 'qwen3:8b', contexto: 10000 } } });
+  t.after(p.fim);
+  const ler = (inicio) => ({
+    prompt_eval_count: 2000,
+    message: { role: 'assistant', content: '', tool_calls: [{ function: { name: 'ler_arquivo', arguments: { caminho: 'src/grande.mjs', inicio, fim: inicio + 60 } } }] },
+  });
+  const { fetchFn, chamadas } = mockOllama([
+    ler(400),
+    ler(420),
+    { prompt_eval_count: 8200, message: { role: 'assistant', content: '', tool_calls: [{ function: { name: 'ler_arquivo', arguments: { caminho: 'src/grande.mjs', inicio: 440, fim: 460 } } }] } },
+    { prompt_eval_count: 4500, message: { role: 'assistant', content: 'FALTA: nada' } },
+  ]);
+  const r = await executarLocal({ cfg: lerConfig(p.raiz), agente: 'programador', pedido: montarPedidoLocal({ task: 'T-012', instrucao: 'Leia' }), fetchFn });
+  assert.equal(r.picoContexto, 8200);
+  const msgAntiga = chamadas[3].body.messages.find((m) => m.role === 'tool' && m.content.includes('retirado pelo kit'));
+  assert.ok(msgAntiga, 'esperava compactação proativa antes de estourar');
+  assert.match(msgAntiga.content, /de ler_arquivo/);
+
+  // Telemetria local gravada em custo.jsonl aparece agregada por modelo em custos().locais.
+  const resumoCusto = custos({ projeto: path.basename(p.raiz) });
+  assert.ok(resumoCusto.locais.some((m) => m.modelo === 'qwen3:8b' && m.agente === 'programador' && m.picoContexto === 8200));
 });
