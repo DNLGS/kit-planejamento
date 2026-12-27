@@ -11,7 +11,11 @@ COMO
 2. Descarte: óbvio pelo código, específico de uma task só, sem causa, queixa de bloqueio do próprio kit (conte em DESCARTADOS).
 3. Escreva cada anotação que sobrou no formato abaixo.
 - Título: termos que alguém buscaria, com código de erro e nome literal.
-- GERAL sim: serve a outros projetos.
+- GERAL: na dúvida, nao. sim só se as duas valem:
+  a) a CAUSA está em algo que outro projeto também usa: linguagem, banco, biblioteca, ferramenta, norma ou técnica de teste;
+  b) SINTOMA e SOLUCAO fazem sentido para quem nunca viu este projeto.
+  Causa em tabela, função, papel, código de erro, migração, pasta ou regra de negócio daqui → nao.
+  Lição geral com nome daqui → troque o nome por termo genérico (ONDE pode citar o projeto) e marque sim.
 - Não invente causa. Sem causa → `CAUSA: não confirmada`.
 - Nunca: senha, chave, dado de cliente.
 
