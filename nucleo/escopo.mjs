@@ -93,11 +93,15 @@ export function tetoLeitura(cfg, perfil, { task, liberados = [], raiz } = {}) {
 function localizar(ctx, caminho) {
   const raiz = ctx.worktree || ctx.cfg.raiz;
   const abs = path.resolve(ctx.dir || ctx.cfg.raiz, caminho);
-  return { rel: relativo(raiz, abs), abs, fora: `${caminho}: fora de ${raiz}. Use caminho absoluto dentro dela` };
+  // O mesmo caminho costuma existir na worktree (node_modules é atalho): dizer qual é evita a rodada perdida, sem abrir o checkout principal.
+  const noPrincipal = ctx.worktree ? relativo(ctx.cfg.raiz, abs) : null;
+  const daqui = noPrincipal && path.join(raiz, noPrincipal);
+  const copia = daqui && fs.existsSync(daqui) ? daqui : null;
+  return { rel: relativo(raiz, abs), abs, copia, fora: `${caminho}: fora de ${raiz}. ${copia ? `Use o mesmo caminho dentro dela: ${copia}` : 'Use caminho absoluto dentro dela'}` };
 }
 
 function ler(ctx, perfil) {
-  const { rel, abs, fora } = localizar(ctx, ctx.caminho || '.');
+  const { rel, abs, copia, fora } = localizar(ctx, ctx.caminho || '.');
   if (ehSegredo(abs)) return `${path.basename(abs)}: arquivo de segredo`;
   // Fora do projeto só entra o que o orquestrador liberou pelo nome completo (um log de servidor, por exemplo).
   // O log que o próprio build gera e a saída truncada de ferramenta do próprio agente também ficam fora.
@@ -110,7 +114,7 @@ function ler(ctx, perfil) {
     ...(ehSaida ? [{ caminho: ctx.saida, faixa: null }] : []),
   ];
   const solto = rel === null && soltos.find((l) => path.isAbsolute(l.caminho) && mesmo(path.resolve(l.caminho), abs));
-  if (rel === null && !solto) return `${fora}. ${FALTA}`;
+  if (rel === null && !solto) return copia ? fora : `${fora}. ${FALTA}`;
   const regras = solto ? [solto] : permitidos(ctx).filter((p) => casa(p.caminho, rel));
   return conferirLeitura(ctx, perfil, rel ?? barras(abs), abs, regras, {
     diagnostico: ehSaida || ehLogBuild || (rel !== null && ehRelatorioTeste(rel)),
@@ -132,8 +136,8 @@ function conferirLeitura(ctx, perfil, rel, abs, regras, { diagnostico = false, s
   const livre = saidaPropria || ehManifesto(rel) || ehConfigDeTeste(rel) || ehConfigDeLint(rel)
     || (perfil.le === 'task' && (ehTeste(rel) || ehRelatorioTeste(rel) || livreConfig || (ctx.acao === 'buscar' && ehTeste(`${rel}/`))))
     || (ctx.acao === 'buscar' && (perfil.busca || pastaLiberada(ctx, rel)))
-    // Quem lê docs/ inteira também busca nela: LER com arquivo de docs não pode estreitar a busca. Arquivo morto continua fora.
-    || (ctx.acao === 'buscar' && perfil.le === 'docs' && emDocs && !casa(`${cfg.docsDir}/arquivo`, rel));
+    // Quem lê docs/ inteira também busca nela: LER com arquivo ou faixa de docs não pode estreitar a busca nem a leitura. Arquivo morto continua fora.
+    || (perfil.le === 'docs' && emDocs && !casa(`${cfg.docsDir}/arquivo`, rel));
   if (!regras.length && !livre) {
     // Busca em pasta mostraria arquivo fora do escopo: diz em quais procurar.
     if (ctx.acao === 'buscar' && perfil.le !== 'projeto') {
@@ -158,9 +162,11 @@ function conferirLeitura(ctx, perfil, rel, abs, regras, { diagnostico = false, s
   const ini = ctx.faixa?.ini || 1;
   const qtd = Math.min(ctx.faixa?.qtd || total, Math.max(0, total - ini + 1));
   const janela = regras.length && regras.every((r) => r.faixa) ? juntarFaixas(regras.map((r) => r.faixa)) : null;
+  // 20 linhas de folga em cada ponta. Folgas que se encostam viram um trecho só: em duas leituras as mesmas linhas já passariam.
+  const comFolga = janela && juntarFaixas(janela.map(([a, b]) => [a - 20, b + 20]));
   const dicaFaixa = { antigravity: 'use StartLine e EndLine', ollama: 'use inicio e fim' }[ctx.ia] || 'use início e quantidade de linhas';
   // Arquivo que o agente leria sem estar em LER (teste pronto, manifesto) não fica mais restrito só porque o pedido citou uma faixa dele.
-  if (janela && !livre && total > max && !janela.some(([a, b]) => ini >= a - 20 && ini + qtd - 1 <= b + 20)) {
+  if (janela && !livre && total > max && !comFolga.some(([a, b]) => ini >= a && ini + qtd - 1 <= b)) {
     return `${rel}: leia só ${janela.flatMap((f) => emPedacos(f, max)).join(' ou ')} (${dicaFaixa}; uma por leitura)`;
   }
   if (qtd > max) {
@@ -203,7 +209,8 @@ function escrever(ctx, perfil) {
   const manifestoTeste = (ehManifesto(rel) || ehConfigDeTeste(rel)) && !alvo.testeExplicito;
   if (perfil.escreve === 'teste' && !teste) return `${rel}: testador só escreve teste. Código é com o programador`;
   if (perfil.escreve === 'codigo' && teste && !manifestoTeste && !semTestador(task)) return `${rel}: programador não altera teste. Teste errado? Devolva: FALTA: ${rel} — <por que está errado>`;
-  if (ctx.acao === 'criar' && !pedido && fs.existsSync(abs) && fs.statSync(abs).size > 0) return `${rel} já existe: altere com ${ctx.ia === 'ollama' ? 'editar_arquivo' : 'Edit'}, não reescreva o arquivo inteiro`;
+  const ferramentaEditar = { ollama: 'editar_arquivo', antigravity: 'edit_file' }[ctx.ia] || 'Edit';
+  if (ctx.acao === 'criar' && !pedido && fs.existsSync(abs) && fs.statSync(abs).size > 0) return `${rel} já existe: altere com ${ferramentaEditar}, não reescreva o arquivo inteiro`;
   return null;
 }
 
@@ -247,7 +254,7 @@ const normal = (c) => barras(c).replace(/(?<!:)\/{2,}/g, '/').replace(/^rtk\s+(p
 // Literais seguros de busca ('...' ou "..." sem $ nem `) permitem alternação regex (A|B) sem liberar pipe ou expansão.
 const semLiteralBusca = (s) => s.replace(/'[^'\r\n]*'|"[^"$`\r\n]*"/g, "''");
 const EH_BUSCA = /\b(grep|rg|select-string)\b/i;
-const BUSCA_SHELL = /^(git\s+grep|rg|grep|select-string)\s+/i;
+const BUSCA_SHELL = /^(git(?:\s+-C\s+(?:"[^"$`\r\n]+"|'[^'\r\n]+'|[^\s"'`$;|&<>]+))?\s+grep|rg|grep|select-string)\s+/i;
 const BUSCA_PERIGOSA = /(?:^|\s)(--pre(?:-glob)?|--no-index|--open-files-in-pager|-O)(?:=|\s|$)/i;
 const FLAG_PADRAO = /^(-e|--regexp|-Pattern)$/i;
 
@@ -257,7 +264,13 @@ function ehBuscaLivreSegura(ctx, perfil, cmd) {
   if (!BUSCA_SHELL.test(cmd) || BUSCA_PERIGOSA.test(cmd)) return false;
   if (META.test(semLiteralBusca(cmd)) || comandoTocaSegredo(cmd)) return false;
   const raiz = path.resolve(ctx.worktree || ctx.cfg.raiz);
-  const gitGrep = /^git\s+grep\s+/i.test(cmd);
+  const gitC = cmd.match(/^git\s+-C\s+("[^"$`\r\n]+"|'[^'\r\n]+'|[^\s"'`$;|&<>]+)\s+grep\s+/i);
+  if (gitC) {
+    const pasta = desaspar(gitC[1]);
+    if (/^\.\.(?:[\\/]|$)|[\\/]\.\.(?:[\\/]|$)/.test(pasta)) return false;
+    if (relativo(raiz, path.resolve(ctx.dir || raiz, pasta)) === null) return false;
+  }
+  const gitGrep = Boolean(gitC) || /^git\s+grep\s+/i.test(cmd);
   const tokens = cmd.match(/"[^"]*"|'[^']*'|\S+/g) || [];
   for (let i = 1; i < tokens.length; i++) {
     const t = tokens[i].replace(/^["']|["']$/g, '');

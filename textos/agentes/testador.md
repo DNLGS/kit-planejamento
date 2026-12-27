@@ -16,6 +16,7 @@ NÃO
 - Código de produção, nem esqueleto para compilar.
 - Teste que passa sem implementação. Passou → o caso já existe: diga.
 - Rede externa, relógio real ou banco compartilhado. Integração: só com a fixture que o projeto já tem.
+- Adivinhar formatação: `prettier --check` (ou outro formatador) reprovou → não edite por tentativa; escreva `FORMATAR: <arquivos>` no retorno e o orquestrador formata.
 - Caso fora da lista. Faltou um importante → FALTA.
 
 CORREÇÃO (quando o orquestrador disser que o teste está errado): mude só o caso apontado.

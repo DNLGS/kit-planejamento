@@ -6,8 +6,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { ehAnsi, TROCAS } from './ansi.mjs';
 import { buscar, carregar, formatar, pegarFila } from './aprendizados.mjs';
+import { comandoBuild } from './build.mjs';
 import { comandosDe, emPedacos, jaExistem, juntarFaixas, perfilDe, tetoLeitura, SAIDA_LONGA } from './escopo.mjs';
-import { barras, contarLinhas, ehTeste, lerTexto, relativo } from './caminhos.mjs';
+import { barras, contarLinhas, ehTeste, lerTexto, MAX_LINHAS_MD, relativo } from './caminhos.mjs';
 import { mapa, textoDoMapa } from './mapa.mjs';
 import { comandosDoPronto, direta, ehFormatadorEmMassa, proximoId, semTestador } from './tarefas.mjs';
 
@@ -86,6 +87,14 @@ function grandes(raiz, itens, max) {
   });
 }
 
+// Documentos em que quase não cabe mais nada: sem o aviso, o planejador só descobre o limite depois de escrever.
+function quaseCheios(cfg) {
+  const d = path.join(cfg.raiz, cfg.docsDir);
+  if (!fs.existsSync(d)) return [];
+  return fs.readdirSync(d, { recursive: true }).map((f) => barras(f)).filter((f) => /\.md$/i.test(f) && !f.startsWith('arquivo/'))
+    .map((f) => [`${cfg.docsDir}/${f}`, contarLinhas(path.join(d, f))]).filter(([, n]) => n >= MAX_LINHAS_MD * 0.9).map(([f, n]) => `${f} (${n})`);
+}
+
 export function montar({ cfg, ia, agente, task, worktree, liberados = [], cli, nivel }) {
   const perfil = perfilDe(agente);
   const raiz = worktree || cfg.raiz;
@@ -93,7 +102,9 @@ export function montar({ cfg, ia, agente, task, worktree, liberados = [], cli, n
   // partes encolhem no teto; fixos nunca são cortados: sem eles o agente adivinha comando e formato.
   const partes = [];
   const fixos = [];
-  if (worktree) partes.push(`PASTA: ${worktree}\nTrabalhe só nela, com caminhos absolutos. Comandos: cd "${worktree}" && <comando>`);
+  // PowerShell 5.1 (Antigravity no Windows) não aceita "&&": usa Set-Location com ";".
+  const mudarPasta = (p) => (ia === 'antigravity' ? `Set-Location "${p}"; <comando>` : `cd "${p}" && <comando>`);
+  if (worktree) partes.push(`PASTA: ${worktree}\nTrabalhe só nela, com caminhos absolutos. Comandos: ${mudarPasta(worktree)}`);
 
   let idxTask = -1;
   if (task && perfil.base !== 'escriba') {
@@ -131,7 +142,8 @@ export function montar({ cfg, ia, agente, task, worktree, liberados = [], cli, n
 
   // O pedido pode dizer "reescreva", e a task marcar (novo) o que a rodada anterior já criou: sem isto o agente recria e é barrado.
   const prontos = jaExistem(perfil, task, raiz).filter((f) => !ehAnsi(path.resolve(raiz, f)));
-  if (prontos.length) fixos.push(`JÁ EXISTE (só ${ia === 'ollama' ? 'editar_arquivo' : 'edição pontual, Write é recusado'}, mesmo que o pedido diga reescrever): ${prontos.join(' · ')}`);
+  const dicaEditar = { ollama: 'editar_arquivo', antigravity: 'edit_file, write_file é recusado' }[ia] || 'edição pontual, Write é recusado';
+  if (prontos.length) fixos.push(`JÁ EXISTE (só ${dicaEditar}, mesmo que o pedido diga reescrever): ${prontos.join(' · ')}`);
 
   const escreveTudo = perfil.base === 'programador' && semTestador(task);
   if (escreveTudo) {
@@ -153,6 +165,8 @@ export function montar({ cfg, ia, agente, task, worktree, liberados = [], cli, n
     const modelo = ['completo', 'enxuto', 'direto'].find((n) => String(nivel).toLowerCase().includes(n));
     const comandos = Object.entries(cfg.comandos).filter(([, v]) => v).map(([k, v]) => `${k}: ${v}`).join(' · ');
     fixos.push(`docsDir: ${cfg.docsDir}\nPRÓXIMO ID: ${proximoId(cfg)}\nCOMANDOS DO PROJETO: ${comandos || 'nenhum'}`);
+    const cheios = quaseCheios(cfg);
+    if (cheios.length) fixos.push(`PERTO DO LIMITE de ${MAX_LINHAS_MD} linhas: ${cheios.join(' · ')}. Vai acrescentar em um deles → antes, divida: índice curto no arquivo e partes em subpasta de mesmo nome, sem perder conteúdo.`);
     if (modelo) fixos.push(ler(path.join(MODELOS, `${modelo}.md`)).trim());
   }
 
@@ -169,9 +183,13 @@ export function montar({ cfg, ia, agente, task, worktree, liberados = [], cli, n
   const comandos = Object.entries(comandosDe(perfil, { cfg, task, cli, agente })).map(([k, c]) => `${k}: ${c}`);
   const comandosDaTask = comandos.length;
   if (perfil.busca || perfil.le === 'projeto') {
-    comandos.push('busca: git grep -n "<termo>" (ou rg / Select-String simples, sem ;, |, $ ou subexpressões)');
+    const exemploBusca = worktree ? `git -C "${worktree}" grep -n "<termo>"` : 'git grep -n "<termo>"';
+    comandos.push(`busca: ${exemploBusca} (ou rg / Select-String simples, sem ;, |, $ ou subexpressões)`);
   }
   if (perfil.suite && cli && cfg.comandos.test) comandos.push(`"suíte" já roda ${cfg.comandos.test}: não rode à parte, mesmo que o pedido ou PRONTO cite.`);
+  // O comando do Delphi é montado pelo kit e não aparece em PRONTO: não precisa do aviso.
+  const build = perfil.build && cli ? comandoBuild(cfg) : null;
+  if (build && !build.preservar) comandos.push(`"build" já roda ${build.comando}: não rode à parte, mesmo que o pedido ou PRONTO cite.`);
   // Sem isto o agente filtra a saída com grep, é barrado e perde uma rodada.
   if (comandosDaTask && perfil.shell.length) comandos.push(SAIDA_LONGA);
   // PRONTO de task antiga pode citar o formatador do projeto inteiro: sem este aviso, o agente tenta ou reclama que falta o comando.
@@ -183,7 +201,9 @@ export function montar({ cfg, ia, agente, task, worktree, liberados = [], cli, n
   // Em segundo plano o Claude Code encerra o comando quando o agente entrega o relatório: a suíte morre no meio.
   if (ia === 'claude' && comandosDaTask) comandos.push('Rode em primeiro plano, com timeout 600000: em segundo plano o comando morre quando você entrega o relatório, e não há comando de espera.');
   // A sessão pode estar numa subpasta, e o comando é relativo à raiz.
-  const onde = worktree ? '' : `Rode na raiz: cd "${raiz}" && <comando>\n`;
+  // Com worktree aberta, o ambiente do agente pode anunciar a dela como pasta de trabalho.
+  const outraPasta = fs.existsSync(path.join(raiz, '.worktrees')) ? ' (vale esta pasta, mesmo que o ambiente mostre uma worktree)' : '';
+  const onde = worktree ? '' : `Rode na raiz: ${mudarPasta(raiz)}${outraPasta}\n`;
   if (comandos.length) fixos.push(`# COMANDOS PERMITIDOS (só estes, um por vez; nunca leia/edite por shell)\n${onde}${comandos.join('\n')}`);
   if (['teste', 'codigo'].includes(perfil.escreve)) fixos.push('CÓPIA DE SEGURANÇA: não crie .bak nem copie arquivo (git e "trocar" já guardam).');
 

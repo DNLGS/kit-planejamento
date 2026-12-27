@@ -6,8 +6,9 @@ import { avisoDesatualizados } from '../adaptadores/instalador.mjs';
 import { resumo } from './andamento.mjs';
 import { TROCAS } from './ansi.mjs';
 import { buscar, carregar, formatar } from './aprendizados.mjs';
+import { registrarAtividade } from './atividade.mjs';
 import { comandoBuild, editouDesde } from './build.mjs';
-import { contarLinhas, ehDocumento, mesmo, noCheckout, relativo } from './caminhos.mjs';
+import { contarLinhas, ehDocumento, MAX_LINHAS_MD, mesmo, noCheckout, relativo } from './caminhos.mjs';
 import { lerConfig } from './config.mjs';
 import { conferir, edicoesDe, registrarEdicao } from './despacho.mjs';
 import { atualizar, lerEstado } from './estado.mjs';
@@ -15,7 +16,6 @@ import { registrar } from './melhorias.mjs';
 import { comandoTocaSegredo, ehSegredo, perigo, segredoNoComando, semDados } from './seguranca.mjs';
 
 const GRANDE = 30 * 1024; // ~8 mil tokens
-const MD_MAX = 400;
 const BINARIO = /\.(png|jpe?g|gif|webp|bmp|ico|pdf|ipynb)$/i;
 
 function bytesDesde(caminho, linha) {
@@ -44,15 +44,33 @@ function alvoDo(comando) {
   return segredo ? path.basename(segredo.replace(/["']/g, '').replace(/\\/g, '/')) : semDados(comando);
 }
 
+function alvoAtividade(a) {
+  if (a.caminho) {
+    if (ehSegredo(a.caminho)) return path.basename(a.caminho);
+    return relativo(a.cfg?.raiz || '.', a.caminho) || path.basename(a.caminho);
+  }
+  return a.comando ? alvoDo(a.comando) : '';
+}
+
+const ACOES_VISIVEIS = new Set(['ler', 'buscar', 'listar', 'editar', 'criar', 'shell', 'web', 'mcp']);
+
 // a: { cfg, ia, agenteId, agente, sub, acao, caminho, faixa, comando, dir, cli, jaRegistrados }. Devolve null ou o motivo do bloqueio.
 // jaRegistrados (Set, opcional): recusa repetida na mesma execução bloqueia sempre, mas entra na caixa de melhorias uma vez só.
 export function antes(a) {
   const motivo = motivoDe(a);
+  const alvo = alvoAtividade(a);
+  const quem = a._agente || a.agente || (a.sub ? 'subagente' : 'orquestrador');
   // Comando que mexe em segredo pode trazer o próprio valor: fica só o nome do arquivo que disparou.
   const chave = JSON.stringify([motivo, a.caminho || a.comando]);
   if (motivo && !a.jaRegistrados?.has(chave)) {
     a.jaRegistrados?.add(chave);
     registrar(a.cfg, { tipo: 'bloqueio', texto: motivo, alvo: a.caminho || alvoDo(a.comando), ia: a.ia, agente: a.agente });
+  }
+  if (motivo) {
+    registrarAtividade(a.cfg, { tipo: 'bloqueio', ia: a.ia, agente: quem, agenteId: a.agenteId || '', task: a._task || '', detalhe: motivo, extra: { acao: a.acao, alvo } });
+  } else if (ACOES_VISIVEIS.has(a.acao)) {
+    const faixa = a.faixa?.ini ? `:${a.faixa.ini}${a.faixa.qtd ? `-${a.faixa.ini + a.faixa.qtd - 1}` : '+'}` : '';
+    registrarAtividade(a.cfg, { tipo: 'acao', ia: a.ia, agente: quem, agenteId: a.agenteId || '', task: a._task || '', detalhe: `${a.acao} ${alvo}${faixa}`.trim(), extra: { acao: a.acao, alvo } });
   }
   return motivo;
 }
@@ -60,7 +78,10 @@ export function antes(a) {
 // Extensão pura ("\.pfx" num grep) costuma ser termo de busca. A trava não distingue: continua barrando, e a mensagem diz como procurar.
 function dicaDeBusca(comando) {
   const ext = alvoDo(comando).match(/^\.(pem|key|p12|pfx|jks|keystore)$/i)?.[1];
-  return ext ? `. Era só termo de busca? Procure sem o ponto: "${ext}"` : '';
+  if (ext) return `. Era só termo de busca? Procure sem o ponto: "${ext}"`;
+  // "$_.Key" e "x[0]?.key" também são nome de arquivo para o shell (variável e curinga): a trava fica, e a mensagem diz como escrever.
+  const campo = alvoDo(comando).match(/[$[\]?{}].*\.(pem|key|p12|pfx|jks|keystore)$/i)?.[1];
+  return campo ? `. Era propriedade de objeto em código, não arquivo? Escreva ["${campo}"] no lugar de .${campo}` : '';
 }
 
 function motivoDe(a) {
@@ -90,9 +111,10 @@ export function depoisDeEditar(caminho, sessao) {
   if (rel === null || rel.endsWith(TROCAS) || /^\.(kit|claude|opencode|agents)\//.test(rel)) return null;
   if (ehDocumento(rel, cfg.docsDir)) {
     const n = /\.md$/i.test(rel) ? contarLinhas(caminho) : 0;
-    return n > MD_MAX ? `${rel} tem ${n} linhas (máximo ${MD_MAX}). Divida: índice curto neste arquivo e partes em subpasta de mesmo nome. Sem perder conteúdo` : null;
+    return n > MAX_LINHAS_MD ? `${rel} tem ${n} linhas (máximo ${MAX_LINHAS_MD}). Divida: índice curto neste arquivo e partes em subpasta de mesmo nome. Sem perder conteúdo` : null;
   }
   registrarEdicao(cfg, caminho, sessao);
+  registrarAtividade(cfg, { tipo: 'edicao', agenteId: sessao || '', detalhe: rel });
   const { format } = cfg.comandos;
   if (!format || ehFormatadorGlobal(format)) return null;
   const alvo = `"${rel}"`;

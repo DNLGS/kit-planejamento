@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import util from 'node:util';
+import { registrarAtividade } from './atividade.mjs';
 import { noCheckout } from './caminhos.mjs';
 import { edicoesDe } from './despacho.mjs';
 import { atualizar, garantirPasta, textoDaTrava, travar } from './estado.mjs';
@@ -80,6 +81,7 @@ export function rodarSuite(cfg, { sessao, espera = 9 * 60e3 } = {}) {
 
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'kit-testes-'));
   const inicio = Date.now();
+  registrarAtividade(cfg, { tipo: 'teste', detalhe: `rodando ${comando}`, extra: { status: 'RODANDO' } });
   try {
     const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(temp|tmp|tmpdir|node_test_context)$/i.test(k)));
     const envFile = path.join(raiz, '.env');
@@ -98,6 +100,7 @@ export function rodarSuite(cfg, { sessao, espera = 9 * 60e3 } = {}) {
       texto: `${r.stdout || ''}\n${r.stderr || ''}\n${r.error ? r.error.message : ''}`,
     });
     fs.writeFileSync(path.join(principal, '.kit', 'relatorio-testes.md'), rel.texto);
+    registrarAtividade(cfg, { tipo: 'teste', detalhe: `${rel.status} (${Math.round((Date.now() - inicio) / 1000)}s)`, extra: { status: rel.status, ms: Date.now() - inicio } });
     // Guarda quando começou: edição feita durante a suíte não conta como testada.
     atualizar(principal, (e) => {
       e.testes = { status: rel.status, inicio, raiz, sessao: sessao || null };

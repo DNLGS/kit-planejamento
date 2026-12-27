@@ -4,7 +4,7 @@ import { lerFila, lerPendentes, porMigrar } from './aprendizados.mjs';
 import { candidatos } from './arquivo.mjs';
 import { faltaBuild } from './build.mjs';
 import { mesmo, noCheckout } from './caminhos.mjs';
-import { atualizar, lerEstado } from './estado.mjs';
+import { atualizar, emAndamento, lerEstado } from './estado.mjs';
 import { disjuntor, listarMelhorias } from './melhorias.mjs';
 import { vault } from './obsidian.mjs';
 import { lerPendencias } from './rodar.mjs';
@@ -25,7 +25,7 @@ export function resumo(cfg, { curto = false } = {}) {
   if (prox.length) l.push(`Próximas: ${prox.map((x) => `${x.id} ${x.titulo}`).join(' · ')}`);
   const rod = Object.entries(e.rodadas).filter(([id]) => abertas.some((x) => x.id === id));
   if (rod.length) l.push(`Rodadas reprovadas: ${rod.map(([id, n]) => `${id}=${n}`).join(' · ')}`);
-  const vivos = Object.values(e.agentes).filter((a) => !a.fim && Date.now() - a.inicio < 2 * 3600e3);
+  const vivos = Object.values(e.agentes).filter(emAndamento);
   if (vivos.length) l.push(`Em andamento: ${vivos.map((a) => `${a.agente}${a.task ? ` ${a.task}` : ''} (${a.ia})`).join(' · ')}`);
   const fila = lerFila(cfg.principal).length;
   const pend = lerPendentes(cfg).length;

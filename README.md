@@ -143,6 +143,7 @@ Modelo pequeno erra mais com pedido grande e não percebe o próprio erro. Por i
 - `validar [T-012]`: confere as tasks sem usar IA
 - `modelos [filtro]`: modelos reais, preço e esforços aceitos
 - `local status | local ligar | local modelo <m> [--fallback <m2>] | local <agente> [--task T-012] "<pedido>"`: delega subagente localmente no Ollama com as mesmas travas e estado do kit. Sem a instrução na linha, ela vem da entrada padrão
+- `painel [--porta 4789] [--abrir]`: sobe um servidor local (`http://127.0.0.1:4789`) para acompanhar ao vivo todos os projetos e modelos (Claude, Antigravity, OpenCode e Ollama), incluindo streaming de texto/pensamento do modelo local enquanto o painel estiver aberto — sem interferir na execução e sem gastar tokens extras
 - `configurar opencode programar <modelo#esforço>`: troca um papel (`-` volta a herdar da sessão)
 
 Padrão da máquina para todos os projetos: `~/.kit-agentes/padrao.json`, no mesmo formato de `.kit/config.json`.

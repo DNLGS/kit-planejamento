@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { lerConfig } from '../../nucleo/config.mjs';
 import { encerrar, preparar, vincular } from '../../nucleo/despacho.mjs';
-import { lerEstado } from '../../nucleo/estado.mjs';
+import { emAndamento, lerEstado } from '../../nucleo/estado.mjs';
 import { antes, aoIniciar, aoPedir, depoisDeEditar, motivoFalha, pedirBuild, precisaTestar } from '../../nucleo/eventos.mjs';
 import { registrarErro } from '../../nucleo/melhorias.mjs';
 import { rodarSuite } from '../../nucleo/testes.mjs';
@@ -186,7 +186,7 @@ export function tratar(e) {
     if (e.continuationActive || e.fullyIdle === false) return { decision: 'allow' };
     if (e.terminationReason && e.terminationReason !== 'NO_TOOL_CALL') return { decision: 'allow' };
     const estado = lerEstado(cfg.principal);
-    const vivos = Object.values(estado.agentes).some((a) => !a.fim && Date.now() - a.inicio < 2 * 3600e3);
+    const vivos = Object.values(estado.agentes).some(emAndamento);
     if (vivos) return { decision: 'allow' };
     const r = precisaTestar(cfg, e.conversationId) ? rodarSuite(cfg, { sessao: e.conversationId }) : null;
     if (r?.status === 'FALHOU') return { decision: 'continue', reason: `[kit] ${motivoFalha(r.texto)}` };

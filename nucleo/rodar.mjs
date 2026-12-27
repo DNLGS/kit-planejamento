@@ -217,6 +217,18 @@ function headAtual(raiz) {
   try { return execFileSync('git', ['-C', raiz, 'rev-parse', '--short', 'HEAD'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true }).trim(); } catch { return ''; }
 }
 
+// Sessão que publica de dentro de uma worktree atualiza só a pasta dela: aqui a task ainda pareceria aberta.
+// Só avança em checkout limpo e sem commit próprio; qualquer outra situação fica como está.
+function trazerPublicado(raiz) {
+  const git = (...a) => execFileSync('git', ['-C', raiz, ...a], { env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'never' }, encoding: 'utf8', timeout: 60e3, stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true }).trim();
+  try {
+    git('rev-parse', '--abbrev-ref', '@{u}');
+    if (git('status', '--porcelain', '--untracked-files=no')) return;
+    git('fetch', '--quiet');
+    git('merge', '--ff-only', '--quiet', '@{u}');
+  } catch { /* sem remoto, sem rede ou com commit próprio: vale o que está no disco */ }
+}
+
 function commitsDesde(raiz, antes) {
   if (!antes) return [];
   try {
@@ -327,6 +339,7 @@ export function rodarFila(cfg, { ia = '', alvo = '', modelo = '', limite = 20, m
 
     const paradaDepois = disjuntor(cfg);
     const pendenciasAgora = new Set(lerPendencias(cfg.principal).map((p) => p.id));
+    if (lote.some((t) => acharTask(cfg, t.id)?.feita === false)) trazerPublicado(cfg.raiz);
     let concluiuNoLote = false;
     const naoConcluidas = [];
     for (const t of lote) {

@@ -54,6 +54,7 @@ function gravarAtomico(dir, alvo, conteudo) {
 
 // Um PID só diz algo na mesma máquina e no mesmo sistema (WSL e contêiner têm outra numeração).
 const AQUI = `${process.platform}/${os.hostname()}`;
+export const donoAtual = () => ({ pid: process.pid, onde: AQUI, desde: Date.now() });
 
 // Quem segura a trava: { pid, onde, desde }. null = trava sem dono escrito.
 export function donoDaTrava(arquivo) {
@@ -75,6 +76,9 @@ function morreu(dono) {
   }
 }
 
+// Agente sem fim e ainda no prazo. O local roda num processo só dele: morto no meio (tempo limite do shell), não trabalha mais.
+export const emAndamento = (a) => !a.fim && Date.now() - a.inicio < 2 * 3600e3 && !morreu(a.dono);
+
 // "há mais de 9 min" sozinho não diz quem é nem quando acaba.
 export function textoDaTrava(arquivo, velha) {
   const d = donoDaTrava(arquivo);
@@ -82,19 +86,59 @@ export function textoDaTrava(arquivo, velha) {
   return `${quem}. A trava sai sozinha quando esse processo termina ou, no máximo, ${Math.round(velha / 60e3)} minutos depois de criada: não apague, rode de novo depois.`;
 }
 
+// No Windows, apagar pode falhar por um instante enquanto outro processo lê o arquivo.
+function apagar(arquivo) {
+  for (let i = 0; ; i++) {
+    try { fs.rmSync(arquivo, { force: true }); return; } catch (e) {
+      if (!['EPERM', 'EACCES', 'EBUSY'].includes(e.code) || i === 19) throw e;
+      dormir(25);
+    }
+  }
+}
+
+const mesmoDono = (a, b) => Boolean(a && b) && a.pid === b.pid && a.onde === b.onde && a.desde === b.desde;
+
+// Dono morto só vale se a trava ainda for dele depois de saber que morreu: ele pode ter soltado, terminado, e outro já ter entrado.
+function vencida(arquivo, velha) {
+  const dono = donoDaTrava(arquivo);
+  if (Date.now() - fs.statSync(arquivo).mtimeMs > velha) return true;
+  return morreu(dono) && mesmoDono(dono, donoDaTrava(arquivo));
+}
+
+// Um processo por vez retira trava vencida: dois juntos, o segundo apagaria a de quem acabou de entrar.
+function retirar(arquivo, velha) {
+  const guarda = `${arquivo}.retirar.lock`;
+  try {
+    fs.writeFileSync(guarda, '', { flag: 'wx' });
+  } catch {
+    // Quem retirava foi encerrado no meio: a guarda dura milissegundos, 10 s é abandono.
+    if (Date.now() - fs.statSync(guarda).mtimeMs > 10000) apagar(guarda);
+    return false;
+  }
+  try {
+    if (!vencida(arquivo, velha)) return false;
+    apagar(arquivo);
+    return true;
+  } finally {
+    apagar(guarda);
+  }
+}
+
 // Trava por arquivo exclusivo, com o dono escrito. Dono morto (comando em segundo plano encerrado no meio) ou trava velha: sai.
 export function travar(arquivo, { espera = 5000, velha = 10000 } = {}) {
   const inicio = Date.now();
   for (;;) {
     try {
-      fs.writeFileSync(arquivo, JSON.stringify({ pid: process.pid, onde: AQUI, desde: Date.now() }), { flag: 'wx' });
-      return () => fs.rmSync(arquivo, { force: true });
+      const eu = donoAtual();
+      fs.writeFileSync(arquivo, JSON.stringify(eu), { flag: 'wx' });
+      // Passou do prazo e outro entrou: a trava já não é desta execução.
+      return () => { const d = donoDaTrava(arquivo); if (!d || mesmoDono(d, eu)) apagar(arquivo); };
     } catch (e) {
       // EPERM/EACCES: o Windows devolve isso enquanto outro processo apaga a trava.
       if (!['EEXIST', 'EPERM', 'EACCES'].includes(e.code)) throw e;
       try {
-        if (Date.now() - fs.statSync(arquivo).mtimeMs > velha || morreu(donoDaTrava(arquivo))) { fs.rmSync(arquivo, { force: true }); continue; }
-      } catch { continue; }
+        if (vencida(arquivo, velha) && retirar(arquivo, velha)) continue;
+      } catch { /* sumiu ou está sendo trocada agora: tenta de novo até o prazo */ }
       if (Date.now() - inicio > espera) return null;
       dormir(25);
     }

@@ -5,11 +5,12 @@ import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { anotarPendentes, colher, concluirFila, enfileirar, filaEmUso, lerDoEscriba } from './aprendizados.mjs';
+import { registrarAtividade } from './atividade.mjs';
 import { barras, lerLista, mesmo } from './caminhos.mjs';
 import { raizPrincipal } from './config.mjs';
 import { registrarExecucao } from './custo.mjs';
 import { decidir, PERFIS, perfilDe } from './escopo.mjs';
-import { atualizar, lerEstado } from './estado.mjs';
+import { atualizar, emAndamento, lerEstado } from './estado.mjs';
 import { disjuntor, registrar } from './melhorias.mjs';
 import { vault } from './obsidian.mjs';
 import { montar } from './pacote.mjs';
@@ -44,6 +45,7 @@ function alterados(raiz) {
 export function preparar(pedido) {
   const r = prepararPedido(pedido);
   if (r.negar && !r.disjuntor) registrar(pedido.cfg, { tipo: 'bloqueio', texto: r.negar, alvo: `delegar ${pedido.agente}`, ia: pedido.ia });
+  if (r.negar) registrarAtividade(pedido.cfg, { tipo: 'bloqueio', ia: pedido.ia, agente: pedido.agente, detalhe: r.negar, extra: { acao: 'delegar' } });
   return r;
 }
 
@@ -88,7 +90,7 @@ function prepararPedido({ cfg, agente, prompt, ia, cli, sessao }) {
     else if (!fs.existsSync(worktree) || !mesmo(raizPrincipal(worktree), cfg.principal)) return { negar: `PASTA ${worktree}: não é worktree deste projeto` };
   }
   if (task && !worktree && ['teste', 'codigo'].includes(perfil.escreve)) {
-    const outro = Object.values(estado.agentes).find((a) => !a.fim && !a.worktree && a.task && a.task !== id && a.escreve && Date.now() - a.inicio < 2 * 3600e3);
+    const outro = Object.values(estado.agentes).find((a) => emAndamento(a) && !a.worktree && a.task && a.task !== id && a.escreve && !acharTask(cfg, a.task)?.feita);
     if (outro) return { negar: `${outro.task} ainda está em andamento neste checkout. Para rodar em paralelo crie uma worktree e informe "PASTA: <caminho>"` };
   }
 
@@ -103,29 +105,47 @@ function prepararPedido({ cfg, agente, prompt, ia, cli, sessao }) {
     e.despachos = [...e.despachos.filter((d) => Date.now() - d.quando < DIA), despacho];
     if (id && despacho.escreve) e.reprocessos[id] = (e.reprocessos[id] || 0) + 1;
   });
+  registrarAtividade(cfg, {
+    tipo: 'delegar', ia, agente, task: id || '',
+    detalhe: worktree ? `delegado em worktree ${path.basename(worktree)}` : 'delegado',
+    extra: worktree ? { worktree: path.basename(worktree) } : null,
+  });
   return { prompt: `${texto}\n\n[kit:${despacho.id}]\n${pacote}` };
 }
 
 // Liga a sessão/ID do subagente ao despacho. O texto traz a marca; sem ela, só vale se houver um único despacho pendente do agente.
-export function vincular(cfg, agenteId, agente, texto) {
-  return atualizar(cfg.principal, (e) => {
+// dono: processo do agente, só quando ele vive num processo próprio (local). O hook das outras IAs morre a cada evento.
+export function vincular(cfg, agenteId, agente, texto, { dono } = {}) {
+  let novo = null;
+  const v = atualizar(cfg.principal, (e) => {
     const marca = String(texto || '').match(MARCA)?.[1];
     if (e.agentes[agenteId] && (!marca || e.agentes[agenteId].id === marca)) return e.agentes[agenteId];
     const candidatos = marca ? e.despachos.filter((d) => d.id === marca) : e.despachos.filter((d) => d.agente === agente);
     if (candidatos.length !== 1) return e.agentes[agenteId] || null;
     e.despachos = e.despachos.filter((d) => d !== candidatos[0]);
     for (const [k, a] of Object.entries(e.agentes)) if (Date.now() - a.inicio > DIA) delete e.agentes[k];
-    e.agentes[agenteId] = { ...candidatos[0], inicio: Date.now(), linhas: 0 };
-    return e.agentes[agenteId];
+    e.agentes[agenteId] = { ...candidatos[0], inicio: Date.now(), linhas: 0, ...(dono && { dono }) };
+    novo = e.agentes[agenteId];
+    return novo;
   });
+  if (novo) {
+    registrarAtividade(cfg, {
+      tipo: 'inicio', ia: novo.ia, agente: novo.agente, agenteId, task: novo.task || '',
+      detalhe: novo.worktree ? `iniciado em ${path.basename(novo.worktree)}` : 'iniciado',
+    });
+  }
+  return v;
 }
 
 // acao: ler | buscar | listar | editar | criar | shell | web | mcp | delegar | outra. Devolve null ou o motivo do bloqueio.
 // saida: arquivo fora do projeto em que a IA guardou a saída de um comando deste mesmo agente.
-export function conferir({ cfg, ia, agenteId, agente, acao, caminho, faixa, comando, dir, cli, saida }) {
+export function conferir(pedido) {
+  const { cfg, ia, agenteId, agente, acao, caminho, faixa, comando, dir, cli, saida } = pedido;
   if (!doKit(agente) && cfg.agentesLiberados.includes(agente)) return null;
   const v = lerEstado(cfg.principal).agentes[agenteId];
   if (!v) return 'subagente sem pacote do kit. Devolva ao orquestrador: FALTA: refazer a delegação com TASK: T-xxx';
+  pedido._task = v.task || '';
+  pedido._agente = v.agente || agente;
   const ctx = {
     cfg, ia: ia || v.ia, agente: v.agente, task: v.task ? acharTask(cfg, v.task) : null, liberados: v.liberados, saida, worktree: v.worktree,
     dir, linhasLidas: v.linhas, cli, acao, caminho, faixa, comando,
@@ -171,6 +191,11 @@ export function encerrar(cfg, agenteId, resposta, extra = {}) {
     }
   });
   registrarExecucao(cfg, v, { veredito, ambiente: Boolean(achado?.[2]), local: extra.local });
+  registrarAtividade(cfg, {
+    tipo: 'fim', ia: v.ia, agente: v.agente, agenteId, task: v.task || '',
+    detalhe: veredito ? `VEREDITO: ${veredito}${achado?.[2] ? ' AMBIENTE' : ''}` : 'encerrado',
+    extra: { ms: Date.now() - v.inicio, veredito, ambiente: Boolean(achado?.[2]), ...(extra.local || {}) },
+  });
   // Por último: se o Obsidian falhar, o agente já está encerrado e a fila continua guardada.
   // Sem fila em uso é evento repetido. A fila só esvazia se veio anotação ou se ele disse que descartou todas.
   if (base === 'escriba' && filaEmUso(cfg.principal) && /^\W*VEREDITO\W+(APROVADO|OK)/im.test(texto)) {

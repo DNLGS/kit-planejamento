@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { registrarAtividade } from './atividade.mjs';
 import { ehTeste, mesmo, noCheckout } from './caminhos.mjs';
 import { atualizar, textoDaTrava, travar } from './estado.mjs';
 import { mascarar } from './seguranca.mjs';
@@ -58,13 +59,29 @@ export function faltaBuild(cfg, e) {
   return editouDesde(cfg.raiz, Object.values(e.semBuild), e.build.inicio) ? 'houve edição depois do último build: chame o construtor' : '';
 }
 
-function relatorio({ status, comando, saida, texto, log, pasta }) {
+// Quando o build gera o artefato fora da pasta temporária (ex.: dotnet/MSBuild ou FPC/Lazarus), extrai o caminho da saída.
+function artefatosDaSaida(texto, raiz) {
+  const achados = [];
+  for (const linha of String(texto || '').split(/\r?\n/)) {
+    const msbuild = linha.match(/^\s*[^->\r\n]+?\s+->\s+(.+?\.(?:exe|dll|bpl|so|dylib|jar|war|apk|aab|msi|nupkg))\s*$/i);
+    if (msbuild) { achados.push(msbuild[1].trim()); continue; }
+    const fpc = linha.match(/^\s*Linking\s+(.+?)\s*$/i);
+    if (fpc) {
+      const alvo = fpc[1].trim().replace(/^["']|["']$/g, '');
+      achados.push(path.isAbsolute(alvo) ? alvo : path.resolve(raiz, alvo));
+    }
+  }
+  return [...new Set(achados)].slice(0, 10);
+}
+
+function relatorio({ status, comando, saida, texto, log, pasta, raiz }) {
   const linhas = texto.split(/\r?\n/);
   const erros = [...new Set(linhas.filter((l) => /\b(error|fatal|erro)\b/i.test(l)).map((l) => l.trim()))].slice(0, 40);
   const p = [`# Build: ${status}`, `Comando: \`${comando}\` (saída ${saida})\nLog inteiro: ${log}`];
   if (status === 'FALHOU') p.push(`## Erros\n${erros.join('\n') || 'nenhuma linha de erro reconhecida'}`, `## Fim da saída\n${texto.trim().slice(-2000)}`);
-  const exes = status === 'PASSOU' ? fs.readdirSync(pasta).filter((f) => /\.(exe|dll|bpl)$/i.test(f)) : [];
-  if (exes.length) p.push(`Gerado: ${exes.map((f) => path.join(pasta, f)).join(', ')}`);
+  const exes = status === 'PASSOU' ? fs.readdirSync(pasta).filter((f) => /\.(exe|dll|bpl)$/i.test(f)).map((f) => path.join(pasta, f)) : [];
+  const gerados = exes.length ? exes : (status === 'PASSOU' ? artefatosDaSaida(texto, raiz) : []);
+  if (gerados.length) p.push(`Gerado: ${gerados.join(', ')}`);
   return `${mascarar(p.join('\n\n'))}\n`;
 }
 
@@ -84,6 +101,7 @@ export function compilar(cfg, { sessao } = {}) {
     for (const f of fs.readdirSync(pasta)) if (/\.(exe|dll|bpl)$/i.test(f)) fs.rmSync(path.join(pasta, f), { force: true });
     const res = (b.preservar || []).map((f) => [f, fs.readFileSync(f)]);
     const inicio = Date.now();
+    registrarAtividade(cfg, { tipo: 'build', detalhe: `compilando ${b.comando}`, extra: { status: 'RODANDO' } });
     let r;
     try {
       r = spawnSync(b.comando, { cwd: raiz, shell: true, encoding: 'utf8', windowsHide: true, maxBuffer: 50e6, timeout: 9 * 60e3 });
@@ -96,7 +114,8 @@ export function compilar(cfg, { sessao } = {}) {
     fs.writeFileSync(log, mascarar(texto));
     // Guarda quando começou: edição feita durante o build não conta como compilada.
     if (cfg.ativo) atualizar(cfg.principal, (e) => { e.build = { status, inicio, raiz, sessao: sessao || null }; });
-    return { status, texto: relatorio({ status, comando: b.comando, saida: r.status ?? -1, texto, log, pasta }) };
+    registrarAtividade(cfg, { tipo: 'build', detalhe: `${status} (${Math.round((Date.now() - inicio) / 1000)}s)`, extra: { status, ms: Date.now() - inicio } });
+    return { status, texto: relatorio({ status, comando: b.comando, saida: r.status ?? -1, texto, log, pasta, raiz }) };
   } finally {
     soltar();
   }
