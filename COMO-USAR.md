@@ -101,7 +101,7 @@ Com o agente local ativo, o kit liga o Ollama sozinho antes de cada lote. Se ele
 
 - Você não precisa compilar à mão: quando a IA muda código, o kit chama sozinho o agente construtor, que faz o build e devolve o erro para ela corrigir.
 - O `/executar` faz commit automaticamente assim que pronto (com duas ou mais tasks independentes, trabalha em paralelo e faz um commit por task). Não quer commits? Escreva `sem commits` junto do comando.
-- Projeto no GitHub: depois do commit vêm PR, merge e pull, sozinhos. Se o CI reprovar, houver conflito ou faltar aprovação, o PR fica aberto e a IA avisa. Só commit local, sem PR? Coloque `"publicarAoConcluir": false` no `.kit/config.json`.
+- Projeto no GitHub: depois do commit vêm PR, merge e pull, sozinhos. Se o CI reprovar, houver conflito, faltar aprovação ou o projeto não tiver CI, o PR fica aberto e a IA avisa. Para o merge sair mesmo sem CI: `"mergeSemCi": true`. Só commit local, sem PR? Coloque `"publicarAoConcluir": false` no `.kit/config.json`.
 - O que a IA aprende fica no Obsidian, na pasta `Kit`. Pode editar as notas por lá.
 - Dá para começar numa IA e continuar na outra: o progresso fica salvo no projeto.
 - Apareceu uma mensagem com `[kit]`? É uma trava avisando o motivo. Em geral a IA resolve sozinha; se ela parar, responda o que ela perguntar.

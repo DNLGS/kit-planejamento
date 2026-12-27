@@ -41,8 +41,10 @@ export const PADRAO = {
     // Opções extras de amostragem do Ollama (ex.: { repeat_penalty: 1.0, min_p: 0.05, top_p: 0.8 }).
     opcoes: {},
   },
-  limites: { linhasPorLeitura: 300, linhasPorTask: 1500, linhasLeitor: 6000, pacote: 8000, rodadas: 3, paralelo: 4, fila: 10 },
+  // minutosPorSessao: cada sessão do rodar e da autocorreção é encerrada ao passar disso (0 = sem limite).
+  limites: { linhasPorLeitura: 300, linhasPorTask: 1500, linhasLeitor: 6000, pacote: 8000, rodadas: 3, paralelo: 4, fila: 10, minutosPorSessao: 180 },
   // Interrompe a execução quando o kit acumula erros, bloqueios repetidos, atritos ou reprocessos: pede para corrigir o kit antes de continuar.
+  // Bloqueio só entra em atritos se já foi dado como corrigido e voltou; bloqueiosRepetidos vale para o mesmo motivo nas últimas 2 horas.
   disjuntor: { ativo: true, erros: 2, bloqueiosRepetidos: 8, atritos: 15, reprocessos: 8 },
   // Quando o disjuntor dispara, tenta corrigir o próprio kit numa branch do repositório fonte (se git limpo e npm test verde) e espera a aprovação do usuário.
   autocorrigir: { ativo: true, maxTentativas: 1 },
@@ -54,6 +56,8 @@ export const PADRAO = {
   compilarAoEncerrar: true,
   // Com origin no GitHub: PR, merge e pull depois do commit.
   publicarAoConcluir: true,
+  // false: sem CI no PR, ele fica aberto para o usuário (só documentos entra direto).
+  mergeSemCi: false,
   // Agentes de fora do kit que o orquestrador pode chamar.
   agentesLiberados: ['web-fetch', 'claude-code-guide', 'image-generator'],
 };

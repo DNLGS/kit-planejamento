@@ -57,7 +57,7 @@ function comRemoto(t, { config = {}, checks = () => '' } = {}) {
     f('add', '-f', arq);
     f('commit', '-qm', `muda ${arq}`);
   };
-  return { ...p, g, o, prs, chamadas, commit, ir: (op) => publicar(lerConfig(p.raiz), { gh, pausa: 0, ...op }) };
+  return { ...p, g, o, prs, chamadas, commit, gh, ir: (op) => publicar(lerConfig(p.raiz), { gh, pausa: 0, ...op }) };
 }
 const noRemoto = (r) => r.g('ls-remote', '--heads', 'origin').split('\n').length;
 
@@ -136,6 +136,40 @@ test('publicar: segredo no histórico barra o push, mesmo apagado depois', (t) =
   assert.equal(noRemoto(r), 1);
 });
 
+test('publicar: chave ou token dentro de um arquivo barra o push, sem mostrar o valor', (t) => {
+  const r = comRemoto(t);
+  // Montados aqui para o próprio repositório não parecer ter segredo.
+  const letras = 'q7Rk2Zp9Lw4Xc8Vb3Nm6Tj5Hy1Gd0Fs';
+  const token = `gh${'p_'}${letras}Ua8Ke`;
+  r.commit(r.g, 'src/api.mjs', `export const t = '${token}';\n`);
+  r.commit(r.g, 'src/api.mjs', 'export const t = process.env.TOKEN;\n');
+  assert.throws(() => r.ir(), (e) => /src\/api\.mjs \(token do GitHub, commit [0-9a-f]{7,}\)/.test(e.message) && !e.message.includes(token));
+  assert.equal(noRemoto(r), 1);
+  assert.equal(r.prs.length, 0);
+});
+
+test('publicar: exemplo, cabeçalho solto e linha removida não são segredo', (t) => {
+  const r = comRemoto(t);
+  r.commit(r.g, 'src/a.mjs', `const a = 'gh${'p_'}${'x'.repeat(36)}';\nconst b = 'AKIA${'IOSFODNN7EXAMPLE'}';\nif (s.startsWith('-----BEGIN PRIVATE KEY-----')) throw 1;\nconst c = 'sk-curto';\n`);
+  assert.match(r.ir(), /PR com merge/);
+});
+
+test('publicar: sem CI o PR fica aberto; mergeSemCi ou só documentos faz o merge', (t) => {
+  const semCi = () => { throw new Error("no checks reported on the 'x' branch"); };
+  const r = comRemoto(t, { checks: semCi });
+  r.commit(r.g, 'docs/SPEC.md', '# Spec\n');
+  assert.match(r.ir(), /PR com merge/);
+  r.commit(r.g, 'src/a.mjs', '1');
+  assert.match(r.ir(), /PR aberto, sem merge: .*pull\/2.*não tem CI.*mergeSemCi/s);
+  // O próximo commit entra no mesmo PR.
+  r.commit(r.g, 'src/b.mjs', '1');
+  assert.match(r.ir(), /pull\/2/);
+  assert.equal(r.prs.length, 2);
+  assert.equal(r.prs[1].state, 'OPEN');
+  const cfg = lerConfig(r.raiz);
+  assert.match(publicar({ ...cfg, mergeSemCi: true }, { gh: r.gh, pausa: 0 }), /PR com merge em main/);
+});
+
 test('publicar: CI reprovado deixa o PR aberto; corrigido, usa o mesmo PR', (t) => {
   let ci = () => { throw new Error('gh pr: build fail'); };
   const r = comRemoto(t, { checks: () => ci() });
@@ -143,7 +177,7 @@ test('publicar: CI reprovado deixa o PR aberto; corrigido, usa o mesmo PR', (t) 
   assert.throws(() => r.ir(), /PR aberto, sem merge: .*pull\/1.*CI não passou/);
   assert.equal(r.prs[0].state, 'OPEN');
   r.commit(r.g, 'src/a.mjs', '2');
-  ci = () => { throw new Error("no checks reported on the 'x' branch"); };
+  ci = () => '';
   assert.match(r.ir(), /PR com merge/);
   assert.equal(r.prs.length, 1);
 });

@@ -33,14 +33,31 @@ export function quantasFalhas(saida) {
   return goFails ? goFails.length : null;
 }
 
+// Node 22 chamado por outro programa escreve em TAP. Tira o que passou e o grupo que só repete a falha de dentro.
+function semPassouNoTap(linhas) {
+  if (!linhas.some((l) => /^\s*(not )?ok \d+ - /.test(l))) return linhas;
+  const r = [];
+  for (let i = 0; i < linhas.length; i++) {
+    const [, recuo, nao] = linhas[i].match(/^(\s*)(not )?ok \d+\b/) || [];
+    if (recuo === undefined) { if (!/^\s*(# Subtest:|TAP version|\d+\.\.\d+)/.test(linhas[i])) r.push(linhas[i]); continue; }
+    // Detalhes do teste: do "---" ao "...", com dois espaços a mais.
+    let fim = i;
+    if (linhas[i + 1] === `${recuo}  ---`) { fim = linhas.indexOf(`${recuo}  ...`, i); if (fim < 0) fim = linhas.length - 1; }
+    const bloco = linhas.slice(i, fim + 1);
+    if (nao && !bloco.some((l) => /failureType: 'subtestsFailed'/.test(l))) r.push(...bloco.filter((l) => !/^\s*(---|\.\.\.|duration_ms:.*|type: '.*')$/.test(l)));
+    i = fim;
+  }
+  return r;
+}
+
 // Da saída, cada falha em separado, sem a lista do que passou nem a pilha das bibliotecas. Várias juntas misturam defeitos diferentes.
 export function falhasDaSaida(saida, max = MAX_SAIDA) {
-  const linhas = semCor(saida).split(/\r?\n/).filter((l) => l.trim() && !/node_modules|node:internal|\(node:|^exit=/.test(l) && !/^\s*[✓✔]|^\s*[⎯─]+(\s*\[\d+\/\d+\])?\s*[⎯─]*$/.test(l));
+  const linhas = semPassouNoTap(semCor(saida).split(/\r?\n/)).filter((l) => l.trim() && !/node_modules|node:internal|\(node:|^exit=/.test(l) && !/^\s*[✓✔]|^\s*[⎯─]+(\s*\[\d+\/\d+\])?\s*[⎯─]*$/.test(l));
   const inicio = linhas.findIndex((l) => /\bFAIL\b|AssertionError|\w*Error\b.*:|failing tests|^\s*not ok/.test(l));
   const blocos = [];
   for (const l of linhas.slice(Math.max(0, inicio))) {
     // Vários títulos seguidos são testes com o mesmo erro: um bloco só.
-    if (!blocos.length || (/^\s*FAIL\b|^test at |^\s*● /.test(l) && blocos.at(-1).some((x) => /\w*Error\b/.test(x)))) blocos.push([]);
+    if (!blocos.length || (/^\s*FAIL\b|^test at |^\s*● |^\s*not ok \d/.test(l) && blocos.at(-1).some((x) => /\w*Error\b/.test(x)))) blocos.push([]);
     blocos.at(-1).push(l);
   }
   return blocos.length ? blocos.map((b) => b.join('\n').slice(0, max)) : [''];

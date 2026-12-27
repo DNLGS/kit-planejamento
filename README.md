@@ -92,7 +92,8 @@ Sem ele o resto funciona igual. PDF digitalizado (só imagem) não tem texto par
 - **Projeto com `origin` no GitHub**: depois do commit, o kit abre o PR, espera o CI, faz o merge e atualiza o checkout, sem pedir OK. Precisa do [GitHub CLI](https://cli.github.com) com login (`gh auth login`); sem ele, sem remoto ou fora do GitHub, fica no commit local.
   - O PR vai para a branch padrão do repositório. Se você está em `develop`, `staging`, `homolog` ou `release`, vai para ela mesma.
   - Leva **todos** os commits locais que ainda não estão no GitHub, inclusive os seus. Merge na branch padrão pode disparar deploy, se o repositório tiver.
-  - Não publica com suíte ou build vermelho, conflito, CI reprovado ou arquivo de segredo nos commits. Não passa por cima de aprovação obrigatória: o PR fica aberto. Repositório que só aceita squash ou rebase também fica com o PR aberto.
+  - Sem CI no repositório, o PR fica aberto para você fazer o merge; só o que muda apenas documentos entra direto. Para o kit fazer o merge mesmo sem CI: `"mergeSemCi": true` no `.kit/config.json` do projeto ou em `~/.kit-agentes/padrao.json` (todos).
+  - Não publica com suíte ou build vermelho, conflito, CI reprovado, arquivo de segredo nos commits ou chave e token de formato conhecido (GitHub, AWS, Google, Stripe, chave privada...) dentro de qualquer arquivo. Senha comum escrita no código ele não reconhece. Não passa por cima de aprovação obrigatória: o PR fica aberto. Repositório que só aceita squash ou rebase também fica com o PR aberto.
   - Para desligar: `"publicarAoConcluir": false` no `.kit/config.json` do projeto ou em `~/.kit-agentes/padrao.json` (todos).
 
 ## Falhas e sugestões do próprio kit
@@ -103,7 +104,8 @@ O kit anota sozinho, sem gastar tokens, o que deu errado nele em qualquer projet
 - Guarda o motivo, o arquivo ou comando barrado e o nome do projeto. Senhas e tokens em formato conhecido são mascarados; comando que toca arquivo de segredo não é guardado.
 - Cada registro traz a versão do kit e quando ela foi instalada. Problema dado como corrigido que acontece de novo aparece como VOLTOU, aqui e no `/kit-andamento`.
 - O tempo e as reprovações de cada agente ficam em `~/.kit-agentes/custo.jsonl`.
-- **Autocorreção**: quando erros e bloqueios se acumulam, o disjuntor para o trabalho. No `/kit-rodar`, ou com `cli.mjs autocorrigir`, uma sessão de IA tenta corrigir o kit numa cópia temporária do repositório dele e roda os testes.
+- **Disjuntor**: para o trabalho com 2 erros internos, 15 atritos abertos (sugestão, agente sem veredito, defeito que voltou), 8 reprocessos na mesma task ou o mesmo bloqueio 8 vezes em 2 horas. Trava que só fez o trabalho dela não soma, e a marcada com `--normal` não conta nem repetida. Limites em `"disjuntor"` no `.kit/config.json`.
+- **Autocorreção**: é a tentativa de resolver quando o disjuntor dispara. No `/kit-rodar`, ou com `cli.mjs autocorrigir`, uma sessão de IA tenta corrigir o kit numa cópia temporária do repositório dele e roda os testes.
   - A correção para na branch `kit/autocorrecao-...`: não entra na sua branch nem é instalada sem você. O kit lista os arquivos mudados, avisa se algum é trava ou teste e dá os comandos para ver, aprovar ou descartar. Enquanto houver uma esperando, ele não abre outra.
   - Para desligar no `/kit-rodar`: `"autocorrigir": { "ativo": false }` no `.kit/config.json` do projeto ou em `~/.kit-agentes/padrao.json` (todos).
 - `/kit-melhorias`, no repositório do kit, junta os casos repetidos, separa defeito de trava que funcionou e propõe a correção.
@@ -130,7 +132,7 @@ Modelo pequeno erra mais com pedido grande e não percebe o próprio erro. Por i
 
 `node ~/.kit-agentes/cli.mjs <comando>`, na pasta do projeto:
 
-- `rodar [alvo] [--ia antigravity|claude|opencode]`: executa todos os lotes em sessões novas (contexto limpo), pulando decisões críticas e resumindo só elas no fim. Para sem criar pendência se a IA bater no limite de uso ou se o Ollama (com `local.ativo`) não ligar
+- `rodar [alvo] [--ia antigravity|claude|opencode]`: executa todos os lotes em sessões novas (contexto limpo), pulando decisões críticas e resumindo só elas no fim. Para sem criar pendência se a IA bater no limite de uso ou se o Ollama (com `local.ativo`) não ligar. Cada sessão tem até 180 minutos (`--minutos N` ou `"limites": { "minutosPorSessao": N }`; 0 = sem limite): a que passa disso é encerrada, a task vira pendência e a fila segue
 - `pendencias [resolver T-012|todas]`: lista ou marca como resolvidas as decisões críticas registradas no modo autônomo
 - `conhecimento buscar "<termos>" [--todos]`, `listar`, `ler`, `converter`, `salvar`, `limpar`, `migrar`, `vault`: notas do kit no Obsidian
 - `melhorias [anotar "<texto>" | resolver <código|todas> [--normal]]`: falhas e sugestões sobre o próprio kit. `--normal` é para a trava que funcionou: pode acontecer de novo sem aviso
