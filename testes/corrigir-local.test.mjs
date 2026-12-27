@@ -5,7 +5,7 @@ import { createRequire } from 'node:module';
 import path from 'node:path';
 import test from 'node:test';
 import { checar, consertarImports } from '../nucleo/checar.mjs';
-import { quantasFalhas, trechoDaFalha } from '../nucleo/corrigir.mjs';
+import { quantasFalhas, simplificacaoSuspeita, trechoDaFalha } from '../nucleo/corrigir.mjs';
 import { executarLocal, montarPedidoLocal } from '../nucleo/local.mjs';
 import { exemploQueCabe } from '../nucleo/partes.mjs';
 import { acharTypeScript, arquivosDoTs, mockOllama, projeto, TASK } from './apoio.mjs';
@@ -126,6 +126,9 @@ test('teste reprovado: lê a contagem de cada ferramenta e corta a pilha das bib
   assert.equal(quantasFalhas('Tests:       3 failed, 20 passed, 23 total'), 3);
   assert.equal(quantasFalhas('ℹ pass 1\nℹ fail 4\n'), 4);
   assert.equal(quantasFalhas('==== 5 failed, 2 passed in 0.1s ===='), 5);
+  assert.equal(quantasFalhas('  2 passing\n  3 failing\n'), 3);
+  assert.equal(quantasFalhas('Failed!  - Failed:     4, Passed:     8'), 4);
+  assert.equal(quantasFalhas('--- FAIL: TestA (0.00s)\n--- FAIL: TestB (0.00s)\nFAIL\n'), 2);
   assert.equal(quantasFalhas('SyntaxError: x'), null);
   const s = trechoDaFalha('exit=1\n ✓ passou\n FAIL  a.test.ts > soma\nAssertionError: expected 1 to be 2\n ❯ a.test.ts:4:5\n at x (E:/p/node_modules/vitest/dist/i.js:1:1)\n');
   assert.equal(s, ' FAIL  a.test.ts > soma\nAssertionError: expected 1 to be 2\n ❯ a.test.ts:4:5');
@@ -228,4 +231,38 @@ test('teste reprovado: repetiu o código reprovado 2 vezes → o kit esconde ess
   assert.match(doZero, /KIT: falta escrever[\s\S]*return 2027;[\s\S]*foi apagado\. Escreva de novo, pelo PEDIDO[\s\S]*tira espaço do cfop/);
   assert.match(r.resposta, /1 falha\(s\) → passou/);
   assert.match(codigo(p), /return v\.trim\(\);/);
+});
+
+test('teste reprovado: repassa o diagnóstico de escolher() e compara a falha certa quando outra já foi descartada', op, async (t) => {
+  const p = comTeste();
+  t.after(p.fim);
+  const deFora = "test('de outro arquivo', () => {\n  assert.equal(1, 2);\n});\n\n";
+  fs.writeFileSync(path.join(p.raiz, 'tests/cfop.test.mjs'), TESTE.replace("test('ano'", () => `${deFora}test('ano'`));
+  const r = await rodar(p, [
+    ESQUELETO, dizer('  return v;\n}'), dizer('  return 2027;\n}'),
+    dizer({ porque: 'outro arquivo', funcao: 'nenhuma destas' }),
+    dizer({ porque: 'validarCfop não tirou espaços das pontas', funcao: 'src/cfop.mjs validarCfop' }),
+    dizer('  return v.trimStart();\n}'), // falha #1 mudou ('5102 ' !== '5102'), tem de comparar contra #1 e NÃO contra #0
+    dizer('  return v.trim();\n}'),
+  ]);
+  assert.match(r.pedidos[5].messages[1].content, /DIAGNÓSTICO: validarCfop não tirou espaços das pontas/);
+  assert.match(r.pedidos[6].messages[1].content, /5102 /);
+  assert.doesNotMatch(r.pedidos[6].messages[1].content, /de outro arquivo/);
+  assert.match(codigo(p), /return v\.trim\(\);/);
+});
+
+test('teste reprovado: sinaliza simplificação suspeita quando a correção apaga throw ou validação para calar o teste', op, async (t) => {
+  assert.equal(simplificacaoSuspeita('function f(x) {\n  if (!x) throw new Error("vazio");\n  return x;\n}', 'function f(x) {\n  return "ok";\n}'), true);
+  assert.equal(simplificacaoSuspeita('function f(x) {\n  return x;\n}', 'function f(x) {\n  return x.trim();\n}'), false);
+
+  const p = comTeste();
+  t.after(p.fim);
+  const abs = path.join(p.raiz, 'src/cfop.mjs');
+  fs.writeFileSync(abs, "export function validarCfop(v) {\n  if (!v) throw new Error('vazio');\n  return v;\n}\n\nexport function ano() {\n  return 2027;\n}\n");
+  const r = await rodar(p, [
+    { message: { role: 'assistant', content: '', tool_calls: [{ function: { name: 'editar_arquivo', arguments: { caminho: 'src/cfop.mjs', antigo: "return v;", novo: "return String(v);" } } }] } },
+    dizer('FEITO: ok'),
+    dizer("  return '5102';\n}"), // apagou o throw para calar o teste
+  ]);
+  assert.match(r.resposta, /ATENÇÃO: src\/cfop\.mjs validarCfop perdeu validações\/throws — confira com o CONTRATO/);
 });

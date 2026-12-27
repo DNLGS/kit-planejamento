@@ -6,9 +6,9 @@ import path from 'node:path';
 import test from 'node:test';
 import { acharTypeScript, arquivosDoTs, mockOllama, projeto, TASK } from './apoio.mjs';
 import { separarTrocas } from '../nucleo/ansi.mjs';
-import { checar } from '../nucleo/checar.mjs';
+import { assinaturas, checar, consertarImports } from '../nucleo/checar.mjs';
 import { ambienteDoOllama, executarLocal, ligarOllama, montarPedidoLocal, promptSistema } from '../nucleo/local.mjs';
-import { arquivosPorPartes, encaixar, semOutras } from '../nucleo/partes.mjs';
+import { anexarTestes, arquivoCompacto, arquivosPorPartes, casosDeTeste, encaixar, funcoesPedidas, semOutras } from '../nucleo/partes.mjs';
 import { acharTask } from '../nucleo/tarefas.mjs';
 
 const dizer = (content, extra = {}) => ({ message: { role: 'assistant', content }, ...extra });
@@ -365,4 +365,126 @@ test('instruções curtas: o modelo local recebe só o que serve a ele, sem ferr
   }
   // Quem dá veredito continua com as regras completas.
   assert.match(promptSistema(p.cfg, 'verificador', 'kit'), /VEREDITO: APROVADO \| REPROVADO[\s\S]*REPROVADO - AMBIENTE/);
+});
+
+test('por partes: não manda stop em "\\n```", força think=false no prefill, confere esqueleto e libera import na retentativa', { skip: semTs }, async (t) => {
+  const p = projetoTs();
+  t.after(p.fim);
+  p.cfg.local.pensar = true;
+  const incompleto = `\`\`\`ts\nimport { Banco } from './banco.js';\nexport class CfopService {\n  constructor(private readonly banco: Banco) {}\n  async ver(id: string): Promise<string> {}\n}\n\`\`\``;
+  const r = await rodar(p, [
+    dizer(incompleto), // faltou limpar
+    dizer(ESQUELETO),
+    dizer('  return texto.trim();\n}'),
+    dizer('  return this.limpar(await this.banco.ler(id)) + String(desconhecido);\n}'), // TS2304 -> próxima retentativa libera prefill para import
+    dizer("import { Banco } from './banco.js';\nasync ver(id: string): Promise<string> {\n  return this.limpar(await this.banco.ler(id));\n}"),
+  ], { instrucao: PEDIDO_TS });
+
+  assert.equal(r.chamadas.every((c) => !c.body.options.stop), true);
+  assert.equal(r.chamadas.every((c) => c.body.think === false), true);
+  assert.match(r.chamadas[1].body.messages[1].content, /Faltam no esqueleto: limpar/);
+  assert.equal(r.chamadas[3].body.messages[2].content, '```ts\n  async ver(id: string): Promise<string> {\n');
+  assert.equal(r.chamadas[4].body.messages[2].content, '```ts\n');
+  assert.match(r.resposta, /^FEITO: escrito por partes/);
+});
+
+test('por partes: compacta corpos já escritos quando o arquivo fica grande e lista funções pedidas', { skip: semTs }, () => {
+  assert.deepEqual(funcoesPedidas('- ver(id): lê\n- `limpar`(s): tira espaço\n- if (x): não é função'), ['ver', 'limpar']);
+  const lib = createRequire(import.meta.url)(ts);
+  const grande = `export class A {\n  um(): string {\n${'    const x = "texto grande";\n'.repeat(20)}    return "ok";\n  }\n  dois(): string {\n    throw new Error('KIT: falta escrever');\n  }\n}\n`;
+  const visao = arquivoCompacto(lib, 'a.ts', grande, { nome: 'dois', dono: 'A' }, 'dois', 220);
+  assert.match(visao, /um\(\): string \{ \/\* já escrito \*\/ \}/);
+  assert.match(visao, /KIT: falta escrever/);
+});
+
+test('imports mecânicos: acerta extensão .js faltando (TS2835), import type (TS1484), arquivo novo no cache e recorte de assinaturas', { skip: semTs }, (t) => {
+  const baseTs = arquivosDoTs(ts);
+  const tsconfig = JSON.parse(baseTs['tsconfig.json']);
+  tsconfig.compilerOptions.verbatimModuleSyntax = true;
+  const p = projeto({
+    arquivos: {
+      ...baseTs,
+      'tsconfig.json': JSON.stringify(tsconfig),
+      'src/tipos.ts': 'export interface Nota { id: string; valor: number; }\nexport const BASE = 10;\n',
+      'src/a.ts': "import { Nota } from './tipos';\nexport const n: Nota = { id: '1', valor: 2 };\n",
+    },
+  });
+  t.after(p.fim);
+  const absA = path.join(p.raiz, 'src/a.ts');
+  const r = consertarImports(p.raiz, absA, { gravar: (x) => fs.writeFileSync(absA, x), conferir: () => checar(p.raiz, absA) });
+  assert.equal(r.mudou, true);
+  assert.deepEqual(r.erros, []);
+  const textoA = fs.readFileSync(absA, 'utf8');
+  assert.match(textoA, /import type \{ Nota \} from '\.\/tipos\.js';/);
+
+  // Novo arquivo criado limpo (sem chamar ajustarImports) precisa aparecer no LanguageService para o próximo arquivo importar dele.
+  const absNovo = path.join(p.raiz, 'src/novo.ts');
+  fs.writeFileSync(absNovo, 'export function calcularFrete(v: number): number { return v * 2; }\n');
+  assert.deepEqual(checar(p.raiz, absNovo), []);
+  const absUsa = path.join(p.raiz, 'src/usa.ts');
+  fs.writeFileSync(absUsa, 'export const total = calcularFrete(5);\n');
+  const r2 = consertarImports(p.raiz, absUsa, { gravar: (x) => fs.writeFileSync(absUsa, x), conferir: () => checar(p.raiz, absUsa) });
+  assert.equal(r2.mudou, true);
+  assert.deepEqual(r2.erros, []);
+  assert.match(fs.readFileSync(absUsa, 'utf8'), /calcularFrete/);
+
+  // assinaturas() recorta o arquivo que excede a sobra (>=300 chars) em vez de pular inteiro.
+  const absGrande = path.join(p.raiz, 'src/muitas.ts');
+  fs.writeFileSync(absGrande, Array.from({ length: 30 }, (_, i) => `export function funcaoLongaNumero${i}(valor: string): string { return valor; }`).join('\n'));
+  const dts = assinaturas(p.raiz, [absNovo, absGrande], { max: 500, porArquivo: 1800 });
+  assert.match(dts, /src\/novo\.ts/);
+  assert.match(dts, /src\/muitas\.ts[\s\S]*\/\/ … cortado/);
+});
+
+test('por partes: erro fora do recorte da função (ex.: import inválido) não some no recado do compilador', { skip: semTs }, async (t) => {
+  const p = projetoTs();
+  t.after(p.fim);
+  const r = await rodar(p, [
+    dizer(ESQUELETO),
+    dizer('  return texto.trim();\n}'),
+    dizer("import { x } from 'pacote-que-nao-existe';\nasync ver(id: string): Promise<string> {\n  void x;\n  return this.limpar(await this.banco.ler(id));\n}"),
+    dizer('async ver(id: string): Promise<string> {\n  return this.limpar(await this.banco.ler(id));\n}'),
+  ], { instrucao: PEDIDO_TS });
+  assert.match(r.chamadas[3].body.messages[1].content, /fora de ver.*pacote-que-nao-existe|← ERRO:/);
+  assert.match(r.resposta, /^FEITO: escrito por partes/);
+});
+
+test('editar_funcao: troca função/método inteiro pelo nome sem copiar antigo e lista nomes reais quando erra', { skip: semTs }, async (t) => {
+  const p = projetoTs({
+    'src/cfop.service.ts': "import { Banco } from './banco.js';\r\n\r\nexport class CfopService {\r\n  constructor(private readonly banco: Banco) {}\r\n\r\n  async ver(id: string): Promise<string> {\r\n    return id;\r\n  }\r\n}\r\n",
+  });
+  t.after(p.fim);
+  const r = await rodar(p, [
+    chamar(['editar_funcao', { caminho: 'src/cfop.service.ts', funcao: 'inexistente', codigo: 'inexistente() {}' }]),
+    chamar(['editar_funcao', { caminho: 'src/cfop.service.ts', funcao: 'ver', classe: 'CfopService', codigo: 'async ver(id: string): Promise<string> {\n  return this.banco.ler(id);\n}' }]),
+    dizer('FEITO: ajustado ver'),
+  ], { instrucao: 'Ajuste ver em cfop.service.ts' });
+  assert.match(ultima(r.chamadas[1]), /Funções existentes: CfopService\.ver/);
+  assert.match(ultima(r.chamadas[2]), /^OK: src\/cfop\.service\.ts \(CfopService\.ver\) atualizado\./);
+  const final = fs.readFileSync(path.join(p.raiz, 'src/cfop.service.ts'), 'utf8');
+  assert.ok(final.includes('\r\n'), 'preserva CRLF');
+  assert.match(final, /return this\.banco\.ler\(id\);/);
+  assert.match(r.resposta, /^FEITO: ajustado ver/);
+});
+
+test('testador por partes: escreve arquivo de teste novo em lotes curtos, anexa dentro do describe e aceita módulo futuro', { skip: semTs }, async (t) => {
+  const p = projetoTs();
+  t.after(p.fim);
+  assert.deepEqual(casosDeTeste(acharTask(p.cfg, 'T-012')), ['5353 SP SP vazio', '5353 SP RJ erro', 'vazio erro']);
+  const r = await rodar(p, [
+    dizer("```ts\nimport { CfopService } from '../src/cfop.service.js';\n\ndeclare function describe(n: string, fn: () => void): void;\ndeclare function it(n: string, fn: () => void): void;\n\ndescribe('cfop', () => {\n  it('5353 SP SP vazio', () => { void CfopService; });\n  it('5353 SP RJ erro', () => { void CfopService; });\n});\n```"),
+    dizer("```ts\nit('vazio erro', () => { void CfopService; });\n```"),
+  ], { agente: 'testador', instrucao: 'Escreva os testes da task' });
+
+  assert.equal(r.chamadas.length, 2);
+  assert.match(r.chamadas[0].body.messages[1].content, /5353 SP SP vazio[\s\S]*5353 SP RJ erro/);
+  assert.doesNotMatch(r.chamadas[0].body.messages[1].content.split('ESCREVA AGORA')[1], /vazio erro/);
+  assert.match(r.chamadas[1].body.messages[1].content, /próximos 1 caso[\s\S]*vazio erro/);
+  const arq = fs.readFileSync(path.join(p.raiz, 'tests/cfop.test.ts'), 'utf8');
+  assert.match(arq, /describe\('cfop', \(\) => \{[\s\S]*it\('5353 SP SP vazio'[\s\S]*it\('vazio erro'[\s\S]*\}\);/);
+  assert.match(r.resposta, /^FEITO: teste escrito por partes: tests\/cfop\.test\.ts \(3 caso\(s\)\)/);
+
+  const lib = createRequire(import.meta.url)(ts);
+  const fora = anexarTestes(lib, 'x.test.ts', "it('a', () => {});\n", "it('b', () => {});");
+  assert.match(fora.texto, /it\('a'[\s\S]*it\('b'/);
 });

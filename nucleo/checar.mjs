@@ -245,6 +245,9 @@ function checarTs(ts, raiz, abs) {
   if (!TS.test(abs)) return [];
   const proj = projetoTs(ts, raiz, abs);
   if (!proj) return [];
+  // Arquivo recém-criado sem erro de import precisa entrar no LanguageService para os próximos arquivos acharem seus exports.
+  const serv = servicos.get(chave(proj.arquivo));
+  if (serv) serv.nomes.add(barras(abs));
   const p = programa(ts, proj, [abs], { noEmit: true, declaration: false, declarationMap: false, emitDeclarationOnly: false });
   const sf = p.getSourceFile(barras(abs));
   if (!sf) return [];
@@ -270,6 +273,43 @@ function checarNode(abs) {
   return m ? [{ linha: Number(m[1]), codigo: '', texto: m[2], sintaxe: true }] : [];
 }
 
+const bins = new Map();
+function acharBin(candidatos) {
+  const chaveBin = candidatos.join(',');
+  if (bins.has(chaveBin)) return bins.get(chaveBin);
+  const achado = candidatos.find((b) => {
+    const r = spawnSync(b, ['--version'], { encoding: 'utf8', timeout: 5000, windowsHide: true });
+    return !r.error && r.status === 0;
+  }) || null;
+  bins.set(chaveBin, achado);
+  return achado;
+}
+
+// Checagem de sintaxe Python via ast.parse (sem gerar .pyc). Sem python instalado -> null.
+function checarPython(abs) {
+  const py = acharBin(process.platform === 'win32' ? ['python', 'py', 'python3'] : ['python3', 'python']);
+  if (!py) return null;
+  const r = spawnSync(py, ['-c', 'import ast,sys; ast.parse(open(sys.argv[1], encoding="utf-8").read(), sys.argv[1])', abs], { encoding: 'utf8', timeout: 15000, windowsHide: true });
+  if (r.error) return null;
+  if (r.status === 0) return [];
+  const stderr = String(r.stderr || '');
+  const linha = Number(stderr.match(/line (\d+)/)?.[1] || 1);
+  const msg = stderr.trim().split(/\r?\n/).at(-1) || 'SyntaxError';
+  return [{ linha, codigo: '', texto: msg.slice(0, 260), sintaxe: true }];
+}
+
+// Checagem de sintaxe Go via gofmt -e (não altera arquivo). Sem gofmt instalado -> null.
+function checarGo(abs) {
+  const r = spawnSync('gofmt', ['-e', abs], { encoding: 'utf8', timeout: 15000, windowsHide: true });
+  if (r.error) return null;
+  if (r.status === 0) return [];
+  const linhas = String(r.stderr || '').trim().split(/\r?\n/).filter(Boolean);
+  return linhas.slice(0, MAX_ERROS).map((l) => {
+    const m = l.match(/:(\d+):(?:\d+:)?\s*(.+)$/);
+    return { linha: Number(m?.[1] || 1), codigo: '', texto: (m?.[2] || l).slice(0, 260), sintaxe: true };
+  });
+}
+
 // null = o kit não sabe conferir este tipo de arquivo. [] = sem erro.
 export function checar(raiz, abs) {
   const nome = path.basename(abs);
@@ -277,6 +317,8 @@ export function checar(raiz, abs) {
     if (/\.json$/i.test(nome) && !/^(tsconfig|jsconfig)/i.test(nome)) {
       try { JSON.parse(lerTexto(abs).replace(/^\uFEFF/, '')); return []; } catch (e) { return [{ linha: 1, codigo: '', texto: `JSON inválido: ${e.message}`, sintaxe: true }]; }
     }
+    if (/\.py$/i.test(nome)) return checarPython(abs);
+    if (/\.go$/i.test(nome)) return checarGo(abs);
     if (!TS.test(nome) && !JS.test(nome)) return null;
     const ts = acharTs(path.dirname(abs));
     if (ts) return checarTs(ts, raiz, abs);
@@ -287,11 +329,13 @@ export function checar(raiz, abs) {
   }
 }
 
-// Nome sem import, e nome importado do módulo errado (que não exporta ou não existe).
+// Nome sem import, nome importado do módulo errado, extensão faltando em ESM (NodeNext) e import type (verbatimModuleSyntax).
 const SEM_IMPORT = [2304, 2503, 2552];
 const NOME_ERRADO = [2305, 2459, 2460, 2614, 2724];
 const MODULO_ERRADO = [2307];
-const erroDeImport = (erros) => erros.some((e) => [...SEM_IMPORT, ...NOME_ERRADO, ...MODULO_ERRADO].includes(e.codigo));
+const EXTENSAO_IMPORT = [2834, 2835];
+const SO_TIPO = [1484];
+const erroDeImport = (erros) => erros.some((e) => [...SEM_IMPORT, ...NOME_ERRADO, ...MODULO_ERRADO, ...EXTENSAO_IMPORT, ...SO_TIPO].includes(e.codigo));
 
 const servicos = new Map();
 function servico(ts, proj, abs) {
@@ -335,6 +379,35 @@ function semImportsErrados(ts, sf, diagnosticos) {
   return aplicarMudancas(sf.text, cortes);
 }
 
+// Conserta extensão faltando em import relativo (TS2834/TS2835) e import type obrigatório (TS1484) sem gastar turno do modelo.
+function ajustarExtensaoETipo(ts, s, sf, diagnosticos, formato) {
+  const mudancas = [];
+  for (const d of diagnosticos) {
+    if (EXTENSAO_IMPORT.includes(d.code) && d.start !== undefined) {
+      const msg = ts.flattenDiagnosticMessageText(d.messageText, ' ');
+      const m = msg.match(/Did you mean '([^']+)'/);
+      if (m) {
+        const atual = sf.text.slice(d.start, d.start + (d.length || 0));
+        const aspa = atual[0] === '"' ? '"' : "'";
+        mudancas.push({ span: { start: d.start, length: d.length || 0 }, newText: `${aspa}${m[1]}${aspa}` });
+      }
+    } else if (SO_TIPO.includes(d.code) && d.start !== undefined) {
+      const fixes = s.getCodeFixesAtPosition(sf.fileName, d.start, d.start + (d.length || 0), [d.code], formato, {});
+      const trechos = fixes[0]?.changes?.filter((c) => chave(c.fileName) === chave(sf.fileName)).flatMap((c) => c.textChanges) || [];
+      mudancas.push(...trechos);
+    }
+  }
+  if (!mudancas.length) return sf.text;
+  // Filtra sobreposições para não corromper o texto se dois diagnósticos gerarem a mesma troca.
+  const ordenadas = [...mudancas].sort((a, b) => a.span.start - b.span.start);
+  const seguras = [];
+  for (const m of ordenadas) {
+    const prev = seguras.at(-1);
+    if (!prev || m.span.start >= prev.span.start + prev.span.length) seguras.push(m);
+  }
+  return aplicarMudancas(sf.text, seguras);
+}
+
 // Conserto mecânico de imports, pelo próprio TypeScript: acerta os que faltam ou vieram do módulo errado (só com o que o projeto já usa) ou tira os que sobraram.
 // Fazer o modelo reescrever tudo por causa de um import custa minutos e às vezes estraga o resto. Devolve o texto novo ou null.
 function ajustarImports(raiz, abs, sobrando, erros) {
@@ -347,16 +420,35 @@ function ajustarImports(raiz, abs, sobrando, erros) {
     const { s } = guardado;
     const escopo = { type: 'file', fileName: barras(abs) };
     const original = fs.readFileSync(abs, 'utf8');
+    const formato = ts.getDefaultFormatCodeSettings(original.includes('\r\n') ? '\r\n' : '\n');
     let atual = original;
     if (!sobrando) {
       const sf = s.getProgram().getSourceFile(barras(abs));
       // Só o que foi acusado: em teste, o import de módulo que ainda vai nascer tem de ficar.
-      const acusado = (d) => erros.some((e) => e.codigo === d.code && e.linha === sf.getLineAndCharacterOfPosition(d.start).line + 1);
-      const diagnosticos = s.getSemanticDiagnostics(barras(abs)).filter((d) => [...NOME_ERRADO, ...MODULO_ERRADO].includes(d.code) && acusado(d));
-      atual = semImportsErrados(ts, sf, diagnosticos);
-      if (atual !== original) guardado.rascunho = { chave: chave(abs), texto: atual, versao: `r${Date.now()}` };
+      const acusado = (f, d) => erros.some((e) => e.codigo === d.code && e.linha === f.getLineAndCharacterOfPosition(d.start).line + 1);
+      const extDiag = s.getSemanticDiagnostics(barras(abs)).filter((d) => EXTENSAO_IMPORT.includes(d.code) && acusado(sf, d));
+      if (extDiag.length) {
+        atual = ajustarExtensaoETipo(ts, s, sf, extDiag, formato);
+        if (atual !== original) guardado.rascunho = { chave: chave(abs), texto: atual, versao: `r${Date.now()}a` };
+      }
+      // Depois de acertar a extensão (ex.: ./tipos -> ./tipos.js), o TS consegue ver TS1484 (import type) no módulo resolvido.
+      const sf2 = s.getProgram().getSourceFile(barras(abs));
+      const tipoDiag = s.getSemanticDiagnostics(barras(abs)).filter((d) => SO_TIPO.includes(d.code));
+      if (tipoDiag.length) {
+        const comTipo = ajustarExtensaoETipo(ts, s, sf2, tipoDiag, formato);
+        if (comTipo !== atual) {
+          atual = comTipo;
+          guardado.rascunho = { chave: chave(abs), texto: atual, versao: `r${Date.now()}b` };
+        }
+      }
+      const sf3 = s.getProgram().getSourceFile(barras(abs));
+      const diagnosticos = s.getSemanticDiagnostics(barras(abs)).filter((d) => [...NOME_ERRADO, ...MODULO_ERRADO].includes(d.code) && acusado(sf3, d));
+      const semErrados = semImportsErrados(ts, sf3, diagnosticos);
+      if (semErrados !== atual) {
+        atual = semErrados;
+        guardado.rascunho = { chave: chave(abs), texto: atual, versao: `r${Date.now()}c` };
+      }
     }
-    const formato = ts.getDefaultFormatCodeSettings(atual.includes('\r\n') ? '\r\n' : '\n');
     const mudancas = sobrando
       ? s.organizeImports({ ...escopo, mode: 'RemoveUnused' }, formato, {})
       : s.getCombinedCodeFix(escopo, 'fixMissingImport', formato, {}).changes;
@@ -404,8 +496,12 @@ export function assinaturas(raiz, arquivos, { max = 6000, porArquivo = 1800 } = 
       p.emit(p.getSourceFile(barras(abs)), (f, texto) => { if (/\.d\.[mc]?ts$/i.test(f)) saida = texto; }, undefined, true);
       saida = saida.replace(/^import .*;\r?\n/gm, '').replace(/^export \{\};\s*$/m, '').trim();
       if (!saida) continue;
-      const parte = `// ${relativo(raiz, abs) ?? abs}\n${saida.length > porArquivo ? `${saida.slice(0, porArquivo)}\n// … cortado` : saida}`;
-      if (total + parte.length > max) continue;
+      let parte = `// ${relativo(raiz, abs) ?? abs}\n${saida.length > porArquivo ? `${saida.slice(0, porArquivo)}\n// … cortado` : saida}`;
+      const sobra = max - total;
+      if (parte.length > sobra) {
+        if (sobra < 300) continue;
+        parte = `${parte.slice(0, sobra - 15)}\n// … cortado`;
+      }
       partes.push(parte);
       total += parte.length;
     } catch { /* arquivo que não gera declaração fica de fora */ }

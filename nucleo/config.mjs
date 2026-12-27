@@ -38,6 +38,8 @@ export const PADRAO = {
     corrigirPeloTeste: true,
     // Leitor: o kit monta a lista de lugares do projeto e o modelo só escolhe e responde. false = o modelo busca sozinho.
     leitorPorMapa: true,
+    // Opções extras de amostragem do Ollama (ex.: { repeat_penalty: 1.0, min_p: 0.05, top_p: 0.8 }).
+    opcoes: {},
   },
   limites: { linhasPorLeitura: 300, linhasPorTask: 1500, linhasLeitor: 6000, pacote: 8000, rodadas: 3, paralelo: 4, fila: 10 },
   // Interrompe a execução quando o kit acumula erros, bloqueios repetidos, atritos ou reprocessos: pede para corrigir o kit antes de continuar.

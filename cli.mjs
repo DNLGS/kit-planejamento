@@ -19,7 +19,7 @@ import { custos } from './nucleo/custo.mjs';
 import { conferir, doKit } from './nucleo/despacho.mjs';
 import { atualizar, garantirPasta } from './nucleo/estado.mjs';
 import { depoisDeEditar } from './nucleo/eventos.mjs';
-import { definirModeloLocal, executarLocal, ligarOllama, modelosAusentes, montarPedidoLocal, statusOllama } from './nucleo/local.mjs';
+import { ambienteDoOllama, definirModeloLocal, executarLocal, ligarOllama, modelosAusentes, montarPedidoLocal, statusOllama } from './nucleo/local.mjs';
 import { cheia, listarMelhorias, registrar, resolverMelhorias } from './nucleo/melhorias.mjs';
 import { definirVault, gravarNota, listarNotas, pastas, semFrente, vault } from './nucleo/obsidian.mjs';
 import { avisoRunner, criar, descartar, integrar, ver } from './nucleo/paralelo.mjs';
@@ -277,11 +277,14 @@ const COMANDOS = {
   // Tempo de cada agente e revisões reprovadas. Tokens não entram: o hook não recebe esse número.
   custo() {
     const c = op('todos') ? null : projeto();
-    const { tasks, agentes } = custos({ projeto: c && path.basename(c.principal), task: args[0] ? id(args[0]) : '' });
+    const { tasks, agentes, locais } = custos({ projeto: c && path.basename(c.principal), task: args[0] ? id(args[0]) : '' });
     if (!agentes.length) return dizer('Nenhuma execução de agente registrada.');
     const min = (ms) => (ms < 60000 ? `${Math.round(ms / 1000)} s` : `${Math.round(ms / 60000)} min`);
     if (tasks.length) dizer(`POR TASK (tempo somado dos agentes)\n${tasks.map((t) => `${c ? '' : `${t.projeto} `}${t.task} · ${t.reprovacoes} reprovação(ões) · ${min(t.ms)} · ${t.agentes.map((a) => `${a.agente} ${a.vezes}x ${min(a.ms)}`).join(' · ')}`).join('\n')}\n`);
     dizer(`POR AGENTE (reprovações: revisão ou verificação que reprovou o que ele fez)\n${agentes.map((a) => `${a.agente} (${a.ia}) · ${a.vezes}x · média ${min(a.ms / a.vezes)} · ${a.reprovacoes} reprovação(ões)`).join('\n')}`);
+    if (locais?.length) {
+      dizer(`\nPOR MODELO LOCAL\n${locais.map((m) => `${m.modelo} (${m.agente}) · ${m.vezes}x · média ${min(m.ms / m.vezes)} · ${(m.passos / m.vezes).toFixed(1)} passos/vez${m.fallbacks ? ` · ${m.fallbacks} fallback(s)` : ''}${m.picoContexto ? ` · pico ${(m.picoContexto / 1000).toFixed(1)}k tok` : ''}`).join('\n')}`);
+    }
   },
 
   rodar() {
@@ -336,7 +339,11 @@ const COMANDOS = {
       const faltam = st.online ? modelosAusentes(c, st) : [];
       if (c.local?.ativo && faltam.length) dizer(`AVISO: modelo da config não instalado: ${faltam.join(', ')}. Rode "local ligar" para ver o que fazer`);
       if (st.carregados.length) {
-        dizer(`Carregados agora:\n${st.carregados.map((m) => `- ${m.nome} · VRAM ${m.vramGb}/${m.totalGb} GB`).join('\n')}`);
+        dizer(`Carregados agora:\n${st.carregados.map((m) => `- ${m.nome} · VRAM ${m.vramGb}/${m.totalGb} GB${m.totalGb > 0 && m.vramGb < m.totalGb ? ' (⚠️ offload parcial em RAM — reduza contexto ou quantização)' : ''}`).join('\n')}`);
+      }
+      const envOll = ambienteDoOllama(st.url);
+      if (!envOll.OLLAMA_FLASH_ATTENTION || !envOll.OLLAMA_KV_CACHE_TYPE) {
+        dizer('Dica VRAM: defina OLLAMA_FLASH_ATTENTION=1 e OLLAMA_KV_CACHE_TYPE=q8_0 para caber ~2x mais contexto na mesma GPU.');
       }
       if (!st.online) process.exitCode = 1;
       return;
@@ -381,7 +388,8 @@ const COMANDOS = {
       log: (m) => process.stderr.write(`${m}\n`),
     });
     dizer(r.resposta);
-    process.stderr.write(`[local] ${r.agente} · ${r.modelo}${r.usouFallback ? ' (fallback)' : ''} · ${r.passos} passo(s) · ${(r.duracaoMs / 1000).toFixed(1)}s${r.tokPorSeg ? ` · ${r.tokPorSeg} tok/s` : ''}\n`);
+    const ctxLog = r.picoContexto ? ` · ctx ${(r.picoContexto / 1000).toFixed(1)}k/${Math.round((c.local?.contexto || 16384) / 1000)}k` : '';
+    process.stderr.write(`[local] ${r.agente} · ${r.modelo}${r.usouFallback ? ' (fallback)' : ''} · ${r.passos} passo(s) · ${(r.duracaoMs / 1000).toFixed(1)}s${r.tokPorSeg ? ` · ${r.tokPorSeg} tok/s` : ''}${ctxLog}\n`);
   },
 
   modelos() {

@@ -136,3 +136,16 @@ test('leitor local: LER de arquivo que não entra no índice continua pela leitu
   assert.match(chamadas[1].body.messages.at(-1).content, /erro 42/);
   assert.match(r.resposta, /^ACHADO: falhou/);
 });
+
+test('leitor local: limita enum de candidatos (<=35), força think=false no JSON e sobe hits exatos de nomes citados', async (t) => {
+  const { r, chamadas } = await perguntar(t, 'Onde a função `gravarCookie` é definida?', [
+    json({ pista: 'gravarCookie', itens: [GRAVAR] }),
+    json({ onde: [{ local: GRAVAR, trecho: "res.cookie('sessao', token);" }], achou: true, resposta: 'gravarCookie em src/sessao.mjs' }),
+  ], { config: { pensar: true } });
+  const enumEscolha = lista(chamadas[0]);
+  assert.ok(enumEscolha.length <= 35, `enum grande demais: ${enumEscolha.length}`);
+  assert.equal(enumEscolha[0], GRAVAR, 'hit exato de nome citado deve ir para o topo');
+  assert.equal(chamadas[0].body.think, false);
+  assert.equal(chamadas[1].body.think, false);
+  assert.match(r.resposta, /^ACHADO: gravarCookie/);
+});

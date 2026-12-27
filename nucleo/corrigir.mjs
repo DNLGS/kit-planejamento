@@ -16,15 +16,21 @@ const MAX_TESTE = 2200;
 export const FOLGA = 1300;
 
 // Não é defeito do código: mandar o modelo "corrigir" só estraga o que está certo.
-const AMBIENTE = /^\[kit\] |ECONNREFUSED|ENOTFOUND|EADDRINUSE|ERR_MODULE_NOT_FOUND[^\n]*node_modules|is not recognized|não é reconhecido|command not found|No test files found/m;
+const AMBIENTE = /^\[kit\] |ECONNREFUSED|ECONNRESET|ETIMEDOUT|ENOTFOUND|EADDRINUSE|EACCES|P1001|password authentication failed|ERR_MODULE_NOT_FOUND[^\n]*node_modules|is not recognized|não é reconhecido|command not found|No test files found/m;
 
 const semCor = (s) => String(s).replace(/\x1b\[[\d;]*[A-Za-z]/g, '');
 
-// Quantos testes falharam, no formato de vitest, jest, node --test e pytest. null = a saída não diz (nem chegou a rodar).
+// Quantos testes falharam, no formato de vitest, jest, node --test, pytest, mocha, dotnet e go. null = a saída não diz (nem chegou a rodar).
 export function quantasFalhas(saida) {
   const s = semCor(saida);
-  const m = s.match(/^\s*Tests:?\s[^\n]*?(\d+) failed/m) || s.match(/^\s*[#ℹ] fail (\d+)/m) || s.match(/^=.*?(\d+) failed/m);
-  return m ? Number(m[1]) : null;
+  const m = s.match(/^\s*Tests:?\s[^\n]*?(\d+) failed/m)
+    || s.match(/^\s*[#ℹ] fail (\d+)/m)
+    || s.match(/^=.*?(\d+) failed/m)
+    || s.match(/^\s*(\d+)\s+failing\b/m)
+    || s.match(/\bFailed:\s*(\d+)/m);
+  if (m) return Number(m[1]);
+  const goFails = s.match(/^--- FAIL:\s/gm);
+  return goFails ? goFails.length : null;
 }
 
 // Da saída, cada falha em separado, sem a lista do que passou nem a pilha das bibliotecas. Várias juntas misturam defeitos diferentes.
@@ -82,22 +88,39 @@ const NENHUMA = 'nenhuma destas';
 
 // null = o modelo diz que o defeito não está nestas funções. Só pode dizer isso quando há outra falha para olhar.
 async function escolher({ candidatas, lugares, falha, teste, perguntar, podeRecusar }) {
-  if (candidatas.length === 1 && !podeRecusar) return candidatas[0];
+  if (candidatas.length === 1 && !podeRecusar) return { funcao: candidatas[0], porque: '' };
   const naPilha = lugares.map((l) => candidatas.find((f) => f.rel === l.rel && f.linha <= l.linha && l.linha <= f.fim)).find(Boolean);
-  if (naPilha) return naPilha;
+  if (naPilha) return { funcao: naPilha, porque: '' };
   const cada = Math.max(200, Math.min(1200, Math.floor(10000 / candidatas.length)));
   const r = await perguntar([
     { role: 'system', content: 'Você acha o defeito. Responda em JSON.' },
     { role: 'user', content: `${candidatas.map((f) => `### ${f.id}\n${f.texto.slice(0, cada)}`).join('\n\n')}\n\n${teste}SAÍDA DO TESTE:\n${falha}\n\n"porque": o que o teste esperava e o que veio. "funcao": a função que tem de mudar${podeRecusar ? `, ou "${NENHUMA}" se o que falhou não passa por elas` : ''}.` },
   ], { formato: { type: 'object', required: ['porque', 'funcao'], properties: { porque: { type: 'string', maxLength: 300 }, funcao: { type: 'string', enum: [...candidatas.map((f) => f.id), ...(podeRecusar ? [NENHUMA] : [])] } } } });
   let id;
-  try { id = JSON.parse(r.texto).funcao; } catch { /* cortada: fica a primeira */ }
-  return id === NENHUMA ? null : candidatas.find((f) => f.id === id) || candidatas[0];
+  let porque = '';
+  try {
+    const parsed = JSON.parse(r.texto);
+    id = parsed.funcao;
+    porque = String(parsed.porque || '').trim();
+  } catch { /* cortada: fica a primeira */ }
+  if (id === NENHUMA) return null;
+  return { funcao: candidatas.find((f) => f.id === id) || candidatas[0], porque };
 }
 
 // O código sem comentário nem espaço: mudar só isso não é tentar de novo.
 function soCodigo(ts, rel, texto) {
   try { return ts.createPrinter({ removeComments: true }).printFile(ts.createSourceFile(path.basename(rel), texto, ts.ScriptTarget.Latest)).replace(/\s+/g, ' '); } catch { return texto; }
+}
+
+// Sinaliza simplificação suspeita (típica de "calar o teste"): removeu todos os throw ou encolheu função com desvios para um único return literal.
+export function simplificacaoSuspeita(antesTexto, depoisTexto) {
+  const tinhaThrow = /\bthrow\b/.test(antesTexto);
+  const temThrow = /\bthrow\b/.test(depoisTexto);
+  if (tinhaThrow && !temThrow) return true;
+  const tinhaDesvio = /\b(if|switch|for|while)\b/.test(antesTexto);
+  const linhasAntes = antesTexto.split('\n').filter((l) => l.trim()).length;
+  const linhasDepois = depoisTexto.split('\n').filter((l) => l.trim()).length;
+  return tinhaDesvio && linhasAntes >= 5 && linhasDepois <= 3 && /\breturn\b/.test(depoisTexto) && !/\b(if|switch|for|while)\b/.test(depoisTexto);
 }
 
 const parou = (e) => ` (interrompida: ${e.message.slice(0, 200)})`;
@@ -106,10 +129,11 @@ const parou = (e) => ` (interrompida: ${e.message.slice(0, 200)})`;
 export async function corrigirPeloTeste({ dir, arquivos, original, baseDe, pedido, perguntar, gravar, testar, log = () => {}, voltas = VOLTAS }) {
   let atual = testar();
   if (atual.passou) return null;
-  if (AMBIENTE.test(semCor(atual.saida))) return { passou: false, texto: 'CORREÇÃO PELO TESTE: não tentei, a falha é do ambiente ou da trava, não do código' };
+  if (AMBIENTE.test(semCor(atual.saida))) return { passou: false, resultado: atual, texto: 'CORREÇÃO PELO TESTE: não tentei, a falha é do ambiente ou da trava, não do código' };
   const falhasDe = (r) => (r.passou ? 0 : quantasFalhas(r.saida) ?? Infinity);
   const inicio = falhasDe(atual);
   const mudadas = [];
+  const suspeitas = new Set();
   const tentadas = new Set();
   const semSaida = new Set(); // falhas que não são destas funções, ou em que todas já foram tentadas
   const reprovados = new Set();
@@ -130,13 +154,15 @@ export async function corrigirPeloTeste({ dir, arquivos, original, baseDe, pedid
     volta++;
     const lugares = citados(dir, falha);
     let teste = codigoDoTeste(dir, lugares);
-    let f;
-    try { f = await escolher({ candidatas, lugares, falha, teste, perguntar, podeRecusar: abertas.length > 1 }); } catch (e) { interrompida = parou(e); break; }
-    if (!f) {
+    let escolha;
+    try { escolha = await escolher({ candidatas, lugares, falha, teste, perguntar, podeRecusar: abertas.length > 1 }); } catch (e) { interrompida = parou(e); break; }
+    if (!escolha) {
       log(`[local] falha ${qual + 1} de ${falhas.length}: o modelo diz que não é destas funções`);
       semSaida.add(qual);
       continue;
     }
+    const { funcao: f, porque } = escolha;
+    const diagnostico = porque ? `DIAGNÓSTICO: ${porque}\n` : '';
     const abs = path.resolve(dir, f.rel);
     const bruto = lerTexto(abs);
     const comFim = (x) => (bruto.includes('\r\n') ? x.replace(/\r?\n/g, '\r\n') : x); // quebra de linha do Windows fica como estava
@@ -153,7 +179,7 @@ export async function corrigirPeloTeste({ dir, arquivos, original, baseDe, pedid
       try {
         const pedir = (conteudo, tarefa) => tentar(
           f,
-          `${baseDe(f.rel)}\n\nARQUIVO ATUAL, ${f.rel}:\n\`\`\`${linguagem}\n${conteudo.trimEnd()}\n\`\`\`\n\nPEDIDO\n${semOutras(pedido, f.nome, nomes)}\n\n${tarefa}\n${teste}SAÍDA DO TESTE:\n${falha}\n\nESCREVA AGORA só ${f.nome}, inteira, com esta assinatura:\n${f.assinatura}\n\nSiga também o PEDIDO: não basta calar o teste. Não repita o resto do arquivo nem comente a mudança.`,
+          `${baseDe(f.rel)}\n\nARQUIVO ATUAL, ${f.rel}:\n\`\`\`${linguagem}\n${conteudo.trimEnd()}\n\`\`\`\n\nPEDIDO\n${semOutras(pedido, f.nome, nomes)}\n\n${tarefa}\n${n === 0 ? diagnostico : ''}${teste}SAÍDA DO TESTE:\n${falha}\n\nESCREVA AGORA só ${f.nome}, inteira, com esta assinatura:\n${f.assinatura}\n\nSiga também o PEDIDO: não basta calar o teste. Não repita o resto do arquivo nem comente a mudança.`,
           (codigo) => {
             const e = encaixar(ts(), f.rel, texto, f, codigo);
             return e.texto && reprovados.has(soCodigo(ts(), f.rel, e.texto)) ? { erro: 'Esse código já reprovou no teste. Releia o que o teste esperava e o que veio, e mude a condição ou o valor.' } : e;
@@ -173,7 +199,7 @@ export async function corrigirPeloTeste({ dir, arquivos, original, baseDe, pedid
       if (!r.texto) break;
       novo = testar();
       if (!novo.passou) reprovados.add(soCodigo(ts(), f.rel, lerTexto(abs).replace(/\r\n/g, '\n')));
-      const outra = falhasDaSaida(novo.saida)[semAvanco % falhas.length] || '';
+      const outra = falhasDaSaida(novo.saida)[qual] || '';
       // Mudou a falha sem piorar: o modelo está no lugar certo e falta um pedaço.
       if (falhasDe(novo) !== falhasDe(atual) || !Number.isFinite(falhasDe(novo)) || igual(outra, falha)) break;
       falha = outra;
@@ -182,6 +208,8 @@ export async function corrigirPeloTeste({ dir, arquivos, original, baseDe, pedid
     if (novo && falhasDe(novo) < falhasDe(atual)) {
       atual = novo;
       mudadas.push(f.id);
+      const atualFunc = funcoesDe(ts(), f.rel, lerTexto(abs).replace(/\r\n/g, '\n')).find((x) => x.nome === f.nome && x.dono === f.dono);
+      if (atualFunc && simplificacaoSuspeita(f.texto, atualFunc.texto)) suspeitas.add(f.id);
       semAvanco = 0;
       semSaida.clear();
       tentadas.clear(); // o código mudou: a falha de agora pode ser em outra função, ou na mesma por outro motivo
@@ -193,5 +221,6 @@ export async function corrigirPeloTeste({ dir, arquivos, original, baseDe, pedid
   }
   const de = Number.isFinite(inicio) ? `${inicio} falha(s)` : 'teste falhando';
   const para = atual.passou ? 'passou' : Number.isFinite(falhasDe(atual)) ? `${falhasDe(atual)} falha(s)` : 'continua falhando';
-  return { passou: atual.passou, texto: `CORREÇÃO PELO TESTE: ${de} → ${para}, em ${volta} volta(s)${interrompida}${mudadas.length ? `; mudou ${[...new Set(mudadas)].join(', ')}. Confira essas funções com o CONTRATO: o teste pode não cobrir toda a regra` : ''}` };
+  const alertaSuspeita = suspeitas.size ? ` ⚠️ ATENÇÃO: ${[...suspeitas].join(', ')} perdeu validações/throws — confira com o CONTRATO` : '';
+  return { passou: atual.passou, resultado: atual, texto: `CORREÇÃO PELO TESTE: ${de} → ${para}, em ${volta} volta(s)${interrompida}${mudadas.length ? `; mudou ${[...new Set(mudadas)].join(', ')}. Confira essas funções com o CONTRATO: o teste pode não cobrir toda a regra` : ''}${alertaSuspeita}` };
 }

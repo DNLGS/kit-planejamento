@@ -16,6 +16,8 @@ const BLOCO = 40; // linhas por pedaço, em arquivo sem declaração que o kit c
 const LETRAS_LISTA = 6000;
 const LETRAS_CODIGO = 9000;
 const LETRAS_ITEM = 3000;
+// Limite de itens no enum GBNF: enum gigante deixa o Ollama lento e dispersa a atenção do modelo pequeno.
+const MAX_CANDIDATOS = 35;
 const MAX_PERGUNTAS = 6;
 const MAX_OCORRENCIAS = 12;
 
@@ -133,7 +135,8 @@ export function indexar(dir, arquivos) {
 }
 
 // BM25 simples: nome e caminho valem mais que o corpo, palavra rara vale mais que comum.
-export function ordenar(itens, pergunta) {
+// exatos: Map<rel, number[]> de linhas com ocorrência exata de nomes citados na pergunta (vão direto para o topo).
+export function ordenar(itens, pergunta, { exatos = null } = {}) {
   // Pergunta sobre código: teste e documento só passam na frente se ela falar deles.
   const querTeste = /\btestes?\b/i.test(pergunta);
   const querDoc = /\b(document\w*|docs?|regras?|spec|plano|task|crit[ée]rio|decis\w+|manual)\b/i.test(pergunta);
@@ -154,7 +157,9 @@ export function ordenar(itens, pergunta) {
       const f = sacos[k].get(b) || 0;
       if (f) nota += (b.endsWith('*') ? 0.4 : 1) * Math.log(1 + itens.length / quantos.get(b)) * (f * 2.2) / (f + 1.2 * (0.4 + 0.6 * (item.corpo.length / medio)));
     }
-    return { item, nota: nota * peso(item.rel) };
+    const linhasExatas = exatos?.get(item.rel);
+    const bateExato = linhasExatas?.some((n) => item.linha <= n && n <= item.fim) ? 50 : 0;
+    return { item, nota: nota * peso(item.rel) + bateExato };
   }).sort((a, b) => b.nota - a.nota);
 }
 
@@ -268,11 +273,11 @@ function conferirTrecho(trecho, local, mostrados) {
   return null;
 }
 
-async function responder({ pergunta, itens, perguntar, vistos, cabe, log }) {
-  const ordem = ordenar(itens.filter((i) => !vistos.has(i.id)), pergunta);
+async function responder({ pergunta, itens, perguntar, vistos, cabe, exatos, log }) {
+  const ordem = ordenar(itens.filter((i) => !vistos.has(i.id)), pergunta, { exatos });
   if (!ordem.length) return null;
   const linha = (i) => `${i.id}${i.nota ? `  ${i.nota}` : ''}`.slice(0, 200);
-  const candidatos = ate(ordem.map((o) => o.item), Math.min(LETRAS_LISTA, cabe), (i) => linha(i).length + 1);
+  const candidatos = ate(ordem.map((o) => o.item).slice(0, MAX_CANDIDATOS), Math.min(LETRAS_LISTA, cabe), (i) => linha(i).length + 1);
   const tudo = candidatos.length === ordem.length && ordem.reduce((n, o) => n + Math.min(o.item.corpo.length, LETRAS_ITEM), 0) <= Math.min(LETRAS_CODIGO, cabe);
   let escolhidos = [];
   if (!tudo) {
@@ -312,8 +317,16 @@ export async function procurar({ dir, pedido, perguntar, contexto = 8192, podeLe
   const arquivos = listarArquivos(dir).filter(podeLer);
   if (!arquivos.length || foraDoIndice(dir, pedido, arquivos)) return null;
   const pedidos = lugaresPedidos(dir, pedido, arquivos);
-  const indices = new Map();
-  const indiceDe = (lista) => { const k = lista.length; if (!indices.has(k)) indices.set(k, indexar(dir, lista)); return indices.get(k); };
+  // Cache por arquivo: se a 1ª volta indexou os arquivos pedidos, a 2ª volta reaproveita sem reler do disco.
+  const porArquivo = new Map();
+  const indiceDe = (lista) => {
+    const faltam = lista.slice(0, MAX_ARQUIVOS).filter((f) => !porArquivo.has(f));
+    if (faltam.length) {
+      for (const f of faltam) porArquivo.set(f, []);
+      for (const item of indexar(dir, faltam)) porArquivo.get(item.rel)?.push(item);
+    }
+    return lista.slice(0, MAX_ARQUIVOS).flatMap((f) => porArquivo.get(f) || []);
+  };
   const perguntas = separarPerguntas(pedido);
   if (!perguntas.length) return null;
   const blocos = [];
@@ -321,9 +334,19 @@ export async function procurar({ dir, pedido, perguntar, contexto = 8192, podeLe
     const linhas = [];
     const nomes = nomesCitados(pergunta);
     let existentes = 0;
+    const exatos = new Map();
     for (const nome of nomes) {
       const o = ocorrencias(dir, arquivos, nome);
-      if (o.length) existentes++;
+      if (o.length) {
+        existentes++;
+        for (const hit of o) {
+          const idx = hit.lastIndexOf(':');
+          const rel = hit.slice(0, idx);
+          const n = Number(hit.slice(idx + 1));
+          if (!exatos.has(rel)) exatos.set(rel, []);
+          exatos.get(rel).push(n);
+        }
+      }
       linhas.push(o.length
         ? `BUSCA EXATA: ${nome} → ${o.length} linha(s): ${o.slice(0, MAX_OCORRENCIAS).join(', ')}${o.length > MAX_OCORRENCIAS ? ', …' : ''}`
         : `BUSCA EXATA: ${nome} → não aparece em nenhum dos ${arquivos.length} arquivos do projeto`);
@@ -333,7 +356,7 @@ export async function procurar({ dir, pedido, perguntar, contexto = 8192, podeLe
     // 1ª volta onde o pedido mandou; 2ª no projeto inteiro, ou nos próximos lugares se já era o projeto inteiro.
     // Nenhum nome citado existe no projeto: a 2ª volta não teria o que achar.
     for (const lista of [pedidos.length ? pedidos : arquivos, ...(nomes.length && !existentes ? [] : [arquivos])]) {
-      const r = await responder({ pergunta, itens: indiceDe(lista), perguntar, vistos, cabe, log });
+      const r = await responder({ pergunta, itens: indiceDe(lista), perguntar, vistos, cabe, exatos: exatos.size ? exatos : null, log });
       if (r?.achou) { achado = r; break; }
     }
     if (achado) {
