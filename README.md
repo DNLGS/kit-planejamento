@@ -83,7 +83,7 @@ Sem ele o resto funciona igual. PDF digitalizado (só imagem) não tem texto par
 
 - Agentes e comandos na pasta global da IA (`~/.claude` ou `~/.config/opencode`) e, no Claude Code, hooks no `settings.json`. O resto do `settings.json` fica como está.
 - Arquivo seu com o mesmo nome é trocado, com cópia em `~/.kit-agentes/backup/`. Desinstalar não devolve essa cópia: restaure à mão.
-- **Em todos os projetos**, mesmo sem `/iniciar`: a IA não roda comando destrutivo (`rm -rf`, `git push --force`, `git reset --hard`, `git add .`...; citar um deles em mensagem de commit, `echo` ou busca não bloqueia), não lê inteiro arquivo acima de 30 KB e, no Claude Code, não abre arquivo de segredo (`.env`, `.pfx`, chaves).
+- **Em todos os projetos**, mesmo sem `/iniciar`: a IA não roda comando destrutivo (`rm -rf`, `git push --force`, `git reset --hard`, `git add .`, `git checkout -- pasta/`, `find -delete`..., também por apelido, abreviação ou com opção no meio, como `git -C pasta`; citar um deles em mensagem de commit, `echo`, busca ou script Node/Python que só mexe em texto não bloqueia), não lê inteiro arquivo acima de 30 KB e, no Claude Code, não abre arquivo de segredo (`.env`, `.pfx`, chaves).
 - **Em projeto com kit**: código editado e não compilado → a IA chama sozinha o agente construtor antes de encerrar, e `concluir` só aceita task com build verde. Ele acha o comando em Node (script `build`), .NET e Delphi (um `.dproj` na raiz); outro caso, preencha `comandos.build`. No Delphi o executável sai em `%TEMP%\kit-build`, sem tocar no do projeto. Para desligar a chamada automática: `"compilarAoEncerrar": false` no `.kit/config.json`.
 - **Em projeto com kit**: a suíte de testes roda quando a IA encerra a resposta depois de editar código. Com várias sessões no mesmo projeto, só a que editou é avisada da falha. Para desligar: `"testarAoEncerrar": false` no `.kit/config.json`.
 - Arquivo Windows-1252 (Delphi antigo): os agentes leem e alteram por `cli.mjs ler <arquivo> <início-fim>` e `cli.mjs trocar <arquivo>`, que mantêm acento e quebra de linha. A cópia de antes fica em `%TEMP%\kit-edicoes`.
@@ -103,6 +103,9 @@ O kit anota sozinho, sem gastar tokens, o que deu errado nele em qualquer projet
 - Guarda o motivo, o arquivo ou comando barrado e o nome do projeto. Senhas e tokens em formato conhecido são mascarados; comando que toca arquivo de segredo não é guardado.
 - Cada registro traz a versão do kit e quando ela foi instalada. Problema dado como corrigido que acontece de novo aparece como VOLTOU, aqui e no `/kit-andamento`.
 - O tempo e as reprovações de cada agente ficam em `~/.kit-agentes/custo.jsonl`.
+- **Autocorreção**: quando erros e bloqueios se acumulam, o disjuntor para o trabalho. No `/kit-rodar`, ou com `cli.mjs autocorrigir`, uma sessão de IA tenta corrigir o kit numa cópia temporária do repositório dele e roda os testes.
+  - A correção para na branch `kit/autocorrecao-...`: não entra na sua branch nem é instalada sem você. O kit lista os arquivos mudados, avisa se algum é trava ou teste e dá os comandos para ver, aprovar ou descartar. Enquanto houver uma esperando, ele não abre outra.
+  - Para desligar no `/kit-rodar`: `"autocorrigir": { "ativo": false }` no `.kit/config.json` do projeto ou em `~/.kit-agentes/padrao.json` (todos).
 - `/kit-melhorias`, no repositório do kit, junta os casos repetidos, separa defeito de trava que funcionou e propõe a correção.
 
 ## Agente local (Ollama)

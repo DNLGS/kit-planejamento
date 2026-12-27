@@ -44,7 +44,7 @@ export const PADRAO = {
   limites: { linhasPorLeitura: 300, linhasPorTask: 1500, linhasLeitor: 6000, pacote: 8000, rodadas: 3, paralelo: 4, fila: 10 },
   // Interrompe a execução quando o kit acumula erros, bloqueios repetidos, atritos ou reprocessos: pede para corrigir o kit antes de continuar.
   disjuntor: { ativo: true, erros: 2, bloqueiosRepetidos: 8, atritos: 15, reprocessos: 8 },
-  // Quando o disjuntor dispara, tenta corrigir o próprio kit no repositório fonte antes de parar (se git limpo e npm test verde).
+  // Quando o disjuntor dispara, tenta corrigir o próprio kit numa branch do repositório fonte (se git limpo e npm test verde) e espera a aprovação do usuário.
   autocorrigir: { ativo: true, maxTentativas: 1 },
   // Segredos: bloqueados para o orquestrador no Claude e Antigravity; no OpenCode ficam a critério do usuário. Subagente nunca lê segredo.
   segredos: { claude: true, opencode: false, antigravity: true },

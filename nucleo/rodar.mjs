@@ -244,7 +244,7 @@ export function formatarResumo({ concluidas, pendencias, aguardando, commits, ro
   return linhas.join('\n');
 }
 
-export function rodarFila(cfg, { ia = '', alvo = '', modelo = '', limite = 20, semCommits = false, simular = false, semAutocorrigir = false, cli = 'kit', log = () => {}, executarSessao = executarSessaoCli, verificar = null, autocorrigir = null, sincronizarProjeto = null, prepararLocal = null } = {}) {
+export function rodarFila(cfg, { ia = '', alvo = '', modelo = '', limite = 20, semCommits = false, simular = false, semAutocorrigir = false, cli = 'kit', log = () => {}, executarSessao = executarSessaoCli, verificar = null, autocorrigir = null, prepararLocal = null } = {}) {
   conferirAlvo(cfg, alvo);
   const escolhida = detectarIa(ia);
   const pular = new Set(lerPendencias(cfg.principal).map((p) => p.id));
@@ -270,7 +270,7 @@ export function rodarFila(cfg, { ia = '', alvo = '', modelo = '', limite = 20, s
   const autoCfg = cfg.autocorrigir || { ativo: true, maxTentativas: 1 };
   const maxAuto = semAutocorrigir || autoCfg.ativo === false ? 0 : Math.max(0, Number(autoCfg.maxTentativas ?? 1));
   const fnAuto = autocorrigir ?? (executarSessao === executarSessaoCli && maxAuto > 0
-    ? (motivo) => autocorrigirKit({ cfg, ia: escolhida, modelo, cli, motivoDisjuntor: motivo, executarSessao, sincronizarProjeto, log })
+    ? (motivo) => autocorrigirKit({ cfg, ia: escolhida, modelo, cli, motivoDisjuntor: motivo, executarSessao, log })
     : null);
   let tentativasAuto = 0;
   let verificado = false;
@@ -284,10 +284,10 @@ export function rodarFila(cfg, { ia = '', alvo = '', modelo = '', limite = 20, s
     log(`[autocorreção ${tentativasAuto}/${maxAuto}] Disjuntor disparou — tentando corrigir o kit automaticamente...`);
     const r = fnAuto(parada.texto);
     if (r?.ok && !disjuntor(cfg)) {
-      log(`[autocorreção] ${r.motivo || 'Kit corrigido e reinstalado.'} Retomando a fila.`);
+      log(`[autocorreção] ${r.motivo || 'Disjuntor liberado.'} Retomando a fila.`);
       return true;
     }
-    interrompidoPorDisjuntor = `${parada.texto}\nAutocorreção não resolveu: ${r?.motivo || 'disjuntor continuou ativo'}`;
+    interrompidoPorDisjuntor = r?.aguardaAprovacao ? `Fila parada: ${r.motivo}` : `${parada.texto}\nAutocorreção não resolveu: ${r?.motivo || 'disjuntor continuou ativo'}`;
     log(interrompidoPorDisjuntor);
     return false;
   };
