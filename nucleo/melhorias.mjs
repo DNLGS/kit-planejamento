@@ -7,13 +7,21 @@ import { registrarAtividade } from './atividade.mjs';
 import { INSTALADO, lerJson } from './config.mjs';
 import { garantirPasta, lerEstado, travar } from './estado.mjs';
 import { mascarar } from './seguranca.mjs';
+import { acharTask } from './tarefas.mjs';
 
 const CHEIO = 1024 * 1024;
 const RESOLVIDO = 'resolvido';
 // Bloqueio repetido só indica agente preso se for em pouco tempo; espalhado em dias é a trava trabalhando.
 const RECENTE = 2 * 3600e3;
+// Erros e atritos no disjuntor consideram só eventos recentes (24 h) e posteriores à última instalação do kit.
+const JANELA_DISJUNTOR = 24 * 3600e3;
 const ORDEM = ['erro', 'sugestao', 'sem veredito', 'bloqueio'];
 const arquivo = () => path.join(INSTALADO(), 'melhorias.jsonl');
+const instaladoEm = () => {
+  const q = lerJson(path.join(INSTALADO(), 'instalado.json')).valor?.quando;
+  const ms = q ? Date.parse(q) : NaN;
+  return Number.isFinite(ms) ? ms : 0;
+};
 // Senha como opção (-P x, --password x, -pas x). -p sozinho só é senha em alguns programas: "claude -p" e "mkdir -p" não.
 const SENHA = /(\s-{1,2}(?:pas(?:s(?:word)?)?|pwd)[\s=]+)\S+/gi;
 const SENHA_CURTA = /(\s-p[\s=]*)\S+/gi;
@@ -108,23 +116,30 @@ const lerLinhas = () => (fs.existsSync(arquivo()) ? fs.readFileSync(arquivo(), '
 });
 
 // Um grupo por problema, com o caso mais recente de exemplo. voltou = data em que tinha sido dado como corrigido.
-// normal = já avaliado como trava que funcionou. recentes = quantas vezes nas últimas horas.
+// normal = já avaliado como trava que funcionou. recentes = nas últimas 2 h (após instalar). vezesRecentes = nas últimas 24 h (após instalar).
 export function listarMelhorias({ projeto = '' } = {}) {
   const grupos = new Map();
   const linhas = lerLinhas();
   const marcas = new Map(linhas.filter((x) => x.tipo === RESOLVIDO).map((x) => [x.chave, x]));
+  const agora = Date.now();
+  const desdeInst = instaladoEm();
+  const corte = Math.max(agora - JANELA_DISJUNTOR, desdeInst);
   for (const { linha, projeto: proj, ...x } of linhas.filter((l) => l.tipo !== RESOLVIDO && (!projeto || l.projeto === projeto))) {
-    const g = grupos.get(x.chave) || { vezes: 0, recentes: 0, projetos: [] };
+    const g = grupos.get(x.chave) || { vezes: 0, vezesRecentes: 0, recentes: 0, projetos: [] };
     const marca = marcas.get(x.chave);
-    const recentes = g.recentes + (Date.now() - Date.parse(x.quando) < RECENTE ? 1 : 0);
-    grupos.set(x.chave, { ...x, voltou: marca && !marca.normal ? marca.quando : undefined, normal: Boolean(marca?.normal), recentes, vezes: g.vezes + 1, projetos: [...new Set([...g.projetos, proj])] });
+    const ts = Date.parse(x.quando);
+    const naInst = Number.isFinite(ts) && ts >= desdeInst;
+    const recentes = g.recentes + (naInst && (agora - ts) < RECENTE ? 1 : 0);
+    const vezesRecentes = g.vezesRecentes + (Number.isFinite(ts) && ts >= corte ? 1 : 0);
+    grupos.set(x.chave, { ...x, voltou: marca && !marca.normal ? marca.quando : undefined, normal: Boolean(marca?.normal), recentes, vezesRecentes, vezes: g.vezes + 1, projetos: [...new Set([...g.projetos, proj])] });
   }
   return [...grupos.values()].sort((a, b) => Boolean(b.voltou) - Boolean(a.voltou) || ORDEM.indexOf(a.tipo) - ORDEM.indexOf(b.tipo) || b.vezes - a.vezes);
 }
 
 // Disjuntor: interrompe a execução quando o kit acumula erros, bloqueios repetidos, atritos ou reprocessos.
 // Bloqueio é a trava funcionando: só conta se já foi dado como defeito e voltou, ou se o mesmo se repete em pouco tempo (agente preso).
-// Devolve null (saudável) ou { motivos, texto } mandando corrigir o kit antes de continuar.
+// Sugestão não dispara o disjuntor; erros e atritos contam só nas últimas 24 h e após a última instalação do kit.
+// Devolve null (saudável) ou { motivos, texto, temProblemasKit, estourosReprocessos }.
 export function disjuntor(cfg, { taskId = null, estado = null } = {}) {
   const lim = cfg?.disjuntor;
   if (!cfg?.ativo || !lim || lim.ativo === false) return null;
@@ -132,29 +147,39 @@ export function disjuntor(cfg, { taskId = null, estado = null } = {}) {
   const grupos = listarMelhorias({ projeto: proj });
   const motivos = [];
 
-  const erros = grupos.filter((g) => g.tipo === 'erro').reduce((s, g) => s + g.vezes, 0);
+  const erros = grupos.filter((g) => g.tipo === 'erro').reduce((s, g) => s + g.vezesRecentes, 0);
   if (lim.erros > 0 && erros >= lim.erros) motivos.push(`${erros} erro(s) interno(s) do kit`);
 
   const bloqRep = grupos.find((g) => g.tipo === 'bloqueio' && !g.normal && lim.bloqueiosRepetidos > 0 && g.recentes >= lim.bloqueiosRepetidos);
   if (bloqRep) motivos.push(`bloqueio repetido ${bloqRep.recentes}x em ${RECENTE / 3600e3} h [${bloqRep.chave}]`);
 
-  const atritos = grupos.filter((g) => g.tipo !== 'bloqueio' || g.voltou);
-  const totalAtritos = atritos.reduce((s, g) => s + g.vezes, 0);
+  const atritos = grupos.filter((g) => ((g.tipo !== 'bloqueio' && g.tipo !== 'sugestao') || g.voltou) && g.vezesRecentes > 0);
+  const totalAtritos = atritos.reduce((s, g) => s + g.vezesRecentes, 0);
   if (lim.atritos > 0 && totalAtritos >= lim.atritos) motivos.push(`${totalAtritos} atritos abertos do kit (${atritos.length} tipos)`);
 
+  const temProblemasKit = motivos.length > 0;
+  const estourosReprocessos = [];
   if (lim.reprocessos > 0) {
     const repMapa = (estado || lerEstado(cfg.principal)).reprocessos || {};
     if (taskId) {
       const n = repMapa[taskId] || 0;
-      if (n >= lim.reprocessos) motivos.push(`${taskId} com ${n} reprocessos`);
+      if (n >= lim.reprocessos) {
+        estourosReprocessos.push({ id: taskId, n });
+        motivos.push(`${taskId} com ${n} reprocessos`);
+      }
     } else {
-      const estouros = Object.entries(repMapa).filter(([, n]) => n >= lim.reprocessos);
-      if (estouros.length) motivos.push(estouros.map(([id, n]) => `${id} com ${n} reprocessos`).join(', '));
+      const pend = lerJson(path.join(cfg.principal, '.kit', 'pendencias.json')).valor;
+      const emPendencia = new Set(Array.isArray(pend) ? pend.map((p) => p.id) : []);
+      const estouros = Object.entries(repMapa).filter(([id, n]) => n >= lim.reprocessos && !emPendencia.has(id) && acharTask(cfg, id)?.feita !== true);
+      if (estouros.length) {
+        for (const [id, n] of estouros) estourosReprocessos.push({ id, n });
+        motivos.push(estouros.map(([id, n]) => `${id} com ${n} reprocessos`).join(', '));
+      }
     }
   }
   if (!motivos.length) return null;
-  const texto = `DISJUNTOR DO KIT ATIVO (${motivos.join('; ')}). Tente 1x "autocorrigir" no CLI do kit: a correção para numa branch e o usuário aprova (ou abra o repositório do kit e rode /kit-melhorias para corrigir e resolver os itens${taskId ? `, ou zere reprocessos com "rodadas ${taskId} --zerar"` : ''}). Correção esperando aprovação ou disjuntor ainda ativo: pare e avise o usuário.`;
-  return { motivos, texto };
+  const texto = `DISJUNTOR DO KIT ATIVO (${motivos.join('; ')}). Tente 1x "autocorrigir" no CLI do kit (ou abra o repositório do kit e rode /kit-melhorias para corrigir e resolver os itens${taskId ? `, ou zere reprocessos com "rodadas ${taskId} --zerar"` : ''}). Se continuar ativo ou esperar aprovação: pare e avise o usuário.`;
+  return { motivos, texto, temProblemasKit, estourosReprocessos };
 }
 
 // Tira da caixa o que já foi tratado e lembra a data, para avisar se voltar. normal = trava que funcionou: pode voltar sem aviso, e não conta no disjuntor.

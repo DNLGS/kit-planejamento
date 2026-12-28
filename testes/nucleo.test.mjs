@@ -1422,12 +1422,13 @@ test('disjuntor: interrompe delegacao e rodarFila com erros, bloqueios repetidos
   const p = usar(t);
   assert.equal(disjuntor(p.cfg), null);
 
-  // 1) Erros internos do kit (>= 2): bloqueia delegação sem se auto-registrar e limpa após resolver.
+  // 1) Erros internos do kit (>= 3): bloqueia delegação sem se auto-registrar e limpa após resolver.
   registrar(p.cfg, { tipo: 'erro', texto: 'PreToolUse Read: falha A' });
-  assert.equal(disjuntor(p.cfg), null);
   registrar(p.cfg, { tipo: 'erro', texto: 'PreToolUse Read: falha B' });
+  assert.equal(disjuntor(p.cfg), null);
+  registrar(p.cfg, { tipo: 'erro', texto: 'PreToolUse Read: falha C' });
   const rErro = preparar({ cfg: p.cfg, agente: 'programador', prompt: 'TASK: T-012', ia: 'claude', cli: 'kit' });
-  assert.match(rErro.negar, /DISJUNTOR DO KIT ATIVO.*2 erro\(s\) interno\(s\).*\/kit-melhorias/);
+  assert.match(rErro.negar, /DISJUNTOR DO KIT ATIVO.*3 erro\(s\) interno\(s\).*\/kit-melhorias/);
   assert.match(resumo(p.cfg, { curto: true }), /DISJUNTOR DO KIT ATIVO/);
   // Não inflou a caixa com um bloqueio próprio.
   assert.equal(listarMelhorias({ projeto: path.basename(p.raiz) }).filter((g) => g.tipo === 'bloqueio').length, 0);
@@ -1443,23 +1444,23 @@ test('disjuntor: interrompe delegacao e rodarFila com erros, bloqueios repetidos
   resolverMelhorias(listarMelhorias({ projeto: path.basename(p.raiz) }).map((g) => g.chave));
   assert.equal(disjuntor(p.cfg), null);
 
-  // 2) Bloqueio repetido (>= 8x no mesmo motivo) durante sessão no rodarFila para sem registrar pendência falsa.
+  // 2) Bloqueio repetido (>= 10x no mesmo motivo) durante sessão no rodarFila para sem registrar pendência falsa.
   const filaMeio = rodarFila(p.cfg, {
     ia: 'claude',
     executarSessao: () => {
       rodou++;
-      for (let i = 0; i < 8; i++) registrar(p.cfg, { tipo: 'bloqueio', texto: 'teto de 1500 linhas lidas nesta task' });
+      for (let i = 0; i < 10; i++) registrar(p.cfg, { tipo: 'bloqueio', texto: 'teto de 1500 linhas lidas nesta task' });
       return { status: 0, saida: '' };
     },
   });
   assert.equal(rodou, 1);
-  assert.match(filaMeio.interrompidoPorDisjuntor, /bloqueio repetido 8x/);
+  assert.match(filaMeio.interrompidoPorDisjuntor, /bloqueio repetido 10x/);
   assert.deepEqual(lerPendencias(p.raiz), []);
   resolverMelhorias(listarMelhorias({ projeto: path.basename(p.raiz) }).map((g) => g.chave));
 
-  // 3) Reprocesso excessivo na mesma task (>= 8) interrompe delegação; desativar disjuntor libera.
-  atualizar(p.raiz, (e) => { e.reprocessos['T-012'] = 8; });
-  assert.match(preparar({ cfg: p.cfg, agente: 'testador', prompt: 'TASK: T-012', ia: 'claude', cli: 'kit' }).negar, /T-012 com 8 reprocessos/);
+  // 3) Reprocesso excessivo na mesma task (>= 12) interrompe delegação; desativar disjuntor libera.
+  atualizar(p.raiz, (e) => { e.reprocessos['T-012'] = 12; });
+  assert.match(preparar({ cfg: p.cfg, agente: 'testador', prompt: 'TASK: T-012', ia: 'claude', cli: 'kit' }).negar, /T-012 com 12 reprocessos/);
   assert.equal(disjuntor({ ...p.cfg, disjuntor: { ...p.cfg.disjuntor, ativo: false } }, { taskId: 'T-012' }), null);
 });
 
@@ -1520,6 +1521,7 @@ test('rodar: disjuntor chama a autocorreção e, liberado, retoma a fila', (t) =
   // rodarFila chama autocorrigir quando o disjuntor dispara e retoma concluindo a task.
   registrar(p.cfg, { tipo: 'erro', texto: 'PreToolUse C: boom 3' });
   registrar(p.cfg, { tipo: 'erro', texto: 'PreToolUse D: boom 4' });
+  registrar(p.cfg, { tipo: 'erro', texto: 'PreToolUse E: boom 5' });
   let tentativas = 0;
   const rFila = rodarFila(p.cfg, {
     ia: 'antigravity',

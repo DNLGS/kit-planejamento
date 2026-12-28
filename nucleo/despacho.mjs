@@ -103,7 +103,13 @@ function prepararPedido({ cfg, agente, prompt, ia, cli, sessao }) {
   const pacote = montar({ cfg, ia, agente, task, worktree, liberados, cli, nivel: campo(texto, 'NIVEL') });
   atualizar(cfg.principal, (e) => {
     e.despachos = [...e.despachos.filter((d) => Date.now() - d.quando < DIA), despacho];
-    if (id && despacho.escreve) e.reprocessos[id] = (e.reprocessos[id] || 0) + 1;
+    if (id && despacho.escreve) {
+      // 1ª delegação de cada perfil de escrita (testador/programador) na task é fluxo normal; só retrabalho soma em reprocessos.
+      const chavePapel = `${id}:${perfil.base}`;
+      const iniciados = (e.iniciados ||= {});
+      if (iniciados[chavePapel]) e.reprocessos[id] = (e.reprocessos[id] || 0) + 1;
+      else iniciados[chavePapel] = 1;
+    }
   });
   registrarAtividade(cfg, {
     tipo: 'delegar', ia, agente, task: id || '',
@@ -188,7 +194,6 @@ export function encerrar(cfg, agenteId, resposta, extra = {}) {
     (e.vereditos[v.task] ||= {})[base] = { veredito, quando: Date.now() };
     if (reprovadoAgora) {
       e.rodadas[v.task] = (e.rodadas[v.task] || 0) + 1;
-      e.reprocessos[v.task] = (e.reprocessos[v.task] || 0) + 1;
       a.contado = true;
     }
   });

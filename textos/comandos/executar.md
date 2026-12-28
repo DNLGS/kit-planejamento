@@ -55,7 +55,7 @@ Task de exclusão, instalação de lib ou comando fora do kit: você faz. Só pe
    - CI reprovou → corrija a causa, commit e repita: ele usa o mesmo PR. Falhou 3 vezes, falta aprovação ou permissão → deixe o PR aberto e dê o link no FIM. Nunca contorne a proteção da branch.
 
 ## PARE (só nestes casos)
-- Disjuntor do kit ativo → tente 1x `{{KIT}} autocorrigir`. Correção esperando aprovação → mostre a branch e os comandos ao usuário, sem juntar nem instalar, e pare. Continuou ativo → pare imediatamente e avise o usuário para corrigir o kit (`/melhorias`) antes de continuar.
+- Disjuntor do kit ativo → tente 1x `{{KIT}} autocorrigir`. Retornou sucesso (código 0) → o kit foi corrigido e reinstalado: continue a execução. Retornou esperando aprovação → mostre a branch e os comandos ao usuário, sem juntar nem instalar, e pare. Continuou ativo → pare imediatamente e avise o usuário para corrigir o kit (`/melhorias`) antes de continuar.
 - 3 rodadas reprovadas → mostre os achados.
 - Mudança crítica: apaga ou migra dados sem volta, ou muda contrato público já usado por terceiros → pergunte.
 

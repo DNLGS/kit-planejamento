@@ -578,9 +578,9 @@ test('disjuntor nos hooks (Claude e Antigravity) e rodadas --zerar', (t) => {
   const p = projeto();
   t.after(p.fim);
   c.rodar(p.raiz, 'instalar');
-  // Acumula 8 bloqueios repetidos no hook do Claude para disparar o disjuntor.
+  // Acumula 10 bloqueios repetidos no hook do Claude para disparar o disjuntor.
   const base = { cwd: p.raiz, session_id: 'sd', transcript_path: c.p('td.jsonl') };
-  for (let i = 0; i < 8; i++) {
+  for (let i = 0; i < 10; i++) {
     c.hook({ ...base, hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command: 'git add .' } });
   }
   const negCl = c.hook({ ...base, hook_event_name: 'PreToolUse', tool_name: 'Agent', tool_input: { subagent_type: 'programador', prompt: 'TASK: T-012' } })?.hookSpecificOutput;
@@ -596,7 +596,9 @@ test('disjuntor nos hooks (Claude e Antigravity) e rodadas --zerar', (t) => {
   assert.equal(c.rodar(p.raiz, 'melhorias', 'resolver', 'todas').status, 0);
   const okAgy = c.hookAgy({ cwd: p.raiz, conversationId: 'cd', workspacePaths: [p.raiz], hookEventName: 'PreToolUse', toolCall: { name: 'invoke_subagent', args: { TypeName: 'programador', Prompt: 'TASK: T-012' } } });
   assert.equal(okAgy.decision, 'allow');
-  // rodadas --zerar limpa também reprocessos.
+  // 1ª delegação ao programador é fluxo normal (0 reprocessos); 2ª conta 1 reprocesso; rodadas --zerar limpa.
+  const okAgy2 = c.hookAgy({ cwd: p.raiz, conversationId: 'cd', workspacePaths: [p.raiz], hookEventName: 'PreToolUse', toolCall: { name: 'invoke_subagent', args: { TypeName: 'programador', Prompt: 'TASK: T-012' } } });
+  assert.equal(okAgy2.decision, 'allow');
   const estAntes = JSON.parse(ler(path.join(p.raiz, '.kit/estado.json')));
   assert.equal(estAntes.reprocessos['T-012'], 1);
   assert.equal(c.rodar(p.raiz, 'rodadas', 'T-012', '--zerar').status, 0);

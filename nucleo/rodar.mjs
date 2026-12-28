@@ -4,14 +4,14 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { faltasDe } from './andamento.mjs';
-import { autocorrigirKit } from './autocorrigir.mjs';
+import { autocorrigirKit, modoAutoAplicar } from './autocorrigir.mjs';
 import { barras } from './caminhos.mjs';
 import { executarComLimite } from './comlimite.mjs';
 import { INSTALADO, lerJson } from './config.mjs';
 import { custoDesde } from './custo.mjs';
-import { garantirPasta } from './estado.mjs';
+import { atualizar, garantirPasta } from './estado.mjs';
 import { usaLocal } from './local.mjs';
-import { disjuntor } from './melhorias.mjs';
+import { disjuntor, listarMelhorias } from './melhorias.mjs';
 import { notificarSemEsperar } from './notificar.mjs';
 import { acharTask, listarTasks, sobrepoe } from './tarefas.mjs';
 
@@ -297,8 +297,9 @@ export function rodarFila(cfg, { ia = '', alvo = '', modelo = '', limite = 20, m
 
   const checar = verificar ?? (executarSessao === executarSessaoCli ? verificarIa : null);
   const ligar = prepararLocal ?? (executarSessao === executarSessaoCli ? ligarLocal : null);
-  const autoCfg = cfg.autocorrigir || { ativo: true, maxTentativas: 1 };
+  const autoCfg = cfg.autocorrigir || { ativo: true, maxTentativas: 1, autoAplicar: 'tudo' };
   const maxAuto = semAutocorrigir || autoCfg.ativo === false ? 0 : Math.max(0, Number(autoCfg.maxTentativas ?? 1));
+  const modoAuto = modoAutoAplicar(autoCfg.autoAplicar ?? 'tudo');
   const fnAuto = autocorrigir ?? (executarSessao === executarSessaoCli && maxAuto > 0
     ? (motivo) => autocorrigirKit({ cfg, ia: escolhida, modelo, cli, motivoDisjuntor: motivo, executarSessao: (o) => executarSessao({ ...o, minutos }), log })
     : null);
@@ -310,7 +311,39 @@ export function rodarFila(cfg, { ia = '', alvo = '', modelo = '', limite = 20, m
   let interrompidoPorOrcamento = '';
   let autocorrecaoPronta = false;
 
+  const isolarReprocessos = (parada) => {
+    if (semAutocorrigir || autoCfg.ativo === false || modoAuto === 'nunca') return false;
+    if (parada.temProblemasKit || !parada.estourosReprocessos?.length) return false;
+    const ids = [];
+    for (const { id: tid, n } of parada.estourosReprocessos) {
+      ids.push(tid);
+      pular.add(tid);
+      if (!lerPendencias(cfg.principal).some((p) => p.id === tid)) {
+        const t = acharTask(cfg, tid);
+        registrarPendencia(cfg.principal, {
+          id: tid,
+          titulo: t?.titulo || '',
+          motivo: `task atingiu ${n} reprocessos (disjuntor)`,
+          recomendacao: 'Revise o bloqueio ou divida a task, resolva a pendência e rode novamente.',
+        });
+      }
+    }
+    atualizar(cfg.principal, (e) => {
+      for (const tid of ids) {
+        delete e.reprocessos[tid];
+        delete e.rodadas[tid];
+        if (e.iniciados) for (const k of Object.keys(e.iniciados)) if (k.startsWith(`${tid}:`)) delete e.iniciados[k];
+      }
+    });
+    log(`[disjuntor] task(s) com reprocessos excessivos movida(s) para pendências (${ids.join(', ')}); retomando a fila.`);
+    return !disjuntor(cfg);
+  };
+
   const tentarCurarDisjuntor = (parada) => {
+    // Disjuntor disparou só por reprocessos de task e sem melhorias abertas do kit: isola a task e continua a fila.
+    if (!parada.temProblemasKit && parada.estourosReprocessos?.length && !listarMelhorias({ projeto: nomeProj }).length) {
+      if (isolarReprocessos(parada)) return true;
+    }
     if (!fnAuto || tentativasAuto >= maxAuto) return false;
     if (checar && !verificado) { checar(escolhida); verificado = true; }
     tentativasAuto++;
@@ -320,6 +353,8 @@ export function rodarFila(cfg, { ia = '', alvo = '', modelo = '', limite = 20, m
       log(`[autocorreção] ${r.motivo || 'Disjuntor liberado.'} Retomando a fila.`);
       return true;
     }
+    const restante = disjuntor(cfg);
+    if (restante && isolarReprocessos(restante)) return true;
     if (r?.aguardaAprovacao) autocorrecaoPronta = true;
     interrompidoPorDisjuntor = r?.aguardaAprovacao ? `Fila parada: ${r.motivo}` : `${parada.texto}\nAutocorreção não resolveu: ${r?.motivo || 'disjuntor continuou ativo'}`;
     log(interrompidoPorDisjuntor);

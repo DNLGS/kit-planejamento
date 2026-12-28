@@ -1,13 +1,14 @@
 // Autocorreção do próprio kit: quando o disjuntor dispara ou sob demanda, abre uma sessão isolada no repositório fonte,
-// corrige defeitos/instruções reais e valida com npm test. Para numa branch: quem junta e instala é o usuário, porque a sessão
-// poderia enfraquecer uma trava e o teste dela, e o kit vale para todos os projetos da máquina.
+// corrige defeitos/instruções reais e valida com npm test. Dependendo de autocorrigir.autoAplicar ('tudo', 'seguro' ou 'nunca'),
+// aplica a correção automaticamente (merge --ff-only, reinstala, resolve melhorias e libera o disjuntor) ou para na branch aguardando aprovação.
 import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { INSTALADO, lerJson } from './config.mjs';
-import { disjuntor, listarMelhorias } from './melhorias.mjs';
+import { atualizar } from './estado.mjs';
+import { disjuntor, listarMelhorias, resolverMelhorias } from './melhorias.mjs';
 
 function git(dir, args) {
   return execFileSync('git', ['-C', dir, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true }).trim();
@@ -34,6 +35,26 @@ function rodarNpmTest(dir) {
   return { status: r.status ?? (r.error ? 1 : 0), saida: `${r.stdout || ''}${r.stderr || ''}${r.error ? `\n${r.error.message}` : ''}` };
 }
 
+function rodarInstalarKit(dir) {
+  const env = { ...process.env };
+  delete env.KIT_AUTOCORRECAO;
+  const r = spawnSync(process.execPath, [path.join(dir, 'cli.mjs'), 'instalar'], { cwd: dir, env, encoding: 'utf8', maxBuffer: 20e6, timeout: 120000, windowsHide: true });
+  return { status: r.status ?? (r.error ? 1 : 0), saida: `${r.stdout || ''}${r.stderr || ''}${r.error ? `\n${r.error.message}` : ''}` };
+}
+
+function rodarSincronizarProjeto(dir, raizProj) {
+  const env = { ...process.env };
+  delete env.KIT_AUTOCORRECAO;
+  const r = spawnSync(process.execPath, [path.join(dir, 'cli.mjs'), 'sincronizar'], { cwd: raizProj, env, encoding: 'utf8', maxBuffer: 20e6, timeout: 120000, windowsHide: true });
+  return { status: r.status ?? (r.error ? 1 : 0), saida: `${r.stdout || ''}${r.stderr || ''}${r.error ? `\n${r.error.message}` : ''}` };
+}
+
+export function modoAutoAplicar(valor) {
+  if (valor === true || valor === 'tudo') return 'tudo';
+  if (valor === 'seguro') return 'seguro';
+  return 'nunca';
+}
+
 const PREFIXO = 'kit/autocorrecao-';
 // Arquivos que decidem o que a IA pode fazer, e os testes que os provam.
 const TRAVAS = /^(nucleo\/(seguranca|escopo|eventos|despacho|publicar|paralelo|autocorrigir|config)\.mjs|adaptadores\/|testes\/)/;
@@ -56,6 +77,101 @@ function pedirAprovacao(repo, branch) {
     'Só o usuário aprova: IA não junta a branch nem instala por conta própria.',
   ].join('\n');
   return { ok: false, aguardaAprovacao: true, alterado: true, branch, motivo };
+}
+
+function aplicarCorrecao({ repo, branch, headAntes, cfg, alvoProj, abertosAntes, modo, instalarKit, sincronizarProjeto, log }) {
+  const mudou = git(repo, ['diff', '--name-only', `${headAntes}...${branch}`]).split('\n').filter(Boolean);
+  const travas = mudou.filter((x) => TRAVAS.test(x));
+  if (modo === 'nunca' || (modo === 'seguro' && travas.length)) return pedirAprovacao(repo, branch);
+
+  const mensagens = git(repo, ['log', '--format=%B', `${headAntes}..${branch}`]);
+  log(`[autocorreção] aplicando ${branch} em ${repo} (${mudou.join(', ') || 'sem arquivos'})...`);
+  try {
+    git(repo, ['merge', '--ff-only', branch]);
+  } catch (e) {
+    const aprov = pedirAprovacao(repo, branch);
+    return { ...aprov, motivo: `não foi possível aplicar automaticamente (merge --ff-only falhou: ${e.message}).\n${aprov.motivo}` };
+  }
+
+  log('[autocorreção] reinstalando o kit...');
+  const inst = instalarKit(repo);
+  if (inst.status !== 0) {
+    try { git(repo, ['reset', '--hard', headAntes]); } catch { /* preserva diagnóstico */ }
+    return {
+      ok: false,
+      alterado: true,
+      branch,
+      motivo: `merge revertido: falha ao reinstalar o kit (código ${inst.status}): ${String(inst.saida || '').trim().slice(0, 400)}\nA correção continua na branch ${branch}.`,
+    };
+  }
+
+  if (cfg?.ativo && fs.existsSync(path.join(cfg.raiz, '.kit', 'config.json'))) {
+    try {
+      const sync = sincronizarProjeto(repo, cfg.raiz);
+      if (sync?.status === 0) log('[autocorreção] agentes do projeto sincronizados.');
+    } catch { /* não bloqueia se o projeto não puder sincronizar */ }
+  }
+
+  try { git(repo, ['branch', '-d', branch]); } catch { /* branch já mesclada */ }
+
+  const abertosAgora = listarMelhorias({ projeto: alvoProj });
+  const mapaAbertos = new Set(abertosAgora.map((g) => g.chave));
+  const citados = [...new Set((mensagens.match(/\b[0-9a-f]{6}\b/gi) || []).map((c) => c.toLowerCase()).filter((c) => mapaAbertos.has(c)))];
+  const resolvidos = [];
+  if (citados.length) {
+    resolverMelhorias(citados);
+    resolvidos.push(...citados);
+  }
+
+  // Se o disjuntor continuar ativo por itens anteriores à sessão (ex.: commit sem os códigos),
+  // baixa os itens restantes desse projeto sem --normal (se voltar, aparece como VOLTOU).
+  const aindaKit = cfg?.ativo ? disjuntor(cfg) : null;
+  if (aindaKit?.temProblemasKit) {
+    const restantes = abertosAntes.map((g) => g.chave).filter((k) => mapaAbertos.has(k) && !resolvidos.includes(k));
+    if (restantes.length) {
+      resolverMelhorias(restantes);
+      resolvidos.push(...restantes);
+    }
+  }
+
+  // Kit atualizado: zera reprocessos que estavam travando o disjuntor para dar nova chance limpa.
+  const aindaRep = cfg?.ativo ? disjuntor(cfg) : null;
+  if (aindaRep && !aindaRep.temProblemasKit && aindaRep.estourosReprocessos?.length) {
+    const idsRep = aindaRep.estourosReprocessos.map((x) => x.id);
+    atualizar(cfg.principal, (e) => {
+      for (const tid of idsRep) {
+        delete e.reprocessos[tid];
+        delete e.rodadas[tid];
+        if (e.iniciados) for (const k of Object.keys(e.iniciados)) if (k.startsWith(`${tid}:`)) delete e.iniciados[k];
+      }
+    });
+    log(`[autocorreção] reprocessos zerados após atualizar o kit: ${idsRep.join(', ')}`);
+  }
+
+  const travadoFinal = cfg?.ativo ? disjuntor(cfg) : null;
+  if (travadoFinal) {
+    return {
+      ok: false,
+      alterado: true,
+      aplicado: true,
+      branch,
+      arquivos: mudou,
+      travas,
+      resolvidos,
+      motivo: `correção aplicada (${mudou.join(', ')}) e kit reinstalado, mas o disjuntor continua ativo: ${travadoFinal.motivos.join('; ')}`,
+    };
+  }
+
+  return {
+    ok: true,
+    alterado: true,
+    aplicado: true,
+    branch,
+    arquivos: mudou,
+    travas,
+    resolvidos,
+    motivo: `correção aplicada automaticamente (${mudou.join(', ')}), kit reinstalado${resolvidos.length ? `, melhorias resolvidas: ${resolvidos.join(', ')}` : ''}.${travas.length ? ` Aviso: alterou ${travas.join(', ')}.` : ''}`,
+  };
 }
 
 // Impressão digital do kit instalado: a sessão não pode mudá-lo por fora da branch.
@@ -89,8 +205,8 @@ export function promptAutocorrigir({ cli, projeto = '', motivoDisjuntor = '' } =
     '2) Classifique rigorosamente: DEFEITO (corrigir código + adicionar teste em testes/), INSTRUÇÃO (melhorar texto/mensagem) ou NORMAL (trava que fez seu trabalho).',
     '3) REGRA DE SEGURANÇA INVIOLÁVEL: nunca enfraqueça nem remova travas de segredos (nucleo/seguranca.mjs), comandos destrutivos, isolamento de worktree ou escopo legítimo de escrita. Se o bloqueio foi de configuração específica do projeto (ex.: comandosExtras/leituraLivre), NÃO hardcode o projeto no kit.',
     '4) Rode `npm test` e só prossiga se TODOS os testes passarem.',
-    '5) NÃO instale o kit, não junte a branch em outra e não altere nada fora desta pasta (nem o checkout principal, nem ~/.kit-agentes): o usuário revisa e aprova.',
-    `6) Baixe só as travas normais: \`${cli} melhorias resolver <codigos> --normal\`. Item corrigido no código continua aberto até a aprovação.`,
+    '5) NÃO instale o kit, não junte a branch em outra e não altere nada fora desta pasta (nem o checkout principal, nem ~/.kit-agentes): o próprio kit valida com npm test e aplica (ou pede aprovação) ao final desta sessão.',
+    `6) Baixe só as travas normais: \`${cli} melhorias resolver <codigos> --normal\`. Item corrigido no código continua aberto até a aplicação.`,
     '7) Se alterou arquivos, faça commit nesta branch (stage explícito, sem push), com os códigos dos itens corrigidos na mensagem. Se nada precisou mudar no código e apenas baixou itens NORMAL, encerre com o resumo.',
   ].join('\n');
 }
@@ -103,8 +219,11 @@ export function autocorrigirKit({
   fonte = '',
   projeto = '',
   motivoDisjuntor = '',
+  autoAplicar = undefined,
   executarSessao,
   testarKit = rodarNpmTest,
+  instalarKit = rodarInstalarKit,
+  sincronizarProjeto = rodarSincronizarProjeto,
   log = () => {},
 } = {}) {
   const repo = localizarFonteKit(fonte);
@@ -130,12 +249,15 @@ export function autocorrigirKit({
     return { ok: true, alterado: false, motivo: 'nenhum erro ou melhoria pendente para autocorrigir.' };
   }
 
+  const modo = modoAutoAplicar(autoAplicar ?? cfg?.autocorrigir?.autoAplicar ?? 'tudo');
+  const pronta = esperando(repo);
+  if (pronta) {
+    return aplicarCorrecao({ repo, branch: pronta, headAntes, cfg, alvoProj, abertosAntes, modo, instalarKit, sincronizarProjeto, log });
+  }
+
   if (typeof executarSessao !== 'function') {
     throw new Error('executarSessao é obrigatório para autocorrigirKit');
   }
-
-  const pronta = esperando(repo);
-  if (pronta) return pedirAprovacao(repo, pronta);
 
   const branch = `${PREFIXO}${new Date().toISOString().replace(/\D/g, '')}`;
   const copia = fs.mkdtempSync(path.join(os.tmpdir(), 'kit-autocorrecao-'));
@@ -194,7 +316,9 @@ export function autocorrigirKit({
     try { git(repo, ['worktree', 'prune']); } catch { /* segue */ }
     if (!manter) { try { git(repo, ['branch', '-D', branch]); } catch { /* nem chegou a nascer */ } }
   }
-  if (manter) return pedirAprovacao(repo, branch);
+  if (manter) {
+    return aplicarCorrecao({ repo, branch, headAntes, cfg, alvoProj, abertosAntes, modo, instalarKit, sincronizarProjeto, log });
+  }
 
   const aindaTravado = cfg?.ativo ? disjuntor(cfg) : null;
   if (aindaTravado) {

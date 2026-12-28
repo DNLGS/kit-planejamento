@@ -61,11 +61,13 @@ export const PADRAO = {
   },
   // minutosPorSessao: cada sessão do rodar e da autocorreção é encerrada ao passar disso (0 = sem limite).
   limites: { linhasPorLeitura: 300, linhasPorTask: 1500, linhasLeitor: 6000, pacote: 8000, rodadas: 3, paralelo: 4, fila: 10, minutosPorSessao: 180, minutosTotaisRodar: 0, custoMaximoRodar: 0 },
-  // Interrompe a execução quando o kit acumula erros, bloqueios repetidos, atritos ou reprocessos: pede para corrigir o kit antes de continuar.
-  // Bloqueio só entra em atritos se já foi dado como corrigido e voltou; bloqueiosRepetidos vale para o mesmo motivo nas últimas 2 horas.
-  disjuntor: { ativo: true, erros: 2, bloqueiosRepetidos: 8, atritos: 15, reprocessos: 8 },
-  // Quando o disjuntor dispara, tenta corrigir o próprio kit numa branch do repositório fonte (se git limpo e npm test verde) e espera a aprovação do usuário.
-  autocorrigir: { ativo: true, maxTentativas: 1 },
+  // Interrompe a execução quando o kit acumula erros, bloqueios repetidos, atritos ou reprocessos.
+  // Bloqueio só entra em atritos se já foi dado como corrigido e voltou; sugestão não dispara o disjuntor;
+  // erros e atritos contam nas últimas 24 h (e após a última instalação); bloqueiosRepetidos vale nas últimas 2 h.
+  disjuntor: { ativo: true, erros: 3, bloqueiosRepetidos: 10, atritos: 20, reprocessos: 12 },
+  // Quando o disjuntor dispara, tenta corrigir o próprio kit numa branch do repositório fonte (se git limpo e npm test verde).
+  // autoAplicar: 'tudo' (faz merge, instala, resolve melhorias e retoma a fila) | 'seguro' (só se não mexer em travas/testes) | 'nunca' (para na branch esperando aprovação).
+  autocorrigir: { ativo: true, maxTentativas: 1, autoAplicar: 'tudo' },
   // Segredos: bloqueados para o orquestrador no Claude e Antigravity; no OpenCode ficam a critério do usuário. Subagente nunca lê segredo.
   segredos: { claude: true, opencode: false, antigravity: true },
   // vault vazio = o único que o Obsidian conhece nesta máquina. fallbackLocal: true usa ~/.kit-agentes/conhecimento sem exigir Obsidian.
