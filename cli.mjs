@@ -22,7 +22,8 @@ import { atualizar, garantirPasta } from './nucleo/estado.mjs';
 import { depoisDeEditar, regrasDoLocal } from './nucleo/eventos.mjs';
 import { LINGUAGENS, montarGuiaLinguagem, normalizarLinguagem } from './nucleo/guia-linguagem.mjs';
 import { limpar } from './nucleo/limpar.mjs';
-import { ajustarLocal, ambienteDoOllama, definirModeloLocal, executarLocal, ligarOllama, modeloDoPapel, modelosAusentes, montarPedidoLocal, statusLocal, statusOllama, usaLocal } from './nucleo/local.mjs';
+import { ajustarLocal, ambienteDoOllama, definirModeloLocal, destinosAtivos, executarLocal, ligarOllama, modeloDoPapel, modelosAusentes, montarPedidoLocal, statusLocal, statusOllama, usaLocal } from './nucleo/local.mjs';
+import { resolverDestinoLocal, statusOpenAI } from './nucleo/provedor-local.mjs';
 import { CASOS_BENCHMARK, formatarBenchmark, rodarBenchmark } from './nucleo/benchmark.mjs';
 import { cheia, listarMelhorias, registrar, resolverMelhorias } from './nucleo/melhorias.mjs';
 import { ativarConhecimentoLocal, definirVault, gravarNota, listarNotas, pastas, semFrente, vault } from './nucleo/obsidian.mjs';
@@ -34,7 +35,7 @@ import { acharTask, impeditivos, listarTasks, prontas, validar } from './nucleo/
 import { rodarSuite } from './nucleo/testes.mjs';
 
 const [cmd = 'ajuda', ...resto] = process.argv.slice(2);
-const COM_VALOR = new Set(['--forcar', '--ia', '--modelo', '--modelos', '--limite', '--minutos', '--minutos-total', '--custo-max', '--fonte', '--projeto', '--task', '--pasta', '--ler', '--fallback', '--max-passos', '--porta', '--tentativas', '--rodadas', '--casos', '--opcoes', '--salvar', '--contexto']);
+const COM_VALOR = new Set(['--forcar', '--ia', '--modelo', '--modelos', '--limite', '--minutos', '--minutos-total', '--custo-max', '--fonte', '--projeto', '--task', '--pasta', '--ler', '--fallback', '--max-passos', '--porta', '--tentativas', '--rodadas', '--casos', '--opcoes', '--salvar', '--contexto', '--chave-env']);
 const OPCOES = {
   concluir: ['--forcar'],
   desfazer: ['--sem-git', '--simular'],
@@ -48,7 +49,7 @@ const OPCOES = {
   autocorrigir: ['--ia', '--modelo', '--projeto', '--fonte'],
   local: ['--task', '--pasta', '--ler', '--modelo', '--modelos', '--fallback', '--pensar', '--sem-pensar', '--sem-fallback', '--com-fallback', '--tentativas', '--max-passos', '--no-projeto', '--rodadas', '--casos', '--opcoes', '--salvar', '--listar', '--contexto'],
   painel: ['--porta', '--abrir'],
-  configurar: ['--maquina'],
+  configurar: ['--maquina', '--chave-env', '--contexto', '--sem-partes', '--com-partes'],
   sincronizar: ['--simular'],
   migrar: ['--simular'],
   instalar: ['--remover', '--ia', '--simular'],
@@ -383,6 +384,15 @@ const COMANDOS = {
       dizer(`Local: ${c.local?.ativo ? 'ativo' : 'desativado'} · Provedor: ${prov} · ${st.online ? `online (${st.url})` : `offline (${st.erro})`}`);
       dizer(`Modelo principal: ${c.local?.modelo || '-'} · Fallback: ${c.local?.fallback || '-'} · Contexto: ${c.local?.contexto || 16384} · Pensar: ${Array.isArray(c.local?.pensar) ? c.local.pensar.join(', ') || 'não' : c.local?.pensar ? 'sim' : 'não'}`);
       dizer(`Papéis locais: ${(c.local?.papeis || []).join(', ') || 'nenhum'}`);
+      const provs = Object.entries(c.local?.provedores || {});
+      if (provs.length) {
+        dizer('Provedores extras:');
+        for (const [nome, p] of provs) {
+          const chaveOk = !p.apiKeyEnv || Boolean(process.env[p.apiKeyEnv]);
+          const roteados = (c.local?.papeis || []).filter((papel) => resolverDestinoLocal(c.local, modeloDoPapel(c.local, papel)).nomeProvedor === nome);
+          dizer(`- ${nome}: ${p.url || '-'} (${p.provedor || 'openai'}${p.apiKeyEnv ? ` · ${p.apiKeyEnv} ${chaveOk ? 'OK' : 'AUSENTE'}` : ''}${p.porPartes === false ? ' · sem porPartes' : ''})${roteados.length ? ` → ${roteados.join(', ')}` : ''}`);
+        }
+      }
       if (st.modelos.length) {
         dizer(`Modelos instalados:\n${st.modelos.map((m) => `- ${m.nome}${m.tamanhoGb ? ` (${m.tamanhoGb} GB)` : ''}${m.quantizacao ? ` · ${m.quantizacao}` : ''}`).join('\n')}`);
       }
@@ -515,23 +525,60 @@ const COMANDOS = {
     }
   },
 
-  // Nuvem e Ollama, no projeto ou (--maquina) em todos. Só a chave pedida é gravada.
+  // Nuvem, Ollama e provedores OpenAI-compatible por papel, no projeto ou (--maquina) em todos. Só a chave pedida é gravada.
   async configurar() {
-    const [ia, papel, valor] = args;
+    const [ia, papel, valor, extraValor] = args;
     const maquina = op('maquina') || (!ia && !lerConfig(process.cwd()).ativo);
     const c = maquina ? lerPadrao() : projeto();
     if (ia) {
-      if (!(ia === 'local' || (IAS[ia] && PAPEIS.includes(papel))) || !papel || !valor) throw new Error(`use: configurar [--maquina] <${Object.keys(IAS).join('|')}> <${PAPEIS.join('|')}> <modelo#esforço ou ->, ou configurar [--maquina] local <ativo|modelo|fallback|papel> <valor>`);
+      const ehProvedor = ia === 'local' && papel === 'provedor';
+      if (!(ehProvedor ? (valor && extraValor) : ((ia === 'local' || (IAS[ia] && PAPEIS.includes(papel))) && papel && valor))) {
+        throw new Error(`use: configurar [--maquina] <${Object.keys(IAS).join('|')}> <${PAPEIS.join('|')}> <modelo#esforço ou ->, ou configurar [--maquina] local <ativo|modelo|fallback|papel> <valor>, ou configurar [--maquina] local provedor <nome> <url|-> [--chave-env VAR] [--contexto N] [--sem-partes]`);
+      }
       const arquivo = maquina ? path.join(INSTALADO(), 'padrao.json') : path.join(c.raiz, '.kit', 'config.json');
       const lido = lerJson(arquivo);
       if (lido.erro || (!lido.valor && !maquina)) throw new Error(lido.erro || 'projeto com config antiga: rode migrar antes');
       const bruto = lido.valor || {};
-      if (ia === 'local') {
+      if (ehProvedor) {
+        if (!/^[a-z][a-z0-9_-]*$/i.test(valor)) throw new Error(`nome de provedor inválido: "${valor}" (use letras, números, - ou _)`);
+        const local = (bruto.local ||= {});
+        const provs = (local.provedores ||= {});
+        if (extraValor === '-') {
+          delete provs[valor];
+          if (!Object.keys(provs).length) delete local.provedores;
+        } else {
+          if (!/^https?:\/\//i.test(extraValor)) throw new Error('informe a URL completa do provedor (ex.: https://api.deepseek.com)');
+          const atual = provs[valor] || {};
+          const ctxN = valorDe('contexto') ? Number(valorDe('contexto')) : atual.contexto;
+          provs[valor] = {
+            ...atual,
+            provedor: 'openai',
+            url: extraValor.replace(/\/+$/, ''),
+            ...(valorDe('chave-env') ? { apiKeyEnv: valorDe('chave-env') } : {}),
+            ...(ctxN ? { contexto: ctxN } : {}),
+            ...(op('sem-partes') ? { porPartes: false } : op('com-partes') ? { porPartes: true } : {}),
+          };
+          if (provs[valor].apiKeyEnv && !process.env[provs[valor].apiKeyEnv]) {
+            dizer(`AVISO: variável de ambiente ${provs[valor].apiKeyEnv} ainda não está definida nesta sessão`);
+          }
+        }
+      } else if (ia === 'local') {
         ajustarLocal(bruto, c.local, papel, valor);
         if (papel !== 'ativo' && !['-', 'nuvem'].includes(valor)) {
-          const st = await statusOllama(c.local.url, { timeoutMs: 2500 });
-          if (!st.online) dizer('AVISO: Ollama fora do ar, não deu para conferir se o modelo está instalado');
-          else if (modelosAusentes({ local: { modelo: valor } }, st).length) throw new Error(`modelo "${valor}" não está instalado no Ollama. Instalados: ${st.modelos.map((m) => m.nome).join(', ') || 'nenhum'}. Para baixar: ollama pull ${valor}`);
+          const localEfetivo = { ...c.local, ...(bruto.local || {}), provedores: { ...(c.local?.provedores || {}), ...(bruto.local?.provedores || {}) } };
+          const dest = resolverDestinoLocal(localEfetivo, valor);
+          if (dest.provedor === 'openai') {
+            if (dest.apiKeyEnv && !process.env[dest.apiKeyEnv]) {
+              dizer(`AVISO: variável ${dest.apiKeyEnv} não está definida; defina antes de executar`);
+            } else {
+              const st = await statusOpenAI(dest.url, { timeoutMs: 3000, localCfg: dest });
+              if (!st.online) dizer(`AVISO: provedor ${dest.nomeProvedor || 'openai'} (${dest.url}) não respondeu: ${st.erro}`);
+            }
+          } else {
+            const st = await statusOllama(dest.url, { timeoutMs: 2500 });
+            if (!st.online) dizer('AVISO: Ollama fora do ar, não deu para conferir se o modelo está instalado');
+            else if (modelosAusentes({ local: { modelo: dest.modelo } }, st).length) throw new Error(`modelo "${valor}" não está instalado no Ollama. Instalados: ${st.modelos.map((m) => m.nome).join(', ') || 'nenhum'}. Para baixar: ollama pull ${valor}`);
+          }
         }
       } else {
         const alvo = ((bruto.ias ||= {})[ia] ||= {});
@@ -647,8 +694,19 @@ const COMANDOS = {
     }
     const c = lerConfig(process.cwd());
     if (c.local?.ativo) {
-      const st = await statusLocal(c, { timeoutMs: 2500 });
-      ver(st.online, `Servidor local ${c.local.provedor || 'ollama'} (${st.url})${st.online ? `: ${st.modelos.length} modelo(s), principal ${c.local.modelo}` : `: ${st.erro}`}`, 'inicie o servidor local');
+      for (const d of destinosAtivos(c)) {
+        if (d.provedor === 'openai') {
+          const chaveOk = !d.apiKeyEnv || Boolean(process.env[d.apiKeyEnv]);
+          ver(chaveOk, `Provedor ${d.nomeProvedor || 'openai'} (${d.url}): variável ${d.apiKeyEnv || 'sem chave'}`, `defina ${d.apiKeyEnv}`);
+          if (chaveOk) {
+            const st = await statusOpenAI(d.url, { timeoutMs: 2500, localCfg: d });
+            ver(st.online, `Provedor ${d.nomeProvedor || 'openai'} (${d.url})${st.online ? `: online (${d.papeis.join(', ')})` : `: ${st.erro}`}`, 'verifique a URL/rede');
+          }
+        } else {
+          const st = await statusOllama(d.url, { timeoutMs: 2500 });
+          ver(st.online, `Ollama local (${st.url})${st.online ? `: ${st.modelos.length} modelo(s), papéis ${d.papeis.join(', ')}` : `: ${st.erro}`}`, 'inicie o Ollama');
+        }
+      }
     }
     const v = vault(c);
     if (v.ausente) dizer(`--    ${v.erro}`);
@@ -724,7 +782,7 @@ const AJUDA_CMD = {
   local: 'uso: local status | local ligar | local regras | local guia [arquivo|linguagem] | local modelo <m> [--fallback <m2>] [--no-projeto] | local benchmark [--listar] [--modelos m1,m2] [--rodadas N] [--casos id1,id2] [--tentativas N] [--com-fallback] [--pensar|--sem-pensar] [--opcoes \'{...}\'] [--salvar arq.json] | local <agente> [--task T-012] [--pasta <dir>] [--ler "<arqs>"] [--modelo <m>] [--pensar|--sem-pensar] [--tentativas N] [--sem-fallback] "<instrução>"',
   painel: 'uso: painel [--porta 4789] [--abrir]',
   modelos: 'uso: modelos [filtro]',
-  configurar: 'uso: configurar [--maquina] [<ia> <papel> <modelo#esforço|->] | configurar [--maquina] local ativo <sim|nao> | local modelo|fallback <m|-> | local <papel> <m|-|nuvem>',
+  configurar: 'uso: configurar [--maquina] [<ia> <papel> <modelo#esforço|->] | configurar [--maquina] local ativo <sim|nao> | local modelo|fallback <m|-> | local provedor <nome> <url|-> [--chave-env VAR] [--contexto N] [--sem-partes] | local <papel> <m|-|nuvem>',
   especialidade: 'uso: especialidade <area> "<quando usar>"',
   sincronizar: 'uso: sincronizar [--simular]',
   iniciar: 'uso: iniciar [docsDir]',

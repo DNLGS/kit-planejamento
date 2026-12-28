@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
@@ -6,7 +7,9 @@ import path from 'node:path';
 import test from 'node:test';
 import { comandoBuild } from '../nucleo/build.mjs';
 import { lerConfig } from '../nucleo/config.mjs';
-import { executarLocal, ligarOllama, montarPedidoLocal, statusLocal } from '../nucleo/local.mjs';
+import { custos, estimarCustoUsd } from '../nucleo/custo.mjs';
+import { executarLocal, ligarOllama, modelosAusentes, montarPedidoLocal, statusLocal } from '../nucleo/local.mjs';
+import { resolverDestinoLocal } from '../nucleo/provedor-local.mjs';
 import { projeto } from './apoio.mjs';
 
 test('provedor openai: status, ligar, tool calls, streaming SSE e contagem de tokens', async (t) => {
@@ -96,4 +99,117 @@ test('build: detecta automaticamente Go, Rust, Maven e Gradle', (t) => {
   assert.equal(comandoBuild({ raiz: criarPasta({ 'Cargo.toml': '[package]\nname="x"\n' }), comandos: {} })?.comando, 'cargo build');
   assert.equal(comandoBuild({ raiz: criarPasta({ 'pom.xml': '<project/>' }), comandos: {} })?.comando, 'mvn -q -DskipTests compile');
   assert.match(comandoBuild({ raiz: criarPasta({ 'build.gradle': '' }), comandos: {} })?.comando || '', /gradle.*compileJava/);
+});
+
+test('multi-provedor por papel: leitor vai para Ollama e programador vai para DeepSeek/OpenAI sem porPartes e com custo USD', async (t) => {
+  const chamadasOllama = [];
+  const chamadasDeepseek = [];
+
+  const srvOllama = http.createServer(async (req, res) => {
+    if (req.method === 'GET' && req.url === '/api/tags') {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      return res.end(JSON.stringify({ models: [{ name: 'qwen3.5:9b' }] }));
+    }
+    if (req.method === 'GET' && req.url === '/api/ps') {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      return res.end(JSON.stringify({ models: [] }));
+    }
+    const partes = [];
+    for await (const c of req) partes.push(c);
+    chamadasOllama.push(JSON.parse(Buffer.concat(partes).toString('utf8')));
+    res.writeHead(200, { 'content-type': 'application/json' });
+    res.end(JSON.stringify({ message: { role: 'assistant', content: 'ACHADO: src/cte.mjs:1' }, done: true, prompt_eval_count: 50, eval_count: 10 }));
+  });
+
+  const srvDeepseek = http.createServer(async (req, res) => {
+    if (req.method === 'GET' && req.url === '/v1/models') {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      return res.end(JSON.stringify({ data: [{ id: 'deepseek-flash' }] }));
+    }
+    const partes = [];
+    for await (const c of req) partes.push(c);
+    chamadasDeepseek.push({ auth: req.headers.authorization || '', body: JSON.parse(Buffer.concat(partes).toString('utf8')) });
+    res.writeHead(200, { 'content-type': 'application/json' });
+    res.end(JSON.stringify({
+      choices: [{ finish_reason: 'stop', message: { role: 'assistant', content: 'FEITO: ok' } }],
+      usage: { prompt_tokens: 1000, completion_tokens: 200 },
+    }));
+  });
+
+  await new Promise((ok) => srvOllama.listen(0, '127.0.0.1', ok));
+  await new Promise((ok) => srvDeepseek.listen(0, '127.0.0.1', ok));
+  t.after(() => new Promise((ok) => srvOllama.close(() => srvDeepseek.close(ok))));
+
+  process.env.KIT_TEST_DS_KEY = 'ds-secret-123';
+  t.after(() => { delete process.env.KIT_TEST_DS_KEY; });
+
+  const local = {
+    ativo: true,
+    url: `http://127.0.0.1:${srvOllama.address().port}`,
+    modelo: 'qwen3.5:9b',
+    leitorPorMapa: false,
+    papeis: ['ler', 'programar'],
+    provedores: {
+      deepseek: {
+        provedor: 'openai',
+        url: `http://127.0.0.1:${srvDeepseek.address().port}`,
+        apiKeyEnv: 'KIT_TEST_DS_KEY',
+        contexto: 65536,
+        porPartes: false,
+      },
+    },
+    modelosPorPapel: {
+      programar: 'deepseek/deepseek-flash',
+    },
+  };
+
+  // Tag do Ollama com "/" (ex.: hf.co/...) não é confundida com provedor nomeado.
+  assert.equal(resolverDestinoLocal(local, 'hf.co/unsloth/Qwen3.5:Q4').provedor, 'ollama');
+  const destDs = resolverDestinoLocal(local, 'deepseek/deepseek-flash');
+  assert.equal(destDs.provedor, 'openai');
+  assert.equal(destDs.modelo, 'deepseek-flash');
+  assert.equal(destDs.porPartes, false);
+  assert.equal(destDs.contexto, 65536);
+
+  // modelosAusentes não cobra deepseek/deepseek-flash do Ollama.
+  assert.deepEqual(modelosAusentes({ local }, { modelos: [{ nome: 'qwen3.5:9b' }] }), []);
+
+  const p = projeto({ config: { local } });
+  t.after(p.fim);
+  const cfg = lerConfig(p.raiz);
+
+  // ligarOllama valida ambos os destinos (DeepSeek + Ollama).
+  const lig = await ligarOllama(cfg);
+  assert.equal(lig.ok, true, lig.texto);
+  assert.match(lig.texto, /Provedor deepseek no ar/);
+  assert.match(lig.texto, /Ollama no ar/);
+
+  // Sem API key definida, ligarOllama falha avisando a variável.
+  delete process.env.KIT_TEST_DS_KEY;
+  const semChave = await ligarOllama(cfg);
+  assert.equal(semChave.ok, false);
+  assert.match(semChave.texto, /KIT_TEST_DS_KEY/);
+  process.env.KIT_TEST_DS_KEY = 'ds-secret-123';
+
+  // Leitor vai para o Ollama; programador vai para o DeepSeek.
+  await executarLocal({ cfg, agente: 'leitor', pedido: montarPedidoLocal({ ler: 'src/cte.mjs', instrucao: 'Veja cte' }) });
+  await executarLocal({ cfg, agente: 'programador', pedido: montarPedidoLocal({ task: 'T-012', instrucao: 'Implemente' }) });
+  assert.equal(chamadasOllama.length, 1);
+  assert.equal(chamadasOllama[0].model, 'qwen3.5:9b');
+  assert.equal(chamadasDeepseek.length, 1);
+  assert.equal(chamadasDeepseek[0].body.model, 'deepseek-flash');
+  assert.equal(chamadasDeepseek[0].auth, 'Bearer ds-secret-123');
+
+  // Preço de deepseek-flash na tabela de custos.
+  assert.ok(estimarCustoUsd('deepseek-flash', { entrada: 100000, saida: 20000 }, 'deepseek') > 0.03);
+  assert.equal(typeof custos({ projeto: path.basename(cfg.principal) }).total.vezes, 'number');
+
+  // CLI configurar local provedor grava e remove sem erro.
+  const cli = path.resolve('cli.mjs');
+  const out = execFileSync(process.execPath, [cli, 'configurar', 'local', 'provedor', 'ds2', 'https://api.deepseek.com', '--chave-env', 'DEEPSEEK_API_KEY', '--contexto', '65536', '--sem-partes'], { cwd: p.raiz, encoding: 'utf8', windowsHide: true });
+  assert.match(out, /PROJETO/);
+  const cfgSalvo = JSON.parse(fs.readFileSync(path.join(p.raiz, '.kit/config.json'), 'utf8'));
+  assert.equal(cfgSalvo.local.provedores.ds2.url, 'https://api.deepseek.com');
+  assert.equal(cfgSalvo.local.provedores.ds2.apiKeyEnv, 'DEEPSEEK_API_KEY');
+  assert.equal(cfgSalvo.local.provedores.ds2.porPartes, false);
 });

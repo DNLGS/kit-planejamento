@@ -26,6 +26,8 @@ export const PADRAO = {
     url: 'http://127.0.0.1:11434',
     // Nome de variável de ambiente com a chave Bearer (opcional, só para provedor openai; nunca grave segredo aqui).
     apiKeyEnv: '',
+    // Provedores extras nomeados por papel (ex.: { deepseek: { provedor: 'openai', url: 'https://api.deepseek.com', apiKeyEnv: 'DEEPSEEK_API_KEY', porPartes: false } }).
+    provedores: {},
     // Medido em 5 tasks de programação, 2 voltas, placa de 8 GB: qwen3.5:9b 7 de 10 e ornith-1.5:9b 6 de 10, cada um acertando tasks que o outro errou.
     modelo: 'qwen3.5:9b',
     fallback: 'ornith-1.5:9b',
