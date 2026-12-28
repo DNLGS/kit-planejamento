@@ -1250,7 +1250,7 @@ export async function executarLocal({
     || localCfg.modelosPorPapel?.[papel]
     || localCfg.modelosPorPapel?.[nomeAgente]
     || localCfg.modelo
-    || 'qwen3:8b';
+    || PADRAO.local.modelo;
   const fallback = localCfg.fallback && localCfg.fallback !== modeloAtivo ? localCfg.fallback : '';
 
   const perfil = perfilDe(nomeAgente);
@@ -1295,7 +1295,7 @@ export async function executarLocal({
     url,
     contexto,
     limitePassos,
-    timeoutMs: Number(localCfg.timeoutMs) || 180000,
+    timeoutMs: Number(localCfg.timeoutMs) || PADRAO.local.timeoutMs,
     pensar: typeof pensar === 'boolean' ? pensar : Array.isArray(localCfg.pensar) ? localCfg.pensar.includes(papel) || localCfg.pensar.includes(nomeAgente) : Boolean(localCfg.pensar),
     fallback,
     fetchFn,
