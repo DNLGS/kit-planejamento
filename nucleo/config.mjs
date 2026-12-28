@@ -41,6 +41,8 @@ export const PADRAO = {
     corrigirPeloTeste: true,
     // Leitor: o kit monta a lista de lugares do projeto e o modelo só escolhe e responde. false = o modelo busca sozinho.
     leitorPorMapa: true,
+    // Errou por falta de informação: o kit consulta fontes fixas (MDN, Node, npm, Stack Overflow), guarda no Obsidian e reaproveita. Só a pergunta sai, sem nada do projeto.
+    pesquisarNaInternet: true,
     // Opções extras de amostragem do Ollama (ex.: { repeat_penalty: 1.0, min_p: 0.05, top_p: 0.8 }).
     opcoes: {},
   },

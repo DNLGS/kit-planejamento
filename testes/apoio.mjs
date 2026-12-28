@@ -8,6 +8,8 @@ import { lerConfig, normalizar } from '../nucleo/config.mjs';
 // Casa e vault temporários: teste nunca lê nem grava no Obsidian de verdade.
 const CASA_TESTE = fs.mkdtempSync(path.join(os.tmpdir(), 'kit-casa-'));
 process.env.KIT_CASA = CASA_TESTE;
+// Nem sai para a internet: quem testa a pesquisa passa um fetch de mentira.
+process.env.KIT_SEM_INTERNET = '1';
 // O build deixa a saída no TEMP: aqui ela some junto com a casa.
 process.env.TEMP = process.env.TMP = process.env.TMPDIR = CASA_TESTE;
 process.on('exit', () => fs.rmSync(CASA_TESTE, { recursive: true, force: true }));

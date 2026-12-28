@@ -108,7 +108,9 @@ test('teste reprovado: correção que não diminui as falhas é desfeita e o res
     dizer({ porque: 'x', funcao: 'src/cfop.mjs ano' }), dizer('  return 1999;\n}'), // piora
     dizer('  return String(v);\n}'), // sobrou uma função: não pergunta qual; mesma falha
   ]);
-  assert.equal(r.pedidos.length, 6);
+  // Depois das 6, só a pergunta se falta informação: sem resposta, não pesquisa nem tenta de novo.
+  assert.equal(r.pedidos.length, 7);
+  assert.ok(r.pedidos[6].format.properties.precisa);
   assert.match(r.resposta, /^FALTA: o relato diz FEITO, mas o kit conferiu: `node --test[\s\S]*1 falha\(s\) → 1 falha\(s\), em 2 volta\(s\)/);
   assert.match(codigo(p), /return v;[\s\S]*return 2027;/);
 });

@@ -153,3 +153,18 @@ test('amostragem: zera a penalidade de presença que alguns modelos trazem de f�
   t.after(p.fim);
   assert.equal((await rodar(p, [dizer('FALTA: nada')])).pedidos[0].options.presence_penalty, 0);
 });
+
+test('checar: JS que o Node recusa ao carregar é acusado na hora', op, (t) => {
+  const p = comTs({
+    'src/repetiu.mjs': 'export function f(agora) {\n  const a = agora;\n  const a = 2;\n  return a;\n}\n',
+    'src/lista.mjs': 'export function f(l) {\n  const [_, v, _, u] = l;\n  return v + u;\n}\n',
+    'src/opcional.mjs': 'export function f(x) {\n  x?.uso++;\n}\n',
+    'src/constante.mjs': 'export function f() {\n  const n = 1;\n  n = 2;\n  return n;\n}\n',
+    'src/certo.js': 'function f(a) { return a?.b ?? window.x; }\nfunction f(b) { return b; }\nvar x = 1;\nvar x = 2;\nclass A { m() { return this.nada; } }\nmodule.exports = { f, x, A };\n',
+  });
+  t.after(p.fim);
+  const ver = (f) => checar(p.raiz, path.join(p.raiz, f));
+  assert.equal(ver('src/repetiu.mjs')[0].linha, 2);
+  for (const f of ['repetiu', 'lista', 'opcional', 'constante']) assert.ok(ver(`src/${f}.mjs`).length, f);
+  assert.deepEqual(ver('src/certo.js'), []);
+});

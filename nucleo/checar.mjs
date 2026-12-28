@@ -264,6 +264,9 @@ function pacoteInventado(ts, raiz, abs, nome) {
   }
 }
 
+// Erros que o Node acusa ao carregar e o parser do TypeScript deixa passar: nome declarado duas vezes, "a?.b++", "a?.b = 1" e troca de const.
+const NAO_CARREGA = new Set([2451, 2588, 2777, 2779]);
+
 // JS não tem tipos para conferir, mas modelo pequeno põe "import type" e importa arquivo que inventou: só apareceria ao rodar.
 function checarJs(ts, raiz, abs, sf) {
   const host = {
@@ -271,12 +274,13 @@ function checarJs(ts, raiz, abs, sf) {
     getDefaultLibFileName: () => 'lib.d.ts', writeFile() {}, getCurrentDirectory: () => path.dirname(abs), getCanonicalFileName: (f) => f,
     useCaseSensitiveFileNames: () => true, getNewLine: () => '\n', fileExists: (f) => chave(f) === chave(abs), readFile: () => undefined,
   };
-  const p = ts.createProgram({ rootNames: [abs], options: { allowJs: true, noLib: true, noResolve: true, types: [] }, host });
+  const p = ts.createProgram({ rootNames: [abs], options: { allowJs: true, checkJs: true, noLib: true, noResolve: true, types: [], target: ts.ScriptTarget.Latest }, host });
   // 8002 a 8017: sintaxe que só existe em TypeScript.
   const soTs = p.getSyntacticDiagnostics(sf).filter((d) => d.code >= 8002 && d.code <= 8017).map(deTs(ts, sf, true))
     .map((e) => ({ ...e, texto: `${e.texto.replace(/\.?$/, '.')} Este arquivo é JavaScript: não use sintaxe de TypeScript.` }));
+  const certos = [...soTs, ...p.getSemanticDiagnostics(sf).filter((d) => NAO_CARREGA.has(d.code)).map(deTs(ts, sf, true))];
   // Teste nasce antes do código: o arquivo que ele importa ainda pode não existir.
-  if (ehTeste(relativo(raiz, abs) ?? abs)) return soTs;
+  if (ehTeste(relativo(raiz, abs) ?? abs)) return certos;
   const inventados = [];
   for (const s of sf.statements.filter((x) => (ts.isImportDeclaration(x) || ts.isExportDeclaration(x)) && x.moduleSpecifier)) {
     const nome = s.moduleSpecifier.text;
@@ -285,7 +289,7 @@ function checarJs(ts, raiz, abs, sf) {
     const dica = doProjeto ? 'Esse arquivo não existe no projeto: tire o import ou escreva aqui o que falta.' : 'Esse pacote não existe neste projeto: use só o que está no package.json ou o que o Node já tem.';
     inventados.push({ linha: sf.getLineAndCharacterOfPosition(s.getStart(sf)).line + 1, codigo: 2307, texto: `Cannot find module '${nome}'. ${dica}`, sintaxe: false });
   }
-  return [...soTs, ...inventados];
+  return [...certos, ...inventados];
 }
 
 function checarTs(ts, raiz, abs) {

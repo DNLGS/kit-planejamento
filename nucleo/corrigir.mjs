@@ -146,7 +146,7 @@ const parou = (e) => ` (interrompida: ${e.message.slice(0, 200)})`;
 export async function corrigirPeloTeste({ dir, arquivos, original, baseDe, pedido, perguntar, gravar, testar, log = () => {}, voltas = VOLTAS }) {
   let atual = testar();
   if (atual.passou) return null;
-  if (AMBIENTE.test(semCor(atual.saida))) return { passou: false, resultado: atual, texto: 'CORREÇÃO PELO TESTE: não tentei, a falha é do ambiente ou da trava, não do código' };
+  if (AMBIENTE.test(semCor(atual.saida))) return { passou: false, ambiente: true, resultado: atual, texto: 'CORREÇÃO PELO TESTE: não tentei, a falha é do ambiente ou da trava, não do código' };
   const falhasDe = (r) => (r.passou ? 0 : quantasFalhas(r.saida) ?? Infinity);
   const inicio = falhasDe(atual);
   const mudadas = [];
