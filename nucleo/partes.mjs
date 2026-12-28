@@ -435,6 +435,10 @@ function exportados(ts, sf) {
   return nomes;
 }
 
+// Classe cujo construtor recebe valores e não guarda nenhum: o kit não pede o construtor depois, e os métodos nasceriam sem os campos.
+const construtorVazio = (ts, sf) => sf.statements.filter((s) => ts.isClassDeclaration(s)).find((s) => s.members.some((m) => ts.isConstructorDeclaration(m)
+  && m.body && !m.body.statements.length && m.parameters.length && !m.parameters.some((p) => p.modifiers?.length)))?.name?.text;
+
 // Quando o arquivo cresce, colapsa corpos de funções já escritas sem relação com a atual para não estourar o contexto.
 export function arquivoCompacto(ts, rel, texto, alvo, assunto, max = MAX_ARQUIVO_PROMPT) {
   if (texto.length <= max) return texto;
@@ -462,9 +466,10 @@ export async function escreverPorPartes({ dir, rel, base, pedido, perguntar, gra
   let texto = antes;
   if (!antes?.includes(MARCA)) {
     const esperadas = funcoesPedidas(pedido, { rel, arquivos, novos });
+    let avisouConstrutor = false;
     const r = await tentar(
       null,
-      `${base}\n\nPEDIDO\n${pedido}\n\nESCREVA AGORA só o ESQUELETO de ${rel}: imports, tipos, classe, construtor e a assinatura completa de cada função, com o tipo de retorno. Corpo de toda função: {} vazio. O kit pede o código de cada uma depois.`,
+      `${base}\n\nPEDIDO\n${pedido}\n\nESCREVA AGORA só o ESQUELETO de ${rel}: imports, tipos, classe, construtor e a assinatura completa de cada função, com o tipo de retorno. O construtor vai completo: guarda nos campos o que recebe e cria os que os métodos usam. Corpo de toda outra função: {} vazio. O kit pede o código de cada uma depois.`,
       (codigo) => {
         const sf = abrir(ts(), rel, codigo);
         if (!codigo || sf.parseDiagnostics?.length) return codigo ? problemaDeSintaxe(ts(), sf, codigo, 0) : { erro: 'Resposta vazia.' };
@@ -472,6 +477,11 @@ export async function escreverPorPartes({ dir, rel, base, pedido, perguntar, gra
         const tem = exportados(ts(), sf);
         const semExport = contrato.filter((n) => !tem.has(n));
         if (semExport.length) return { erro: `Falta exportar no esqueleto o que o CONTRATO pede: ${semExport.join(', ')}.` };
+        const semCampos = !avisouConstrutor && construtorVazio(ts(), sf);
+        if (semCampos) {
+          avisouConstrutor = true;
+          return { erro: `O construtor de ${semCampos} está vazio: guarde nos campos o que ele recebe e crie os que os métodos vão usar.` };
+        }
         if (esperadas.length >= 2) {
           const presentes = new Set(funcoes(ts(), sf).map((x) => x.nome));
           const faltando = esperadas.filter((n) => !presentes.has(n));

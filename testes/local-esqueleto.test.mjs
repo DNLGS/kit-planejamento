@@ -28,7 +28,9 @@ test('checar: arquivo JS com sintaxe de TypeScript ou import relativo que não e
     'src/anotado.mjs': 'export function f(a: string) {\n  return a;\n}\n',
     'src/inventou.mjs': "import { Fila } from './fila-que-nao-existe.mjs';\n\nexport const y = new Fila();\n",
     'src/reexporta.mjs': "export { z } from '../nada/z.mjs';\n",
-    'src/certo.mjs': "import fs from 'node:fs';\nimport { emitir } from './cte.mjs';\nimport { soma } from './soma.js';\nimport pacote from 'pacote-qualquer';\n\nexport const w = [fs, emitir, soma, pacote];\n",
+    'src/certo.mjs': "import fs from 'node:fs';\nimport { emitir } from './cte.mjs';\nimport { soma } from './soma.js';\nimport pacote from 'pacote-qualquer';\nimport '@/alias.js';\n\nexport const w = [fs, emitir, soma, pacote];\n",
+    'package.json': '{"type":"module","dependencies":{"pacote-qualquer":"1"}}',
+    'src/pacote.mjs': "import { LRUCache } from 'lru-cache';\n\nexport const c = new LRUCache();\n",
     'src/soma.ts': 'export const soma = 1;\n',
     'src/semextensao.js': "import { emitir } from './cte';\nimport icone from './icone.svg?raw';\nimport { a } from './pasta';\n\nexport const v = [emitir, icone, a];\n",
     'src/icone.svg': '<svg/>',
@@ -44,6 +46,8 @@ test('checar: arquivo JS com sintaxe de TypeScript ou import relativo que não e
   assert.deepEqual([ver('src/inventou.mjs')[0].codigo, ver('src/inventou.mjs')[0].linha], [2307, 1]);
   assert.match(ver('src/inventou.mjs')[0].texto, /fila-que-nao-existe/);
   assert.equal(ver('src/reexporta.mjs')[0].codigo, 2307);
+  assert.equal(ver('src/pacote.mjs')[0].codigo, 2307);
+  assert.match(ver('src/pacote.mjs')[0].texto, /lru-cache[\s\S]*não existe neste projeto/);
   // Teste nasce antes do código: import do que ainda não existe é o esperado.
   for (const f of ['src/certo.mjs', 'src/semextensao.js', 'src/tela.jsx', 'tests/novo.test.mjs']) assert.deepEqual(ver(f), [], f);
 });
@@ -107,4 +111,45 @@ test('FEITO depois de uma frase solta também é desmentido pelo kit', async (t)
   t.after(p.fim);
   const r = await rodar(p, [dizer('Tudo certo por aqui.\n\nFEITO: ajustei tudo'), dizer('Tudo certo por aqui.\n\nFEITO: ajustei tudo')]);
   assert.match(r.resposta, /^FALTA: o relato diz FEITO, mas o kit conferiu: nenhum arquivo foi alterado/);
+});
+
+test('checar: em projeto com bundler, pacote desconhecido pode ser apelido e não é acusado', op, (t) => {
+  const p = comTs({ 'vite.config.js': 'export default {};\n', 'src/tela.js': "import { x } from 'componentes/x';\n\nexport const y = x;\n" });
+  t.after(p.fim);
+  assert.deepEqual(checar(p.raiz, path.join(p.raiz, 'src/tela.js')), []);
+});
+
+test('esqueleto: construtor que recebe e não guarda é recusado uma vez; insistiu, segue', op, async (t) => {
+  const task = TASK.replace('export function validarCfop(cfop, ufOrig, ufDest) // string', 'export class Cache { }');
+  const p = comTs({ 'docs/planos/cfop.md': `# Plano CFOP\n\n## Sprint 1\n\n${task}` });
+  t.after(p.fim);
+  const vazio = cerca('export class Cache {\n  constructor(limite) {}\n\n  limiteAtual() {}\n}');
+  const r = await rodar(p, [vazio, cerca('export class Cache {\n  constructor(limite) {\n    this.limite = limite;\n  }\n\n  limiteAtual() {}\n}'), dizer('    return this.limite;\n  }')]);
+  assert.match(r.pedidos[0].messages[1].content, /construtor.*completo/i);
+  assert.match(r.pedidos[1].messages[1].content, /construtor de Cache está vazio/);
+  assert.match(fs.readFileSync(path.join(p.raiz, 'src/cfop.mjs'), 'utf8'), /this\.limite = limite/);
+  fs.rmSync(path.join(p.raiz, 'src/cfop.mjs'));
+  assert.match((await rodar(p, [vazio, vazio, dizer('    return 1;\n  }')])).resposta, /^FEITO: escrito por partes/);
+});
+
+const comTeste = (codigo) => projeto({ config: { local: { ...local, fallback: '' } }, arquivos: {
+  ...EDICAO, 'tests/cfop.test.mjs': "import assert from 'node:assert/strict';\nimport test from 'node:test';\nimport { velho } from '../src/cfop.mjs';\n\ntest('x', () => assert.equal(velho, 2));\n",
+  'docs/planos/cfop.md': `# Plano CFOP\n\n## Sprint 1\n\n${TASK.replace('`npm test` verde', '`node --test tests/cfop.test.mjs` verde')}`,
+} });
+const edita = (novo) => ({ message: { role: 'assistant', content: '', tool_calls: [{ function: { name: 'editar_arquivo', arguments: { caminho: 'src/cfop.mjs', antigo: 'velho = 1', novo } } }] } });
+
+test('resposta vazia: com arquivo alterado vale o que o kit confere; sem alteração, cutuca uma vez', async (t) => {
+  const certo = comTeste();
+  const errado = comTeste();
+  t.after(() => [certo, errado].forEach((p) => p.fim()));
+  assert.match((await rodar(certo, [edita('velho = 2'), dizer('')])).resposta, /^FEITO: o modelo terminou sem relato[\s\S]*: passou/);
+  assert.match((await rodar(errado, [edita('velho = 3'), dizer(''), dizer(''), dizer('')])).resposta, /^FALTA: o relato diz FEITO, mas o kit conferiu/);
+  const parado = await rodar(errado, [dizer(''), dizer('FALTA: nada a fazer')]);
+  assert.match(parado.pedidos[1].messages.at(-1).content, /não chamou nenhuma ferramenta nem entregou o RETORNO/);
+});
+
+test('amostragem: zera a penalidade de presença que alguns modelos trazem de fábrica', async (t) => {
+  const p = projeto({ config: { local }, arquivos: EDICAO });
+  t.after(p.fim);
+  assert.equal((await rodar(p, [dizer('FALTA: nada')])).pedidos[0].options.presence_penalty, 0);
 });

@@ -788,7 +788,8 @@ export function postarSemTeto(url, { method = 'POST', headers = {}, body = '', s
 }
 
 // repeat_penalty padrão do Ollama (1.1) corrompe sintaxe e JSON; min_p limpa tokens ruins quando a temperatura sobe.
-const OPCOES_CODIGO = { temperature: 0.1, top_p: 0.9, min_p: 0.05, repeat_penalty: 1.02 };
+// presence_penalty de fábrica (1.5 no qwen3.5) pune repetir o nome da variável, que em código é obrigatório.
+const OPCOES_CODIGO = { temperature: 0.1, top_p: 0.9, min_p: 0.05, repeat_penalty: 1.02, presence_penalty: 0 };
 
 async function chamarOllama({ url, modelo, messages, tools, contexto, pensar, timeoutMs, fetchFn, opcoes = {}, formato, manter, onStream = null }) {
   const base = String(url || 'http://127.0.0.1:11434').replace(/\/+$/, '');
@@ -974,7 +975,7 @@ function avaliarResposta(ex, conversa, res, textoLimpo) {
     return `FALTA: a resposta do modelo local foi cortada no limite do contexto (${contexto} tokens). ${DICA_CONTEXTO}`;
   }
   // Modelo local às vezes anuncia "Vou ler..." e encerra sem chamar ferramenta nem devolver o RETORNO.
-  if (!conversa.cutucado && textoLimpo && !RETORNO_VALIDO.test(textoLimpo) && !alterados(ctx).length && ex.passos < ex.limitePassos) {
+  if (!conversa.cutucado && !RETORNO_VALIDO.test(textoLimpo) && !alterados(ctx).length && ex.passos < ex.limitePassos) {
     conversa.cutucado = true;
     messages.push({ role: 'assistant', content: msg.content || '' }, {
       role: 'user',
@@ -1001,7 +1002,9 @@ function avaliarResposta(ex, conversa, res, textoLimpo) {
     }
     ex.ultimoTeste = t;
   }
-  return textoLimpo || 'FALTA: resposta vazia do modelo local';
+  if (textoLimpo) return textoLimpo;
+  // Modelo que pensa às vezes termina o trabalho e não escreve nada: quem decide é o teste, conferido a seguir.
+  return ex.perfil.base === 'programador' && alterados(ctx).length && comandosDeTeste(ctx, task).length ? 'FEITO: o modelo terminou sem relato; vale o que o kit conferiu.' : 'FALTA: resposta vazia do modelo local';
 }
 
 // Executa as ferramentas pedidas. Devolve o motivo para parar ou null.

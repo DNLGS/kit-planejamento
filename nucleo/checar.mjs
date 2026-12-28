@@ -246,6 +246,24 @@ function existeModulo(abs, nome) {
   return fs.existsSync(alvo) || [alvo, semJs, path.join(alvo, 'index')].some((base) => EXTENSOES.some((e) => fs.existsSync(base + e)));
 }
 
+// Pacote que ninguém instalou nem declarou. Com bundler, o nome pode ser apelido da configuração dele: não dá para acusar.
+const BUNDLER = /^(vite|webpack|rollup|next|nuxt|metro|babel|esbuild|craco|vue|svelte|astro|rspack)\.config\.[mc]?[jt]s$/i;
+function pacoteInventado(ts, raiz, abs, nome) {
+  if (/^(@\/|~|\/|\w+:)/.test(nome)) return false;
+  let temPacote = false;
+  for (let d = path.dirname(abs); relativo(raiz, d) !== null; d = path.dirname(d)) {
+    if (fs.existsSync(path.join(d, 'package.json'))) temPacote = true;
+    if (fs.existsSync(d) && fs.readdirSync(d).some((f) => BUNDLER.test(f) || /^jsconfig\.json$/i.test(f))) return false;
+    if (path.dirname(d) === d) break;
+  }
+  if (!temPacote || moduloDoProjeto(raiz, abs, projetoTs(ts, raiz, abs) || { options: {} }, nome)) return false;
+  const pacote = nome.split('/').slice(0, nome.startsWith('@') ? 2 : 1).join('/');
+  for (let d = path.dirname(abs); ; d = path.dirname(d)) {
+    if (fs.existsSync(path.join(d, 'node_modules', pacote))) return false;
+    if (path.dirname(d) === d) return true;
+  }
+}
+
 // JS não tem tipos para conferir, mas modelo pequeno põe "import type" e importa arquivo que inventou: só apareceria ao rodar.
 function checarJs(ts, raiz, abs, sf) {
   const host = {
@@ -259,9 +277,14 @@ function checarJs(ts, raiz, abs, sf) {
     .map((e) => ({ ...e, texto: `${e.texto.replace(/\.?$/, '.')} Este arquivo é JavaScript: não use sintaxe de TypeScript.` }));
   // Teste nasce antes do código: o arquivo que ele importa ainda pode não existir.
   if (ehTeste(relativo(raiz, abs) ?? abs)) return soTs;
-  const inventados = sf.statements.filter((s) => (ts.isImportDeclaration(s) || ts.isExportDeclaration(s)) && s.moduleSpecifier)
-    .filter((s) => /^\.{1,2}\//.test(s.moduleSpecifier.text) && !existeModulo(abs, s.moduleSpecifier.text))
-    .map((s) => ({ linha: sf.getLineAndCharacterOfPosition(s.getStart(sf)).line + 1, codigo: 2307, texto: `Cannot find module '${s.moduleSpecifier.text}'. Esse arquivo não existe no projeto: tire o import ou escreva aqui o que falta.`, sintaxe: false }));
+  const inventados = [];
+  for (const s of sf.statements.filter((x) => (ts.isImportDeclaration(x) || ts.isExportDeclaration(x)) && x.moduleSpecifier)) {
+    const nome = s.moduleSpecifier.text;
+    const doProjeto = /^\.{1,2}\//.test(nome);
+    if (doProjeto ? existeModulo(abs, nome) : !pacoteInventado(ts, raiz, abs, nome)) continue;
+    const dica = doProjeto ? 'Esse arquivo não existe no projeto: tire o import ou escreva aqui o que falta.' : 'Esse pacote não existe neste projeto: use só o que está no package.json ou o que o Node já tem.';
+    inventados.push({ linha: sf.getLineAndCharacterOfPosition(s.getStart(sf)).line + 1, codigo: 2307, texto: `Cannot find module '${nome}'. ${dica}`, sintaxe: false });
+  }
   return [...soTs, ...inventados];
 }
 
