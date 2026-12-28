@@ -1879,3 +1879,26 @@ test('rodar: a sessão da IA abre sem janela', () => {
     assert.equal(op.windowsHide, true, ia);
   }
 });
+
+test('paralelo: arquivo de ARQ escondido pelo .gitignore barra a integração em vez de sumir com a worktree', (t) => {
+  const p = usar(t, { git: true, arquivos: {
+    '.gitignore': '.env\ncertificado/\ndist/\n',
+    'docs/planos/cert.md': '### T-020: Certificado\n- [ ] Concluída\n- TIPO: api · DEP: nenhuma\n- ARQ: src/certificado/a1.mjs (novo) · src/api/**\n- PRONTO: `npm test`\n',
+  } });
+  const g = (dir, ...a) => execFileSync('git', ['-C', dir, ...a], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true });
+  g(p.raiz, 'config', 'user.name', 't'); g(p.raiz, 'config', 'user.email', 't@t');
+  g(p.raiz, 'add', '.gitignore', 'docs/planos/cert.md'); g(p.raiz, 'commit', '-qm', 'ig');
+  const wt = criar(p.cfg, 'T-020');
+  t.after(() => fs.rmSync(wt, { recursive: true, force: true, maxRetries: 3 }));
+  for (const f of ['src/certificado/a1.mjs', 'src/api/rota.mjs', 'src/api/dist/rota.js']) {
+    fs.mkdirSync(path.dirname(path.join(wt, f)), { recursive: true });
+    fs.writeFileSync(path.join(wt, f), 'export const a = 1;\n');
+  }
+  assert.match(ver(p.cfg, 'T-020'), /^AVISO: ignorado pelo \.gitignore.*: src\/certificado\/a1\.mjs\n/);
+  assert.throws(() => integrar(p.cfg, 'T-020', { forcar: 'ok' }), /ignorado pelo \.gitignore: src\/certificado\/a1\.mjs\. .*add -f/);
+  assert.ok(fs.existsSync(path.join(wt, 'src/certificado/a1.mjs')));
+  g(wt, 'add', '-f', '--', 'src/certificado/a1.mjs');
+  assert.match(ver(p.cfg, 'T-020'), /^src\/[\s\S]*certificado\/a1\.mjs/);
+  assert.match(integrar(p.cfg, 'T-020', { forcar: 'ok' }), /integrada em/);
+  for (const f of ['src/certificado/a1.mjs', 'src/api/rota.mjs']) assert.ok(fs.existsSync(path.join(p.raiz, f)), f);
+});

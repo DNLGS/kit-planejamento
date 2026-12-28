@@ -7,6 +7,7 @@ import https from 'node:https';
 import path from 'node:path';
 import { especialidades, lerMd, PAPEL_AGENTE } from '../adaptadores/gerar.mjs';
 import { ehAnsi, gravarTrocas, lerFaixa, prepararTrocas, separarTrocas } from './ansi.mjs';
+import { lerFila } from './aprendizados.mjs';
 import { painelAtivo, registrarAtividade } from './atividade.mjs';
 import { compilar } from './build.mjs';
 import { barras, ehTeste, lerTexto, relativo, textoDe } from './caminhos.mjs';
@@ -44,6 +45,9 @@ const MAX_CHAMADAS_CORTADAS = 2;
 // Em tokens, o que a pesquisa acrescenta ao pedido.
 const FOLGA_PESQUISA = 1000;
 const LIMIAR_COMPACTAR = 0.78;
+// Quem escreve e chega a esta parte dos passos sem gravar nada para de receber ferramenta de leitura até gravar.
+const PARTE_PARA_LER = 2 / 3;
+const SO_OLHAM = new Set(['ler_arquivo', 'buscar_texto', 'listar_arquivos', 'pesquisar_internet']);
 const BYTE_ANSI = new Map(Array.from({ length: 256 }, (_, i) => [new TextDecoder('windows-1252').decode(Uint8Array.of(i)), i]));
 
 // "compilar" e "testar" do kit têm o próprio limite (9 min): cortar antes daria como falha um build que só é demorado.
@@ -83,7 +87,7 @@ export function promptSistema(cfg, agente, cli, { raiz = '', task = null } = {})
     esp?.corpo ? `## ESPECIALIDADE\n${esp.corpo}` : '',
     guia ? `## GUIA DA LINGUAGEM\n${guia}` : '',
     /RETORNO/.test(corpo) ? '' : textoLocal('_retorno'),
-    `## FERRAMENTAS
+    perfil.base === 'escriba' ? 'Você não tem ferramentas: FILA e JÁ NO OBSIDIAN são seções do pedido, não arquivos. Responda direto com o RETORNO.' : `## FERRAMENTAS
 - Só as da lista. Nunca invente conteúdo de arquivo nem saída de comando.
 - escrever_arquivo só cria. Já existe, até o que você acabou de criar → editar_arquivo (ou editar_funcao para trocar uma função/método JS/TS inteiro sem copiar o trecho antigo).
 - Resposta com [kit] é recusa: siga o motivo, não repita. Na ${MAX_RECUSAS}ª igual, encerra.
@@ -94,6 +98,8 @@ export function promptSistema(cfg, agente, cli, { raiz = '', task = null } = {})
 }
 
 export function ferramentasDoPerfil(perfil, { internet = false } = {}) {
+  // A fila vem inteira no pedido: com ferramenta de leitura, modelo pequeno tenta abrir "FILA DE APRENDIZADOS" como arquivo.
+  if (perfil.base === 'escriba') return [];
   const lista = [
     {
       type: 'function',
@@ -1004,6 +1010,8 @@ function emissorStream(ex) {
 
 async function enviar(ex, messages, { comTools = false, opcoes, formato } = {}) {
   const { fallback, log } = ex;
+  const oferecidas = comTools ? ex.tools.filter((x) => !ex.soEscrever || !SO_OLHAM.has(x.function.name)) : [];
+  const tools = oferecidas.length ? oferecidas : undefined;
   const ativar = (dest) => {
     ex.destinoAtivo = dest;
     ex.modeloAtivo = dest.especOriginal || dest.modelo;
@@ -1018,8 +1026,8 @@ async function enviar(ex, messages, { comTools = false, opcoes, formato } = {}) 
     const extraTentativa = ex.opcoesTentativa && typeof ex.opcoesTentativa === 'object' ? ex.opcoesTentativa : {};
     const mescladas = { ...extraTentativa, ...opcoesConfig, ...opcoes };
     return ehProvedorOpenAI(dest)
-      ? chamarOpenAI({ url: dest.url, modelo: dest.modelo, messages, tools: comTools ? ex.tools : undefined, contexto: dest.contexto, timeoutMs: dest.timeoutMs, fetchFn: ex.fetchFn, opcoes: mescladas, formato, localCfg: dest, onStream: stream?.onStream })
-      : chamarOllama({ url: dest.url, modelo: dest.modelo, messages, tools: comTools ? ex.tools : undefined, contexto: dest.contexto, pensar: ex.pensar, timeoutMs: dest.timeoutMs, fetchFn: ex.fetchFn, opcoes: mescladas, formato, manter: dest.manterCarregado, onStream: stream?.onStream });
+      ? chamarOpenAI({ url: dest.url, modelo: dest.modelo, messages, tools, contexto: dest.contexto, timeoutMs: dest.timeoutMs, fetchFn: ex.fetchFn, opcoes: mescladas, formato, localCfg: dest, onStream: stream?.onStream })
+      : chamarOllama({ url: dest.url, modelo: dest.modelo, messages, tools, contexto: dest.contexto, pensar: ex.pensar, timeoutMs: dest.timeoutMs, fetchFn: ex.fetchFn, opcoes: mescladas, formato, manter: dest.manterCarregado, onStream: stream?.onStream });
   };
   let res;
   try {
@@ -1197,7 +1205,14 @@ async function conversar(ex, pedidoFinal) {
   ];
   const conversa = { messages, cobrancas: 0, cutucado: false };
   let cortadas = 0;
+  ex.soEscrever = false;
   while (ex.passos < ex.limitePassos) {
+    const soEscrever = Boolean(ex.task && ex.perfil.escreve) && ex.passos >= Math.ceil(ex.limitePassos * PARTE_PARA_LER) && !alterados(ex.ctx).length;
+    if (soEscrever && !ex.soEscrever) {
+      ex.log('[local] passos acabando sem arquivo gravado: só escrita até gravar');
+      messages.push({ role: 'user', content: `Restam ${ex.limitePassos - ex.passos} passos e nada foi gravado. Pare de ler: grave agora, com o que já leu, o arquivo de ARQ. Falta algo essencial → devolva FALTA: <arquivo> — <motivo>.` });
+    }
+    ex.soEscrever = soEscrever;
     ex.passos++;
     let res;
     try {
@@ -1381,6 +1396,10 @@ async function responder(ex, prontas, promptUsuario) {
   let recado = '';
   if (perfil.base === 'construtor') {
     return construirDireto(ex);
+  }
+  if (perfil.base === 'escriba' && ex.cfg.ativo && !lerFila(ex.cfg.principal).length) {
+    ex.modo = 'direto';
+    return 'PENDENTES: 0\nDESCARTADOS: 0 (fila vazia)\nVEREDITO: OK';
   }
   if (prontas.length) {
     try {

@@ -2,7 +2,7 @@
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { casa } from './caminhos.mjs';
+import { casa, mesmo } from './caminhos.mjs';
 import { registrarEdicao } from './despacho.mjs';
 import { lerEstado } from './estado.mjs';
 import { acharTask, direta } from './tarefas.mjs';
@@ -27,6 +27,16 @@ const mudancas = (dir) => git(dir, 'status', '--porcelain', '-z', '--no-renames'
 const TIPO_LINK = process.platform === 'win32' ? 'junction' : 'dir';
 const ehAtalho = (f) => Boolean(fs.lstatSync(f, { throwIfNoEntry: false })?.isSymbolicLink());
 const doModules = (f) => /^node_modules(\/|$)/.test(f);
+const GERADO = /(^|\/)(node_modules|dist|build|lib|out|bin|obj|coverage)\//i;
+
+// Arquivo de ARQ que o .gitignore esconde: não aparece no "git status", ficaria fora do commit e sumiria com a worktree.
+// Pasta ou curinga em ARQ pode conter saída de build: essa não conta. Citado pelo nome, conta sempre.
+function ignorados(dir, task) {
+  if (!task?.escrita.length) return [];
+  const alvos = task.escrita.map((a) => (/[*?]/.test(a.caminho) ? `:(glob)${a.caminho}` : `:(literal)${a.caminho}`));
+  return git(dir, 'ls-files', '--others', '--ignored', '--exclude-standard', '-z', '--', ...alvos).split('\0')
+    .filter((f) => f && !doModules(f) && (!GERADO.test(f) || task.escrita.some((a) => mesmo(a.caminho, f))));
+}
 
 // Dependência é atalho para a do checkout principal. Pacote do próprio monorepo (workspace) aponta para a cópia da worktree:
 // senão build e teste daqui usariam o código do checkout principal, sem o que a task mudou.
@@ -124,8 +134,11 @@ export function integrar(cfg, id, { forcar = '', sessao } = {}) {
   const todas = mudancas(destino).filter((f) => !doModules(f));
   const fora = todas.filter((f) => !t.escrita.some((a) => casa(a.caminho, f)));
   if (fora.length) throw new Error(`${id}: arquivo fora de ARQ: ${fora.join(', ')}. Corrija ARQ ou remova o arquivo`);
+  const escondidos = ignorados(destino, t);
+  if (escondidos.length) throw new Error(`${id}: arquivo de ARQ ignorado pelo .gitignore: ${escondidos.join(', ')}. Ficaria fora do commit e seria apagado com a worktree. É da task → git -C "${destino}" add -f -- <arquivo> e integre de novo (depois ajuste o .gitignore); não é → remova o arquivo`);
   if (todas.length) {
-    git(destino, 'add', '--', ...todas);
+    // -f: a lista já é do "git status"; sem ele o git recusa o ignorado que foi incluído de propósito.
+    git(destino, 'add', '-f', '--', ...todas);
     git(destino, 'commit', '-m', `${id}: ${t.titulo}`);
   }
   const commits = git(cfg.principal, 'rev-list', '--reverse', `HEAD..${branch(id)}`).split('\n').filter(Boolean);
@@ -146,8 +159,10 @@ export function integrar(cfg, id, { forcar = '', sessao } = {}) {
 export function ver(cfg, id) {
   const destino = pastaDe(cfg, id);
   const novos = mudancas(destino).filter((f) => !doModules(f));
-  git(destino, 'add', '--intent-to-add', '--', ...novos);
-  return `${novos.join('\n') || 'sem mudança'}\n\n${git(destino, 'diff', 'HEAD', '--', ...novos)}`.slice(0, 20000);
+  git(destino, 'add', '-f', '--intent-to-add', '--', ...novos);
+  const escondidos = ignorados(destino, acharTask(cfg, id));
+  const aviso = escondidos.length ? `AVISO: ignorado pelo .gitignore, fora do diff e do commit: ${escondidos.join(', ')}\n\n` : '';
+  return `${aviso}${novos.join('\n') || 'sem mudança'}\n\n${git(destino, 'diff', 'HEAD', '--', ...novos)}`.slice(0, 20000);
 }
 
 export function descartar(cfg, id) {
