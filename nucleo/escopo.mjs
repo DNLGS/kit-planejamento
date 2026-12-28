@@ -276,6 +276,7 @@ function ehBuscaLivreSegura(ctx, perfil, cmd) {
     const t = tokens[i].replace(/^["']|["']$/g, '');
     if (/^\.\.(?:[\\/]|$)|[\\/]\.\.(?:[\\/]|$)/.test(t)) return false;
     if (gitGrep || FLAG_PADRAO.test(tokens[i - 1])) continue;
+    if (/^[a-zA-Z]:[\\/]/.test(t) && process.platform !== 'win32') return false;
     if ((/^[a-zA-Z]:[\\/]/.test(t) || /^\/[^/\s]/.test(t)) && relativo(raiz, path.resolve(ctx.dir || raiz, t)) === null) return false;
   }
   return true;

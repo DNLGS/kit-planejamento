@@ -131,10 +131,13 @@ export function desfazer(cfg, id, { semGit = false, simular = false, sessao } = 
   }
 
   const revertidos = [];
+  const ident = (() => {
+    try { git('var', 'GIT_COMMITTER_IDENT'); git('var', 'GIT_AUTHOR_IDENT'); return []; } catch { return ['-c', 'user.name=kit-agentes', '-c', 'user.email=kit-agentes@localhost']; }
+  })();
   for (const c of commits) {
     const antes = git('rev-parse', 'HEAD');
     try {
-      git('revert', '--no-edit', c.sha);
+      git(...ident, 'revert', '--no-edit', c.sha);
     } catch (e) {
       try { git('revert', '--abort'); } catch { /* ok */ }
       throw new Error(`conflito ao reverter ${c.sha.slice(0, 7)} (${c.assunto}): revert abortado, nada foi alterado. ${(e.stderr || e.message).trim()}`);

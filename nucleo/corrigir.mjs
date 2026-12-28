@@ -70,8 +70,9 @@ const igual = (a, b) => [a, b].map((s) => s.replace(/[\da-f]{8}-[\da-f-]{27}|\d+
 // Lugares do projeto citados na falha: "arquivo:linha".
 function citados(dir, saida) {
   const lugares = [];
-  for (const m of semCor(saida).matchAll(/((?:[A-Za-z]:)?[\w@.\\/-]+\.[mc]?[jt]sx?):(\d+)/g)) {
-    const abs = path.resolve(dir, m[1].replace(/^\/+(?=[A-Za-z]:)/, ''));
+  for (const m of semCor(saida).replace(/\bfile:\/\//gi, '').matchAll(/((?:[A-Za-z]:)?[\w@.\\/-]+\.[mc]?[jt]sx?):(\d+)/g)) {
+    const bruto = m[1].replace(/^\/+(?=[A-Za-z]:)/, '').replace(/^\/+/, '/');
+    const abs = path.resolve(dir, bruto);
     const rel = relativo(dir, abs);
     if (rel && fs.existsSync(abs) && !/(^|\/)node_modules\//.test(barras(rel))) lugares.push({ rel: barras(rel), linha: Number(m[2]) });
   }

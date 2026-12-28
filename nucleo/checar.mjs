@@ -431,6 +431,7 @@ function servico(ts, proj, abs) {
     getScriptSnapshot: (f) => { const texto = doRascunho(f)?.texto ?? (fs.existsSync(f) ? fs.readFileSync(f, 'utf8') : null); return texto === null ? undefined : ts.ScriptSnapshot.fromString(texto); },
     getCurrentDirectory: () => path.dirname(proj.arquivo),
     getDefaultLibFileName: (o) => ts.getDefaultLibFilePath(o),
+    useCaseSensitiveFileNames: () => sys.useCaseSensitiveFileNames,
     fileExists: sys.fileExists, readFile: sys.readFile, readDirectory: sys.readDirectory, directoryExists: sys.directoryExists, getDirectories: sys.getDirectories, realpath: sys.realpath,
   }, ts.createDocumentRegistry());
   return guardado;
