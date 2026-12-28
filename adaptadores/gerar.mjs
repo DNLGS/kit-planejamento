@@ -4,6 +4,7 @@ import path from 'node:path';
 import { INSTALADO, lerModelo } from '../nucleo/config.mjs';
 import { PERFIS, perfilDe } from '../nucleo/escopo.mjs';
 import { barras } from '../nucleo/caminhos.mjs';
+import { ANTIGRAVITY_PRESET } from './modelos.mjs';
 
 const TEXTOS = path.join(import.meta.dirname, '..', 'textos');
 const PKG = JSON.parse(fs.readFileSync(path.join(import.meta.dirname, '..', 'package.json'), 'utf8'));
@@ -14,7 +15,7 @@ export const PAPEL_AGENTE = {
   orquestrar: 'orquestrador', planejar: 'planejador', ler: 'leitor', testar: 'testador', programar: 'programador',
   'programar.forte': 'programador-forte', revisar: 'revisor', verificar: 'verificador', construir: 'construtor', anotar: 'escriba',
 };
-const papelDe = (agente) => Object.keys(PAPEL_AGENTE).find((p) => PAPEL_AGENTE[p] === agente)
+export const papelDe = (agente) => Object.keys(PAPEL_AGENTE).find((p) => PAPEL_AGENTE[p] === agente)
   || Object.keys(PAPEL_AGENTE).find((p) => PAPEL_AGENTE[p] === perfilDe(agente).base);
 
 export function comandoCli() {
@@ -76,7 +77,9 @@ export function agente(ia, nome, { ias = {}, descricao, extra } = {}) {
     return `${yaml({ name: nome, description, tools: FERRAMENTAS(perfilDe(nome)), model: m?.modelo || 'inherit', effort: m?.esforco })}${marca}${corpo}\n`;
   }
   if (ia === 'antigravity') {
-    return `${yaml({ name: nome, description, tools: FERRAMENTAS_AGY(perfilDe(nome)), model: m?.modelo || 'inherit', subagent: true, mainAgent: false })}${marca}${corpo}\n`;
+    // O frontmatter do Antigravity só aceita presets; modelo explícito (ex.: "Gemini Helium (Low)") vai via hook PreToolUse.
+    const modeloFrontmatter = ANTIGRAVITY_PRESET.test(m?.modelo || '') ? m.modelo : 'inherit';
+    return `${yaml({ name: nome, description, tools: FERRAMENTAS_AGY(perfilDe(nome)), model: modeloFrontmatter, subagent: true, mainAgent: false })}${marca}${corpo}\n`;
   }
   const primario = nome === 'orquestrador';
   return `${yaml({ description, mode: primario ? 'primary' : 'subagent', model: valor, permissions: primario ? PERM_ORQUESTRADOR : permissoes(perfilDe(nome)) })}${marca}${corpo}\n`;
@@ -107,17 +110,21 @@ function pluginAntigravity() {
 function comando(ia, nome) {
   const cmdNome = nomeComando(nome);
   const { meta, corpo } = lerMd(path.join(TEXTOS, 'comandos', `${nome}.md`));
+  const semOrq = meta.sem_orquestrador === 'true';
   if (ia === 'opencode') return `${yaml({ description: meta.description, agent: 'orquestrador' })}<!-- ${MARCA} -->\n${texto(corpo)}\n`;
   if (ia === 'antigravity') {
     const corpoAgy = texto(corpo).replace(/^!`([^`]+)`$/gm, 'Rode primeiro via `run_command`: `$1`');
+    if (semOrq) return `${yaml({ name: cmdNome, description: meta.description })}<!-- ${MARCA} -->\n# /${cmdNome}\n${corpoAgy}\n`;
     const delegacaoAgy = 'No Antigravity: delegue com `invoke_subagent` (`TypeName`: `leitor`, `planejador`, `testador`, `programador`, `revisor`, `verificador`, `construtor` ou `escriba`), colocando `TASK:`, `PASTA:` e `LER:` nas primeiras linhas de `Prompt`.';
     return `${yaml({ name: cmdNome, description: meta.description })}<!-- ${MARCA} -->\n${corpoAgente('orquestrador').corpo}\n\n${delegacaoAgy}\n\n# /${cmdNome}\n${corpoAgy}\n`;
   }
-  // No Claude a sessão principal é o orquestrador: o texto dele vai junto do comando.
+  // No Claude a sessão principal é o orquestrador: o texto dele vai junto do comando (exceto comandos disparadores).
   return `${yaml({
     name: cmdNome, description: meta.description, 'argument-hint': meta.argumentos, 'disable-model-invocation': meta.so_usuario,
-    'allowed-tools': `Bash(${comandoCli()} *), PowerShell(${comandoCli()} *), Bash(git status *), Bash(git log *), Bash(git worktree list)`,
-  })}<!-- ${MARCA} -->\n${corpoAgente('orquestrador').corpo}\n\n# /${cmdNome}\n${texto(corpo)}\n`;
+    'allowed-tools': semOrq
+      ? `Bash(${comandoCli()} *), PowerShell(${comandoCli()} *)`
+      : `Bash(${comandoCli()} *), PowerShell(${comandoCli()} *), Bash(git status *), Bash(git log *), Bash(git worktree list)`,
+  })}<!-- ${MARCA} -->\n${semOrq ? '' : `${corpoAgente('orquestrador').corpo}\n\n`}# /${cmdNome}\n${texto(corpo)}\n`;
 }
 
 // Arquivos globais de uma IA: { caminho relativo à pasta de config: conteúdo }.

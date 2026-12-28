@@ -16,7 +16,8 @@ PEDIDO fala em "todos os projetos" ou "máquina" → `--maquina` em todo `config
 2. Senão → `{{KIT}} modelos` (modelos reais, preço, esforços aceitos). Mostre tabela: papel · atual · sugestão · motivo.
    CRITÉRIO (por preço e esforço; qualidade não foi medida, diga isso)
    - ler, verificar, construir, anotar: barato, esforço baixo
-   - testar, programar: intermediário, esforço médio
+   - testar, programar: intermediário, esforço baixo ou médio (task já vem planejada)
+   - orquestrar (usado no /rodar): intermediário, esforço baixo ou médio
    - planejar, revisar, programar.forte: melhor disponível, esforço alto
    - revisar: fornecedor diferente de programar, se houver
 3. Aplique a sugestão sem perguntar (herdar a sessão se o modelo sugerido não existir). O usuário ajusta depois com PEDIDO.

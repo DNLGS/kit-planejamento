@@ -1882,6 +1882,37 @@ test('rodar: a sessão da IA abre sem janela', () => {
   }
 });
 
+test('rodar: modelo#esforço, --esforco e papel orquestrar da config passam --model e --effort às CLIs', (t) => {
+  const chamadas = [];
+  const cap = (bin, args) => { chamadas.push([bin, args]); return { status: 0, stdout: '' }; };
+
+  executarSessaoCli({ ia: 'claude', prompt: 'x', cwd: '.', modelo: 'sonnet#low', executar: cap });
+  executarSessaoCli({ ia: 'claude', prompt: 'x', cwd: '.', esforco: 'medium', executar: cap });
+  executarSessaoCli({ ia: 'antigravity', prompt: 'x', cwd: '.', modelo: 'gemini-helium-low#low', executar: cap });
+  executarSessaoCli({ ia: 'antigravity', prompt: 'x', cwd: '.', esforco: 'low', executar: cap });
+  executarSessaoCli({ ia: 'opencode', prompt: 'x', cwd: '.', modelo: 'prov/m', esforco: 'low', executar: cap });
+
+  assert.deepEqual(chamadas[0], ['claude', ['-p', '--permission-mode', 'auto', '--model', 'sonnet', '--effort', 'low']]);
+  assert.deepEqual(chamadas[1], ['claude', ['-p', '--permission-mode', 'auto', '--effort', 'medium']]);
+  assert.deepEqual(chamadas[2], ['agy', ['-p', 'x', '--mode', 'auto', '--dangerously-skip-permissions', '--model', 'gemini-helium-low', '--effort', 'low']]);
+  assert.deepEqual(chamadas[3], ['agy', ['-p', 'x', '--mode', 'auto', '--dangerously-skip-permissions', '--effort', 'low']]);
+  assert.equal(chamadas[4][0], 'opencode');
+  assert.ok(chamadas[4][1].includes('prov/m#low'));
+
+  // rodarFila usa ias.<ia>.orquestrar quando --modelo não é informado, e promptDoLote bloqueia replanejamento.
+  const p = usar(t, { config: { ias: { claude: { orquestrar: 'sonnet#low' } } } });
+  let recebido;
+  rodarFila(p.cfg, {
+    ia: 'claude',
+    esforco: 'low',
+    limite: 1,
+    executarSessao: (o) => { recebido = o; return { status: 0, saida: 'ok' }; },
+  });
+  assert.equal(recebido.modelo, 'sonnet#low');
+  assert.equal(recebido.esforco, 'low');
+  assert.match(recebido.prompt, /NÃO replaneje tasks já válidas/);
+});
+
 test('paralelo: arquivo de ARQ escondido pelo .gitignore barra a integração em vez de sumir com a worktree', (t) => {
   const p = usar(t, { git: true, arquivos: {
     '.gitignore': '.env\ncertificado/\ndist/\n',

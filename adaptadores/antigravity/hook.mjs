@@ -7,7 +7,7 @@ import { atualizar, emAndamento, lerEstado } from '../../nucleo/estado.mjs';
 import { antes, aoIniciar, aoPedir, depoisDeEditar, motivoFalha, pedirBuild, precisaTestar } from '../../nucleo/eventos.mjs';
 import { registrar, registrarErro } from '../../nucleo/melhorias.mjs';
 import { rodarSuite } from '../../nucleo/testes.mjs';
-import { comandoCli } from '../gerar.mjs';
+import { comandoCli, papelDe } from '../gerar.mjs';
 
 const ACAO = {
   read_file: 'ler', view_file: 'ler', view_file_outline: 'ler', view_code_item: 'ler',
@@ -157,7 +157,11 @@ export function tratar(e) {
       const prompt = String(args.Prompt || '');
       const r = preparar({ cfg, agente, prompt, ia: 'antigravity', cli: comandoCli(), sessao: e.conversationId });
       if (r.negar) return negar(r.negar);
-      return r.prompt === prompt ? {} : { decision: 'allow', overwrite: { Prompt: r.prompt } };
+      const modeloCfg = cfg.ias?.antigravity?.[papelDe(agente)];
+      const overwrite = {};
+      if (r.prompt !== prompt) overwrite.Prompt = r.prompt;
+      if (modeloCfg && modeloCfg !== 'inherit') overwrite.Model = modeloCfg;
+      return Object.keys(overwrite).length ? { decision: 'allow', overwrite } : {};
     }
 
     const alvo = extrairCaminho(args);

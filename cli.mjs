@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { comandoCli, especialidades } from './adaptadores/gerar.mjs';
 import { IAS, instalar, remover, sincronizar } from './adaptadores/instalador.mjs';
-import { conferirModelo, doOpencode } from './adaptadores/modelos.mjs';
+import { conferirModelo, doOpencode, ESFORCOS_ANTIGRAVITY, ESFORCOS_CLAUDE } from './adaptadores/modelos.mjs';
 import { concluir, desfazer, resumo } from './nucleo/andamento.mjs';
 import { lerFaixa, trocar } from './nucleo/ansi.mjs';
 import { buscar, carregar, formatar, lerFila, lerPendentes, migrar as migrarAprendizados, resolverPendentes } from './nucleo/aprendizados.mjs';
@@ -35,7 +35,7 @@ import { acharTask, impeditivos, listarTasks, prontas, validar } from './nucleo/
 import { rodarSuite } from './nucleo/testes.mjs';
 
 const [cmd = 'ajuda', ...resto] = process.argv.slice(2);
-const COM_VALOR = new Set(['--forcar', '--ia', '--modelo', '--modelos', '--limite', '--minutos', '--minutos-total', '--custo-max', '--fonte', '--projeto', '--auto-aplicar', '--task', '--pasta', '--ler', '--fallback', '--max-passos', '--porta', '--tentativas', '--rodadas', '--casos', '--opcoes', '--salvar', '--contexto', '--chave-env']);
+const COM_VALOR = new Set(['--forcar', '--ia', '--modelo', '--esforco', '--modelos', '--limite', '--minutos', '--minutos-total', '--custo-max', '--fonte', '--projeto', '--auto-aplicar', '--task', '--pasta', '--ler', '--fallback', '--max-passos', '--porta', '--tentativas', '--rodadas', '--casos', '--opcoes', '--salvar', '--contexto', '--chave-env']);
 const OPCOES = {
   concluir: ['--forcar'],
   desfazer: ['--sem-git', '--simular'],
@@ -45,8 +45,8 @@ const OPCOES = {
   conhecimento: ['--todos', '--projeto', '--fonte', '--geral', '--atualizar'],
   melhorias: ['--normal'],
   custo: ['--todos'],
-  rodar: ['--ia', '--modelo', '--limite', '--minutos', '--minutos-total', '--custo-max', '--sem-commits', '--simular', '--sem-autocorrigir'],
-  autocorrigir: ['--ia', '--modelo', '--projeto', '--fonte', '--auto-aplicar'],
+  rodar: ['--ia', '--modelo', '--esforco', '--limite', '--minutos', '--minutos-total', '--custo-max', '--sem-commits', '--simular', '--sem-autocorrigir'],
+  autocorrigir: ['--ia', '--modelo', '--esforco', '--projeto', '--fonte', '--auto-aplicar'],
   local: ['--task', '--pasta', '--ler', '--modelo', '--modelos', '--fallback', '--pensar', '--sem-pensar', '--sem-fallback', '--com-fallback', '--tentativas', '--max-passos', '--no-projeto', '--rodadas', '--casos', '--opcoes', '--salvar', '--listar', '--contexto'],
   painel: ['--porta', '--abrir'],
   configurar: ['--maquina', '--chave-env', '--contexto', '--sem-partes', '--com-partes'],
@@ -337,6 +337,12 @@ const COMANDOS = {
     }
     const ia = valorDe('ia');
     if (ia && !IAS[ia]) throw new Error(`--ia aceita: ${Object.keys(IAS).join(', ')}`);
+    const esforco = valorDe('esforco');
+    if (esforco) {
+      const iaEfetiva = detectarIa(ia);
+      const validos = iaEfetiva === 'antigravity' ? ESFORCOS_ANTIGRAVITY : ESFORCOS_CLAUDE;
+      if (!validos.includes(esforco)) throw new Error(`--esforco em ${iaEfetiva} aceita: ${validos.join(', ')}`);
+    }
     const lim = Number(valorDe('limite') || 20);
     if (!Number.isInteger(lim) || lim < 1) throw new Error('--limite precisa ser um inteiro positivo');
     const minutos = Number(valorDe('minutos') || c.limites.minutosPorSessao);
@@ -348,7 +354,7 @@ const COMANDOS = {
     const semCommits = op('sem-commits') || /\bsem\s+commits?\b/i.test(args.join(' '));
     const alvo = args.join(' ').replace(/\bsem\s+commits?\b/gi, '').trim();
     const r = rodarFila(c, {
-      ia, alvo, modelo: valorDe('modelo'), limite: lim, minutos, minutosTotal, custoMax, semCommits, simular: op('simular'), semAutocorrigir: op('sem-autocorrigir'), cli: comandoCli(),
+      ia, alvo, modelo: valorDe('modelo'), esforco, limite: lim, minutos, minutosTotal, custoMax, semCommits, simular: op('simular'), semAutocorrigir: op('sem-autocorrigir'), cli: comandoCli(),
       log: (m) => dizer(m),
     });
     dizer(r.texto);
@@ -361,6 +367,11 @@ const COMANDOS = {
     const autoArg = valorDe('auto-aplicar');
     if (autoArg && !['tudo', 'seguro', 'nunca'].includes(autoArg)) throw new Error('--auto-aplicar aceita: tudo, seguro ou nunca');
     const ia = detectarIa(iaArg);
+    const esforco = valorDe('esforco');
+    if (esforco) {
+      const validos = ia === 'antigravity' ? ESFORCOS_ANTIGRAVITY : ESFORCOS_CLAUDE;
+      if (!validos.includes(esforco)) throw new Error(`--esforco em ${ia} aceita: ${validos.join(', ')}`);
+    }
     verificarIa(ia);
     const c = lerConfig(process.cwd());
     const r = autocorrigirKit({
@@ -371,7 +382,7 @@ const COMANDOS = {
       fonte: valorDe('fonte'),
       projeto: valorDe('projeto'),
       ...(autoArg ? { autoAplicar: autoArg } : {}),
-      executarSessao: (o) => executarSessaoCli({ ...o, minutos: c.limites.minutosPorSessao }),
+      executarSessao: (o) => executarSessaoCli({ ...o, esforco, minutos: c.limites.minutosPorSessao }),
       log: (m) => dizer(m),
     });
     dizer(r.motivo);
@@ -516,7 +527,7 @@ const COMANDOS = {
 
   modelos() {
     dizer('CLAUDE CODE: haiku · sonnet · opus · fable (ou id claude-...) · esforço low, medium, high, xhigh, max');
-    dizer('ANTIGRAVITY: inherit · flash_lite · flash · pro');
+    dizer('ANTIGRAVITY: inherit · flash_lite · flash · pro · ou nome com esforço (ex.: "Gemini Helium (Low)", "Gemini Neon (Low)")');
     try {
       const f = (args[0] || '').toLowerCase();
       dizer('OPENCODE (US$ por milhão: entrada/saída · esforços)');
@@ -780,8 +791,8 @@ const AJUDA_CMD = {
   pendencias: 'uso: pendencias [registrar T-012 "<motivo>" ["<rec>"] | resolver T-012|todas | limpar]',
   melhorias: 'uso: melhorias [anotar "<texto>" | resolver <código,código|todas> [--normal]]',
   custo: 'uso: custo [T-012] [--todos]',
-  rodar: 'uso: rodar [alvo | pausar | retomar] [--ia antigravity|claude|opencode] [--modelo <m>] [--limite N] [--minutos N] [--minutos-total N] [--custo-max USD] [--sem-commits] [--simular] [--sem-autocorrigir]',
-  autocorrigir: 'uso: autocorrigir [--ia antigravity|claude|opencode] [--modelo <m>] [--projeto <nome>] [--fonte <dir>] [--auto-aplicar tudo|seguro|nunca]',
+  rodar: 'uso: rodar [alvo | pausar | retomar] [--ia antigravity|claude|opencode] [--modelo <m[#esforço]>] [--esforco <nível>] [--limite N] [--minutos N] [--minutos-total N] [--custo-max USD] [--sem-commits] [--simular] [--sem-autocorrigir]',
+  autocorrigir: 'uso: autocorrigir [--ia antigravity|claude|opencode] [--modelo <m[#esforço]>] [--esforco <nível>] [--projeto <nome>] [--fonte <dir>] [--auto-aplicar tudo|seguro|nunca]',
   local: 'uso: local status | local ligar | local regras | local guia [arquivo|linguagem] | local modelo <m> [--fallback <m2>] [--no-projeto] | local benchmark [--listar] [--modelos m1,m2] [--rodadas N] [--casos id1,id2] [--tentativas N] [--com-fallback] [--pensar|--sem-pensar] [--opcoes \'{...}\'] [--salvar arq.json] | local <agente> [--task T-012] [--pasta <dir>] [--ler "<arqs>"] [--modelo <m>] [--pensar|--sem-pensar] [--tentativas N] [--sem-fallback] "<instrução>"',
   painel: 'uso: painel [--porta 4789] [--abrir]',
   modelos: 'uso: modelos [filtro]',

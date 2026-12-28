@@ -8,6 +8,7 @@ PROXIMAS
 ALVO: $ARGUMENTS (vazio = as próximas acima)
 
 ## ANTES
+- Task validada já está planejada: NÃO replaneje, NÃO discuta arquitetura de novo, NÃO faça faxina em tasks fora do ALVO e NÃO invente regra de negócio ausente.
 - `{{KIT}} local ligar` (liga o Ollama se o agente local estiver ativo; senão, não faz nada). Repita antes de cada lote novo. Falhou → não execute nada, nem na nuvem: pare e mostre o motivo ao usuário. Não registre pendência.
 - Repositório com `origin` → `git pull --ff-only`. Falhou → siga: o passo 11 junta o que faltar.
 - `{{KIT}} validar <T-xxx>`. Problema → corrija com o planejador. Não execute task inválida.
@@ -57,8 +58,8 @@ Task de exclusão, instalação de lib ou comando fora do kit: você faz. Só pe
 ## PARE (só nestes casos)
 - Disjuntor do kit ativo → tente 1x `{{KIT}} autocorrigir`. Retornou sucesso (código 0) → o kit foi corrigido e reinstalado: continue a execução. Retornou esperando aprovação → mostre a branch e os comandos ao usuário, sem juntar nem instalar, e pare. Continuou ativo → pare imediatamente e avise o usuário para corrigir o kit (`/melhorias`) antes de continuar.
 - 3 rodadas reprovadas → mostre os achados.
-- Mudança crítica: apaga ou migra dados sem volta, ou muda contrato público já usado por terceiros → pergunte.
+- Mudança crítica: apaga ou migra dados sem volta, muda contrato público já usado por terceiros, ou falta regra de negócio sem desempate (nunca invente regra de negócio nem reescreva comportamento do plano por conta própria) → pergunte.
 
-NÃO PARE: plano contradiz o código, arquivo auxiliar/referência faltando em `ARQ`/`LER` (ex.: `.lpi`, `.csproj`, índice, contrato), `comandosExtras`/`leituraLivre`/`comandos` faltando em `.kit/config.json`, agentes desatualizados (`sincronizar`) ou tarefa maior que o nível → ajuste autonomamente (revalidando com `validar` quando alterar task), registre em DECISOES e siga.
+NÃO PARE: ajuste técnico de escopo/config (arquivo auxiliar/referência faltando em `ARQ`/`LER` como `.lpi`, `.csproj`, índice ou contrato, `comandosExtras`/`leituraLivre`/`comandos` faltando em `.kit/config.json`, agentes desatualizados via `sincronizar`, ou detalhe técnico em que o plano contradiz o código) → ajuste autonomamente (revalidando com `validar` quando alterar task), registre em DECISOES e siga.
 
 FIM: feito por task · commit · PR (link, com merge ou por que não) · prova (saída da suíte) · arquivado · aprendizados aprovados · `manual:` para o usuário conferir · não verificado · próximo passo (se houver pendência).

@@ -3,8 +3,11 @@ import { execSync } from 'node:child_process';
 import { lerModelo } from '../nucleo/config.mjs';
 
 const CLAUDE = /^(haiku|sonnet|opus|fable|inherit|claude-[\w.-]+)$/;
-const ESFORCOS_CLAUDE = ['low', 'medium', 'high', 'xhigh', 'max'];
-const ANTIGRAVITY = /^(inherit|flash_lite|flash|pro)$/;
+export const ESFORCOS_CLAUDE = ['low', 'medium', 'high', 'xhigh', 'max'];
+export const ESFORCOS_ANTIGRAVITY = ['none', 'low', 'medium', 'high', 'xhigh', 'max'];
+export const ANTIGRAVITY_PRESET = /^(inherit|flash_lite|flash|pro)$/;
+export const ANTIGRAVITY_EXPLICITO = /^(?:(?:Gemini|Claude)\s+[\w.-]+(?:\s+[\w.-]+)*\s+\((?:Low|Medium|High|XHigh)\)|Orchestrator\s+\([\w.-]+\))$/;
+const ANTIGRAVITY_CLI = /^(?:gemini|claude)-[\w.-]+$/;
 
 let cache;
 export function doOpencode() {
@@ -24,15 +27,23 @@ export function conferirModelo(ia, papel, valor, atuais = {}) {
   const { modelo, esforco } = lerModelo(valor) || {};
   if (!modelo) return { erro: 'use modelo#esforço, por exemplo sonnet#medium' };
   if (ia === 'claude') {
-    if (papel === 'orquestrar') return { erro: 'no Claude Code o orquestrador é a própria sessão: troque o modelo dela no app' };
     if (!CLAUDE.test(modelo)) return { erro: `modelo "${modelo}" não existe no Claude Code. Use haiku, sonnet, opus, fable ou claude-...` };
     if (esforco && !ESFORCOS_CLAUDE.includes(esforco)) return { erro: `esforço "${esforco}" não existe. Use ${ESFORCOS_CLAUDE.join(', ')}` };
-    return { avisos: [] };
+    const avisos = papel === 'orquestrar' ? ['no Claude Code, o orquestrador interativo é a própria sessão; este valor vale para as sessões abertas por "rodar"'] : [];
+    return { avisos };
   }
   if (ia === 'antigravity') {
-    if (papel === 'orquestrar') return { erro: 'no Antigravity o orquestrador é a própria sessão: troque o modelo com /model ou --model' };
-    if (!ANTIGRAVITY.test(modelo)) return { erro: `modelo "${modelo}" inválido no Antigravity. Use inherit, flash_lite, flash ou pro` };
-    if (esforco) return { erro: 'no Antigravity o frontmatter de subagente não usa esforço; use apenas inherit, flash_lite, flash ou pro' };
+    if (papel === 'orquestrar') {
+      if (!ANTIGRAVITY_EXPLICITO.test(modelo) && !ANTIGRAVITY_CLI.test(modelo)) {
+        return { erro: `modelo "${modelo}" inválido para orquestrar no Antigravity. Use nome com nível de pensamento (ex.: "Gemini Helium (Low)") ou id do CLI (ex.: gemini-helium-low#low)` };
+      }
+      if (esforco && !ESFORCOS_ANTIGRAVITY.includes(esforco)) return { erro: `esforço "${esforco}" não existe no Antigravity. Use ${ESFORCOS_ANTIGRAVITY.join(', ')}` };
+      return { avisos: ['no Antigravity, o orquestrador interativo é a própria sessão (troque com /model ou /effort); este valor vale para as sessões abertas por "rodar"'] };
+    }
+    if (!ANTIGRAVITY_PRESET.test(modelo) && !ANTIGRAVITY_EXPLICITO.test(modelo)) {
+      return { erro: `modelo "${modelo}" inválido no Antigravity. Use inherit, flash_lite, flash, pro ou nome com nível de pensamento (ex.: "Gemini Helium (Low)", "Gemini Neon (Low)")` };
+    }
+    if (esforco) return { erro: 'no Antigravity o nível de pensamento do subagente vai no nome do modelo (ex.: "Gemini Helium (Low)"), ou use inherit, flash_lite, flash, pro' };
     return { avisos: [] };
   }
   const lista = doOpencode();

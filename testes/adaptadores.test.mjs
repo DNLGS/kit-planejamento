@@ -70,6 +70,11 @@ test('instalar: simula sem escrever, preserva o que é do usuário, é repetíve
   assert.equal(fs.existsSync(c.p('.claude/skills/kit-rodar/SKILL.md')), true);
   assert.equal(fs.existsSync(c.p('.config/opencode/commands/kit-rodar.md')), true);
   assert.equal(fs.existsSync(c.p('.gemini/config/plugins/kit-agentes/skills/kit-rodar/SKILL.md')), true);
+  // /kit-rodar é modo disparador: não carrega o texto completo de autonomia do orquestrador.
+  for (const arq of [c.p('.claude/skills/kit-rodar/SKILL.md'), c.p('.gemini/config/plugins/kit-agentes/skills/kit-rodar/SKILL.md')]) {
+    assert.match(ler(arq), /MODO DISPARADOR/);
+    assert.doesNotMatch(ler(arq), /Você: ORQUESTRADOR/);
+  }
   assert.equal(fs.existsSync(c.p('.claude/skills/kit-entregar/SKILL.md')), false);
   assert.equal(fs.existsSync(c.p('.config/opencode/commands/kit-entregar.md')), false);
   assert.equal(fs.existsSync(c.p('.gemini/config/plugins/kit-agentes/skills/kit-entregar/SKILL.md')), false);
@@ -121,7 +126,11 @@ test('configurar e sincronizar: modelo por projeto nas duas IAs, sem estragar op
   assert.match(ler(path.join(p.raiz, '.claude/agents/programador-tributos.md')), /model: sonnet[\s\S]*ICMS usa tabela T/);
   assert.match(c.rodar(p.raiz, 'configurar', 'claude', 'programar', 'sonnet#turbo').tudo, /ERRO: esforço "turbo"/);
   assert.match(c.rodar(p.raiz, 'configurar', 'claude', 'programar', 'gpt-9').tudo, /não existe no Claude/);
-  assert.match(c.rodar(p.raiz, 'configurar', 'claude', 'orquestrar', 'opus').tudo, /própria sessão/);
+  const rOrqClaude = c.rodar(p.raiz, 'configurar', 'claude', 'orquestrar', 'sonnet#low');
+  assert.equal(rOrqClaude.status, 0, rOrqClaude.tudo);
+  assert.match(rOrqClaude.tudo, /própria sessão.*rodar/);
+  assert.equal(fs.existsSync(path.join(p.raiz, '.claude/agents/orquestrador.md')), false);
+  c.rodar(p.raiz, 'configurar', 'claude', 'orquestrar', '-');
 
   const cfg = JSON.parse(ler(path.join(p.raiz, '.kit/config.json')));
   cfg.ias.opencode = { programar: 'prov/m#high', 'programar.forte': 'prov/g#max' };
@@ -149,11 +158,19 @@ test('configurar e sincronizar: modelo por projeto nas duas IAs, sem estragar op
   assert.equal(ra.status, 0, ra.tudo);
   assert.match(ler(path.join(p.raiz, '.agents/agents/programador.md')), /model: pro\nsubagent: true\nmainAgent: false/);
   assert.match(ler(path.join(p.raiz, '.agents/agents/programador-tributos.md')), /model: pro[\s\S]*ICMS usa tabela T/);
+  // Modelo explícito com esforço no Antigravity: frontmatter fica inherit (válido) e o hook aplica Model em PreToolUse.
+  const raExp = c.rodar(p.raiz, 'configurar', 'antigravity', 'programar', 'Gemini Helium (Low)');
+  assert.equal(raExp.status, 0, raExp.tudo);
+  assert.match(ler(path.join(p.raiz, '.agents/agents/programador.md')), /model: inherit\nsubagent: true\nmainAgent: false/);
   assert.match(c.rodar(p.raiz, 'configurar', 'antigravity', 'programar', 'modelo-fake').tudo, /inválido no Antigravity/);
   assert.match(c.rodar(p.raiz, 'configurar', 'antigravity', 'programar', 'gemini-4-neon-medium').tudo, /inválido no Antigravity/);
-  assert.match(c.rodar(p.raiz, 'configurar', 'antigravity', 'programar', 'Gemini Neon (High)').tudo, /inválido no Antigravity/);
+  assert.match(c.rodar(p.raiz, 'configurar', 'antigravity', 'programar', 'pro#low').tudo, /nível de pensamento/);
   assert.doesNotMatch(c.rodar(p.raiz, 'modelos').tudo, /agy models/);
-  assert.match(c.rodar(p.raiz, 'configurar', 'antigravity', 'orquestrar', 'pro').tudo, /própria sessão/);
+  assert.match(c.rodar(p.raiz, 'configurar', 'antigravity', 'orquestrar', 'pro').tudo, /inválido para orquestrar/);
+  const rOrqAgy = c.rodar(p.raiz, 'configurar', 'antigravity', 'orquestrar', 'gemini-helium-low#low');
+  assert.equal(rOrqAgy.status, 0, rOrqAgy.tudo);
+  assert.match(rOrqAgy.tudo, /própria sessão.*rodar/);
+  c.rodar(p.raiz, 'configurar', 'antigravity', 'orquestrar', '-');
   c.rodar(p.raiz, 'configurar', 'antigravity', 'programar', '-');
   assert.equal(fs.existsSync(path.join(p.raiz, '.agents/agents/programador.md')), false);
 });
@@ -175,6 +192,17 @@ test('hook do Antigravity: delega com pacote, fecha o escopo, colhe anotação e
   const d = pre('invoke_subagent', { TypeName: 'programador', Role: 'Code Implementer', Prompt: 'TASK: T-012' });
   assert.equal(d.decision, 'allow');
   assert.match(d.overwrite.Prompt, /# MAPA/);
+  assert.equal(d.overwrite.Model, undefined);
+
+  // Com modelo explícito configurado para o papel no Antigravity, o hook sobrescreve Model no invoke_subagent.
+  const cfgAgy = JSON.parse(ler(path.join(p.raiz, '.kit/config.json')));
+  cfgAgy.ias = { ...cfgAgy.ias, antigravity: { programar: 'Gemini Helium (Low)' } };
+  fs.writeFileSync(path.join(p.raiz, '.kit/config.json'), JSON.stringify(cfgAgy));
+  const dMod = pre('invoke_subagent', { TypeName: 'programador', Role: 'Code Implementer', Prompt: 'TASK: T-012' });
+  assert.equal(dMod.decision, 'allow');
+  assert.equal(dMod.overwrite.Model, 'Gemini Helium (Low)');
+  delete cfgAgy.ias.antigravity;
+  fs.writeFileSync(path.join(p.raiz, '.kit/config.json'), JSON.stringify(cfgAgy));
 
   const subExtra = { conversationId: 'conv-sub-1', lastUserInput: d.overwrite.Prompt };
   assert.deepEqual(pre('read_file', { Path: path.join(p.raiz, 'src/cte.mjs') }, subExtra), {});
@@ -452,7 +480,8 @@ test('cli: pendencias e rodar --simular funcionam ponta a ponta', (t) => {
   const p = projeto();
   t.after(p.fim);
   assert.match(c.rodar(p.raiz, 'pendencias').tudo, /Nenhuma decisão crítica/);
-  assert.match(c.rodar(p.raiz, 'rodar', '--simular', '--ia', 'antigravity').tudo, /SIMULAÇÃO \(antigravity\): próximo lote = T-012/);
+  assert.match(c.rodar(p.raiz, 'rodar', '--simular', '--ia', 'antigravity', '--esforco', 'low').tudo, /SIMULAÇÃO \(antigravity\): próximo lote = T-012/);
+  assert.match(c.rodar(p.raiz, 'rodar', '--simular', '--ia', 'claude', '--esforco', 'turbo').tudo, /ERRO: --esforco em claude aceita/);
   assert.match(c.rodar(p.raiz, 'pendencias', 'registrar', 'T-012', 'muda contrato público', 'manter campo antigo').tudo, /T-012: decisão crítica registrada/);
   assert.match(c.rodar(p.raiz, 'pendencias').tudo, /T-012.*muda contrato público[\s\S]*manter campo antigo/);
   assert.match(c.rodar(p.raiz, 'rodar', '--simular', '--ia', 'antigravity').tudo, /nenhuma task pronta.*T-012/);
