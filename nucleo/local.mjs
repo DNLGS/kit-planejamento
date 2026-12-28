@@ -1052,13 +1052,17 @@ async function informar(ex, saida) {
   const codigo = codigoDaTask(ex);
   const direto = await internet.sobreFalha(saida, codigo);
   if (direto) return direto;
+  const erro = trechoDaFalha(saida).slice(0, 300);
+  const daApi = await internet.sobreApi(codigo, erro);
+  if (daApi) return daApi;
   const r = await perguntarParte(ex, [
     { role: 'system', content: 'Você decide se falta informação de documentação. Responda em JSON.' },
     { role: 'user', content: `O teste continua falhando depois de várias correções.\n\nCÓDIGO\n${codigo.slice(-5000)}\n\nFALHA\n${trechoDaFalha(saida)}\n\n"precisa": true só se falta saber como funciona algo do JavaScript, do Node ou de um pacote do projeto. Defeito de lógica ou de regra do pedido → false. "pergunta": em inglês, 3 a 8 palavras, sem nome nem dado do projeto. "modulo": módulo do Node, se for dele. "pacote": só se já está no package.json.` },
   ], { formato: DUVIDA }).catch(() => ({ texto: '' }));
   let d = {};
   try { d = JSON.parse(r.texto); } catch { /* cortada: segue sem pesquisa */ }
-  return d.precisa === true ? internet.perguntar(d.pergunta, { modulo: d.modulo, pacote: d.pacote, erro: trechoDaFalha(saida).slice(0, 300) }) : '';
+  if (d.precisa !== true) ex.log('[local] pesquisa: o modelo diz que não falta informação');
+  return d.precisa === true ? internet.perguntar(d.pergunta, { modulo: d.modulo, pacote: d.pacote, erro, codigo }) : '';
 }
 
 async function pesquisarPedido(ex, rawArgs) {
@@ -1066,7 +1070,7 @@ async function pesquisarPedido(ex, rawArgs) {
   if (typeof a === 'string') { try { a = JSON.parse(a); } catch { a = {}; } }
   if (!String(a?.pergunta || '').trim()) return 'ERRO: informe "pergunta"';
   if (ex.internet.esgotado()) return 'ERRO: limite de pesquisas desta task atingido. Siga com o que você tem.';
-  return await ex.internet.perguntar(a.pergunta, { modulo: a.modulo, pacote: a.pacote }) || 'Nada confiável encontrado. Não invente: use só o que você tem certeza que existe.';
+  return await ex.internet.perguntar(a.pergunta, { modulo: a.modulo, pacote: a.pacote, codigo: codigoDaTask(ex) }) || 'Nada confiável encontrado. Não invente: use só o que você tem certeza que existe.';
 }
 
 // Executa as ferramentas pedidas. Devolve o motivo para parar ou null.

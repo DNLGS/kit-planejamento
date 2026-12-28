@@ -75,7 +75,8 @@ export function esvaziar(ts, nome, texto, so = null) {
   let novo = texto;
   for (const { no, alvo } of [...lista].reverse()) {
     const r = recuo(texto, alvo.getStart(sf));
-    novo = trocarTrecho(novo, no.body.getStart(sf), no.body.end, `{\n${r}  throw new Error('${MARCA}');\n${r}}`);
+    // Do fim da assinatura, e não da chave: comentário copiado do CONTRATO ("// string") ficaria no meio e comentaria a chave que o kit abre.
+    novo = trocarTrecho(novo, no.body.pos, no.body.end, ` {\n${r}  throw new Error('${MARCA}');\n${r}}`);
   }
   return novo;
 }
@@ -84,7 +85,7 @@ export function esvaziar(ts, nome, texto, so = null) {
 export function funcoesDe(ts, nome, texto) {
   const sf = abrir(ts, nome, texto);
   const linha = (pos) => sf.getLineAndCharacterOfPosition(pos).line + 1;
-  return funcoes(ts, sf).map((f) => ({ nome: f.nome, dono: f.dono, texto: f.alvo.getText(sf), linha: linha(f.alvo.getStart(sf)), fim: linha(f.alvo.end), margem: recuo(texto, f.alvo.getStart(sf)), assinatura: texto.slice(f.alvo.getStart(sf), f.no.body.getStart(sf)).trim() }));
+  return funcoes(ts, sf).map((f) => ({ nome: f.nome, dono: f.dono, texto: f.alvo.getText(sf), linha: linha(f.alvo.getStart(sf)), fim: linha(f.alvo.end), margem: recuo(texto, f.alvo.getStart(sf)), assinatura: texto.slice(f.alvo.getStart(sf), f.no.body.pos).trim() }));
 }
 
 const interna = (ts, f) => (f.alvo.modifiers || []).some((m) => m.kind === ts.SyntaxKind.PrivateKeyword) || /^#/.test(f.nome)
@@ -94,7 +95,7 @@ const interna = (ts, f) => (f.alvo.modifiers || []).some((m) => m.kind === ts.Sy
 export function faltantes(ts, nome, texto) {
   const sf = abrir(ts, nome, texto);
   return funcoes(ts, sf).filter((f) => f.no.body.getText(sf).includes(MARCA))
-    .map((f) => ({ nome: f.nome, dono: f.dono, interna: interna(ts, f), margem: recuo(texto, f.alvo.getStart(sf)), assinatura: texto.slice(f.alvo.getStart(sf), f.no.body.getStart(sf)).trim() }))
+    .map((f) => ({ nome: f.nome, dono: f.dono, interna: interna(ts, f), margem: recuo(texto, f.alvo.getStart(sf)), assinatura: texto.slice(f.alvo.getStart(sf), f.no.body.pos).trim() }))
     .sort((a, b) => Number(b.interna) - Number(a.interna));
 }
 

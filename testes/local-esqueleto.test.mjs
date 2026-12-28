@@ -132,6 +132,16 @@ test('esqueleto: construtor que recebe e não guarda é recusado uma vez; insist
   assert.match((await rodar(p, [vazio, vazio, dizer('    return 1;\n  }')])).resposta, /^FEITO: escrito por partes/);
 });
 
+test('esqueleto: comentário do CONTRATO copiado na assinatura não comenta a chave que o kit abre', op, async (t) => {
+  const p = comTs();
+  t.after(p.fim);
+  const r = await rodar(p, [cerca('export function validarCfop(cfop, ufOrig, ufDest) // string\n{\n}'), CORPO]);
+  assert.match(r.resposta, /^FEITO: escrito por partes/);
+  const codigo = fs.readFileSync(path.join(p.raiz, 'src/cfop.mjs'), 'utf8');
+  assert.match(codigo, /return '';/);
+  assert.deepEqual(checar(p.raiz, path.join(p.raiz, 'src/cfop.mjs')), []);
+});
+
 const comTeste = (codigo) => projeto({ config: { local: { ...local, fallback: '' } }, arquivos: {
   ...EDICAO, 'tests/cfop.test.mjs': "import assert from 'node:assert/strict';\nimport test from 'node:test';\nimport { velho } from '../src/cfop.mjs';\n\ntest('x', () => assert.equal(velho, 2));\n",
   'docs/planos/cfop.md': `# Plano CFOP\n\n## Sprint 1\n\n${TASK.replace('`npm test` verde', '`node --test tests/cfop.test.mjs` verde')}`,

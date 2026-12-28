@@ -5,7 +5,7 @@ import test from 'node:test';
 import { acharTypeScript, arquivosDoTs, mockOllama, projeto, TASK } from './apoio.mjs';
 import { carregar, lerPendentes } from '../nucleo/aprendizados.mjs';
 import { executarLocal, montarPedidoLocal } from '../nucleo/local.mjs';
-import { avaliarPesquisa, baixar, comoDado, limparConsulta, pesquisar, pesquisasGuardadas, semHtml, temaDaFalha } from '../nucleo/pesquisa.mjs';
+import { apiIncomum, avaliarPesquisa, baixar, comoDado, limparConsulta, pesquisar, pesquisasGuardadas, semHtml, temaDaFalha } from '../nucleo/pesquisa.mjs';
 
 const MDN = { documents: [{ mdn_url: '/en-US/docs/Web/JavaScript/Reference/Global_Objects/Map/entries', title: 'Map.prototype.entries()' }] };
 const PAGINA = { doc: { body: [{ type: 'prose', value: { content: '<p>The <code>entries()</code> method of Map returns an iterator.</p><pre>for (const [k, v] of map.entries()) {}</pre>' } }] } };
@@ -55,6 +55,40 @@ test('pesquisa: acha, guarda com fonte e não vai de novo à internet', async (t
   assert.equal(de.origem, 'guardada');
   assert.equal(net.vistos.length, antes);
   assert.notEqual((await pesquisar(p.cfg, 'Set union iterator', { fetchFn: net.f })).origem, 'guardada');
+});
+
+test('MDN com 10 páginas do mesmo assunto: fica com as primeiras, em vez de descartar todas', async (t) => {
+  const p = projeto();
+  t.after(p.fim);
+  const net = internet({
+    '/api/v1/search': { documents: Array.from({ length: 10 }, (_, i) => ({ mdn_url: `/en-US/docs/Web/JavaScript/Reference/Global_Objects/Intl/DurationFormat/p${i}`, title: `Intl.DurationFormat ${i}` })) },
+    'index.json': { doc: { body: [{ type: 'prose', value: { content: '<p>Intl.DurationFormat formats durations.</p>' } }, { type: 'prose', value: { title: 'See also', content: '<p>polyfill</p>' } }] } },
+    'api.stackexchange.com': { items: [] },
+  });
+  const r = await pesquisar(p.cfg, 'Intl.DurationFormat', { fetchFn: net.f });
+  assert.equal(r.texto.match(/^## /gm).length, 3);
+  assert.equal(net.vistos.filter((u) => u.includes('index.json')).length, 3);
+  assert.doesNotMatch(r.texto, /polyfill/);
+});
+
+test('recorte: cabe no limite, mostra os nomes que existem e não corta exemplo no meio', () => {
+  const opcoes = Array.from({ length: 30 }, (_, i) => `<dt><code>opcao${i}</code></dt><dd><p>Explica a opcao${i}. ${'texto '.repeat(30)}</p></dd>`).join('');
+  const pagina = semHtml(`<dl>${opcoes}</dl><pre>${'linha();\n'.repeat(400)}</pre>`);
+  assert.match(pagina, /^• opcao3: Explica a opcao3/m);
+  const visto = comoDado({ origem: 'internet', consulta: 'x', texto: `## Pagina\n${pagina}\nFONTE: https://a\n\n## Outra\nresumo curto\nFONTE: https://b` }, 'usa({ opcao17: 1 })');
+  assert.ok(visto.length < 3400, String(visto.length));
+  assert.match(visto, /Nomes que existem: opcao0, .*opcao29/);
+  assert.match(visto, /• opcao17: Explica/);
+  assert.match(visto, /FONTE: https:\/\/a[\s\S]*resumo curto\nFONTE: https:\/\/b/);
+  assert.equal((visto.match(/```/g) || []).length % 2, 0);
+});
+
+test('API pouco comum: pergunta por ela, sem apelido do projeto e sem o que todo modelo conhece', () => {
+  assert.equal(apiIncomum("const f = new Intl.DurationFormat('pt', { hour: 1 });").pergunta, 'Intl.DurationFormat');
+  assert.equal(apiIncomum('const c = structuredClone(x);').pergunta, 'structuredClone');
+  assert.deepEqual(apiIncomum("import { pipeline as enviarNotaFiscal } from 'node:stream/promises';"), { pergunta: 'stream/promises pipeline', modulo: 'stream' });
+  assert.equal(apiIncomum("import clienteSecreto from 'node:zlib';").pergunta, 'zlib');
+  for (const c of ["import fs from 'node:fs';\nfs.readFileSync(x);", 'Math.max(parseInt(a, 10), 1); setTimeout(f, 1); new Map(); Object.entries(x)', '// usa Intl.DurationFormat', 'nota.Intl.x; pedido.crypto()', '']) assert.equal(apiIncomum(c), null, c);
 });
 
 test('pesquisa não confirmada fica fora do contexto dos outros agentes', async (t) => {
@@ -174,6 +208,23 @@ test('regra errada: o modelo diz se falta informação; não falta, nada sai par
   assert.match(r.resposta, /^FALTA/);
   assert.equal(perguntou, 1);
   assert.deepEqual(net.vistos, []);
+});
+
+test('opção errada em API pouco comum: não dá erro, só o resultado sai diferente; pesquisa a API sem perguntar ao modelo', op, async (t) => {
+  const p = cenario();
+  t.after(p.fim);
+  const net = internet({ '/api/v1/search': { documents: [{ mdn_url: '/en-US/docs/Web/JavaScript/Reference/Global_Objects/Intl/ListFormat', title: 'Intl.ListFormat' }] }, 'ListFormat/index.json': { doc: { body: [{ type: 'prose', value: { content: '<p>Intl.ListFormat option is named type, not tipo.</p>' } }] } }, 'api.stackexchange.com': { items: [] } });
+  let n = 0;
+  let perguntou = 0;
+  const responder = (body) => {
+    if (body.format?.properties?.precisa) perguntou++;
+    const resp = body.messages.some((m) => /is named type/.test(m.content)) ? corpo('lista.toSorted()') : corpo(`[new Intl.ListFormat('pt', { tipo: ${n++} }).format([])]`);
+    return { ok: true, status: 200, json: async () => resp, text: async () => JSON.stringify(resp) };
+  };
+  const r = await rodar(p, [ESQUELETO, ...Array(40).fill(responder)], net);
+  assert.match(r.resposta, /DEPOIS DE PESQUISAR · CORREÇÃO PELO TESTE: 1 falha\(s\) → passou/);
+  assert.equal(perguntou, 0);
+  assert.ok(net.vistos.some((u) => /q=Intl\.ListFormat/.test(u)), net.vistos.join('\n'));
 });
 
 test('desligada na config: sem ferramenta e sem pesquisa', op, async (t) => {
