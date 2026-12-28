@@ -202,10 +202,14 @@ export function comoDado(r, codigo = '') {
 // Falha que é regra de negócio, digitação ou variável errada não se resolve com documentação.
 const SEM_DUVIDA = /ERR_(ASSERTION|TEST_FAILURE|MODULE_NOT_FOUND|UNSUPPORTED_ESM_URL_SCHEME)|Cannot (read|set) propert|is not (defined|iterable|a constructor)|before initialization|constant variable|already been declared|Unexpected|[Mm]issing|left-hand/;
 
+// Node 22 fora do terminal escreve em TAP, com mensagem, código e tipo em linhas separadas: junta como na saída comum.
+const semTap = (s) => s.replace(/^\s*error: (['"`])(.*)\1\n\s*code: '(\w+)'\n\s*name: '(\w+)'$/gm,
+  (_, aspas, msg, cod, tipo) => `${tipo}${cod === 'ERR_TEST_FAILURE' ? '' : ` [${cod}]`}: ${msg.replace(/\\(['"`\\])/g, '$1')}`);
+
 // Do erro ao assunto: nome que o modelo achou que existia, código de erro do Node ou mensagem do próprio JavaScript. null = não é falta de informação.
 // "codigo": a task e os arquivos do projeto. O que está lá é do projeto, e a internet não conhece.
 export function temaDaFalha(saida, codigo = '') {
-  const s = String(saida || '').replace(/\x1b\[[\d;]*[A-Za-z]/g, '');
+  const s = semTap(String(saida || '').replace(/\x1b\[[\d;]*[A-Za-z]/g, ''));
   const doProjeto = (n) => new RegExp(`(function|class|const|let|var|interface|type)\\s+${n}\\b|^\\s*(?:(?:async|static|public|private|#)\\s*)*${n}\\s*\\(`, 'm').test(codigo);
   const deOnde = (m) => (isBuiltin(m) ? { modulo: m.replace(/^node:/, '').split('/')[0] } : { pacote: m.split('/').slice(0, m.startsWith('@') ? 2 : 1).join('/') });
   const exporta = s.match(/requested module '([^'./][^']*)' does not provide an export named '(\w+)'/) || s.match(/Module '"([^"./][^"]*)"' has no exported member (?:named )?'(\w+)'/);

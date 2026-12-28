@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
@@ -155,6 +156,25 @@ test('tema da falha: só o que é falta de informação vira pesquisa', () => {
   for (const s of ['AssertionError [ERR_ASSERTION]: 2 !== undefined', "TypeError: Cannot read properties of undefined (reading 'x')", 'ReferenceError: agora is not defined', "Error [ERR_MODULE_NOT_FOUND]: Cannot find package 'lru-cache'", "SyntaxError: Identifier 'a' has already been declared", 'Error: saldo insuficiente']) assert.equal(temaDaFalha(s), null, s);
   assert.equal(temaDaFalha('TypeError: this.estoque.reservar is not a function', 'class Estoque {\n  async reservar(itens) {}\n}'), null);
   assert.equal(temaDaFalha('RangeError: duração inválida', "throw new RangeError('duração inválida')"), null);
+});
+
+test('tema da falha: a saída TAP, padrão do Node 22 fora do terminal, dá o mesmo tema da saída comum', (t) => {
+  const { NODE_TEST_CONTEXT: _, NODE_OPTIONS: __, ...env } = process.env;
+  const tema = (corpo, reporter) => {
+    const p = projeto({ arquivos: { 'a.test.mjs': `import assert from 'node:assert';\nimport path from 'node:path';\nimport test from 'node:test';\ntest('a', () => { ${corpo} });\n` } });
+    t.after(p.fim);
+    const r = spawnSync(process.execPath, ['--test', `--test-reporter=${reporter}`, 'a.test.mjs'], { cwd: p.raiz, env, encoding: 'utf8', windowsHide: true });
+    assert.match(r.stdout, reporter === 'tap' ? /^not ok 1/m : /✖/);
+    return temaDaFalha(r.stdout)?.pergunta ?? null;
+  };
+  for (const [corpo, esperado] of [
+    ['[].ordenarJa()', 'ordenarJa'],
+    ['path.join(5)', 'ERR_INVALID_ARG_TYPE The "path" argument must be of type string'],
+    // Com os dois tipos de aspas na mensagem, o TAP usa crase. O valor recebido continua fora da pergunta.
+    ["Buffer.alloc('Ana Souza')", 'ERR_INVALID_ARG_TYPE The "size" argument must be of type number'],
+    ['assert.equal(1, 2)', null],
+    ['let x; x.y', null],
+  ]) for (const reporter of ['spec', 'tap']) assert.equal(tema(corpo, reporter), esperado, `${reporter}: ${corpo}`);
 });
 
 const ts = acharTypeScript();
