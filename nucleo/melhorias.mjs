@@ -21,8 +21,47 @@ const USA_SENHA_CURTA = /\b(sqlcmd|bcp|osql|isql|gbak|gfix|mysql\w*|mariadb[\w-]
 const semSenha = (s) => { const t = mascarar(s).replace(SENHA, '$1[REDACTED]'); return USA_SENHA_CURTA.test(t) ? t.replace(SENHA_CURTA, '$1[REDACTED]') : t; };
 const limpar = (s, max) => semSenha(String(s || '')).replace(/\s+/g, ' ').trim().slice(0, max);
 
-// shortcut: acima de 1 MB para de guardar bloqueio (erro e sugestão continuam); criar rotação se encher de verdade.
+// shortcut: acima de 1 MB rotaciona preservando todas as marcas "resolvido" e os eventos mais recentes.
 export const cheia = () => { try { return fs.statSync(arquivo()).size > CHEIO; } catch { return false; } };
+
+export function rotacionarMelhorias({ maxBytes = CHEIO, manterBytes = Math.floor(CHEIO / 2), forcar = false } = {}) {
+  const f = arquivo();
+  if (!fs.existsSync(f)) return { rotacionado: false, antes: 0, depois: 0, removidas: 0 };
+  const antes = fs.statSync(f).size;
+  if (!forcar && antes <= maxBytes) return { rotacionado: false, antes, depois: antes, removidas: 0 };
+  const soltar = travar(`${f}.lock`, { espera: 1000 });
+  if (!soltar) return { rotacionado: false, antes, depois: antes, removidas: 0 };
+  try {
+    const bruto = fs.readFileSync(f, 'utf8').split('\n').filter(Boolean);
+    const marcas = [];
+    const eventos = [];
+    for (const l of bruto) {
+      try {
+        const x = JSON.parse(l);
+        if (x.tipo === RESOLVIDO) marcas.push(l);
+        else eventos.push(l);
+      } catch { /* descarta linha corrompida */ }
+    }
+    const mantidos = [];
+    let bytes = 0;
+    for (let i = eventos.length - 1; i >= 0; i--) {
+      const tam = Buffer.byteLength(eventos[i], 'utf8') + 1;
+      if (mantidos.length && bytes + tam > manterBytes) break;
+      mantidos.push(eventos[i]);
+      bytes += tam;
+    }
+    mantidos.reverse();
+    const finais = [...marcas, ...mantidos];
+    const conteudo = finais.length ? `${finais.join('\n')}\n` : '';
+    const tmp = `${f}.${process.pid}.tmp`;
+    fs.writeFileSync(tmp, conteudo);
+    try { fs.renameSync(tmp, f); } catch { fs.writeFileSync(f, conteudo); fs.rmSync(tmp, { force: true }); }
+    const depois = Buffer.byteLength(conteudo, 'utf8');
+    return { rotacionado: true, antes, depois, removidas: Math.max(0, bruto.length - finais.length) };
+  } finally {
+    soltar();
+  }
+}
 
 // Versão e data de instalação dizem se a falha é de antes ou de depois de uma correção.
 function versaoKit() {
@@ -40,8 +79,9 @@ export function anexar(f, item) {
 
 // Nunca lança: coletar não pode derrubar uma trava nem o trabalho. Devolve se gravou.
 export function registrar(cfg, { tipo, texto, alvo, ia = '', agente = '' }) {
-  if (process.env.KIT_SEM_REGISTRO || (tipo === 'bloqueio' && cheia())) return false;
+  if (process.env.KIT_SEM_REGISTRO) return false;
   try {
+    if (cheia()) rotacionarMelhorias();
     anexar(arquivo(), { quando: new Date().toISOString(), tipo, projeto: path.basename(cfg.principal || cfg.raiz), ia, agente, kit: versaoKit(), texto: limpar(texto, 600), alvo: limpar(alvo, 300) });
     return true;
   } catch {

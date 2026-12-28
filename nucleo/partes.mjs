@@ -316,7 +316,7 @@ export function montarBase({ cfg, dir, task, instrucao, contexto, prontos = [] }
 
 // perguntar(messages, { temperatura }) → { texto, cortada } · gravar(rel, conteudo) → '' ou o motivo do bloqueio
 // Pede um trecho ao modelo, encaixa no arquivo, grava e confere. aindaNaoExistem: arquivos da mesma task que virão depois; importar um deles não é erro deste.
-export function escritor({ dir, rel, perguntar, gravar, aindaNaoExistem = [], semPrefill = false, log = () => {} }) {
+export function escritor({ dir, rel, perguntar, gravar, aindaNaoExistem = [], semPrefill = false, guia = '', log = () => {} }) {
   const abs = path.resolve(dir, rel);
   const ts = () => acharTs(path.dirname(abs));
   const linguagem = /tsx?$/i.test(rel) ? 'ts' : 'js';
@@ -352,8 +352,9 @@ export function escritor({ dir, rel, perguntar, gravar, aindaNaoExistem = [], se
     for (let n = 0; n < tentativas; n++) {
       // Se o erro anterior pede um import novo (ex.: node:crypto), não abre o corpo "{" no prefill para deixar o modelo escrever o import antes.
       const comeco = precisaImport ? prefillLivre : prefillCompleto;
+      const sistema = guia ? `${SISTEMA}\n\n${guia}` : SISTEMA;
       const mensagens = [
-        { role: 'system', content: SISTEMA },
+        { role: 'system', content: sistema },
         { role: 'user', content: pergunta + recado },
         ...(semPrefill ? [] : [{ role: 'assistant', content: comeco }]),
       ];
@@ -467,8 +468,8 @@ export function arquivoCompacto(ts, rel, texto, alvo, assunto, max = MAX_ARQUIVO
   return melhor;
 }
 
-export async function escreverPorPartes({ dir, rel, base, pedido, perguntar, gravar, aindaNaoExistem = [], arquivos = [], novos = [], contrato = [], log = () => {} }) {
-  const { abs, ts, linguagem, erros, tentar } = escritor({ dir, rel, perguntar, gravar, aindaNaoExistem, log });
+export async function escreverPorPartes({ dir, rel, base, pedido, perguntar, gravar, aindaNaoExistem = [], arquivos = [], novos = [], contrato = [], guia = '', log = () => {} }) {
+  const { abs, ts, linguagem, erros, tentar } = escritor({ dir, rel, perguntar, gravar, aindaNaoExistem, guia, log });
   const antes = fs.existsSync(abs) ? lerTexto(abs) : null;
 
   let texto = antes;
@@ -567,8 +568,8 @@ export function anexarTestes(ts, nome, atual, novoBloco) {
 }
 
 // Arquivo de teste novo escrito em lotes curtos (2 casos por vez), validado pelo TypeScript (com aindaVaiNascer) a cada lote.
-export async function escreverTestesPorPartes({ dir, rel, base, casos, vizinho = '', pedido, perguntar, gravar, log = () => {} }) {
-  const { abs, ts, linguagem, erros, tentar } = escritor({ dir, rel, perguntar, gravar, log });
+export async function escreverTestesPorPartes({ dir, rel, base, casos, vizinho = '', pedido, perguntar, gravar, guia = '', log = () => {} }) {
+  const { abs, ts, linguagem, erros, tentar } = escritor({ dir, rel, perguntar, gravar, guia, log });
   const loteTam = 2;
   const lotes = [];
   for (let i = 0; i < casos.length; i += loteTam) lotes.push(casos.slice(i, i + loteTam));

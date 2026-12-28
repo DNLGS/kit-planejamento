@@ -17,9 +17,11 @@ import { encerrar, preparar, vincular } from './despacho.mjs';
 import { perfilDe } from './escopo.mjs';
 import { donoAtual } from './estado.mjs';
 import { antes, depoisDeEditar } from './eventos.mjs';
+import { montarGuiaLinguagem } from './guia-linguagem.mjs';
 import { arquivosPorPartes, casosDeTeste, encaixar, escreverPorPartes, escreverTestesPorPartes, exportadosNoContrato, funcoesDe, montarBase, restantes } from './partes.mjs';
 import { criarPesquisador } from './pesquisa.mjs';
 import { procurar } from './procurar.mjs';
+import { chamarOpenAI, ehProvedorOpenAI, statusOpenAI } from './provedor-local.mjs';
 import { ehSegredo } from './seguranca.mjs';
 import { acharTask, comandosDoPronto, ehFormatador, ehFormatadorEmMassa, soConfereFormato } from './tarefas.mjs';
 
@@ -67,12 +69,17 @@ function textoLocal(nome) {
   return lerMd(path.join(TEXTOS, 'agentes', `${nome}.md`)).corpo.replace(/^- O próprio kit atrapalhou.*\n?/gm, '');
 }
 
-export function promptSistema(cfg, agente, cli) {
-  const corpo = textoLocal(perfilDe(agente).base);
+export function promptSistema(cfg, agente, cli, { raiz = '', task = null } = {}) {
+  const perfil = perfilDe(agente);
+  const corpo = textoLocal(perfil.base);
   const esp = cfg.ativo ? especialidades(cfg).find((e) => e.nome === agente) : null;
+  const guia = ['codigo', 'teste'].includes(perfil.escreve)
+    ? montarGuiaLinguagem(cfg, { raiz: raiz || cfg?.raiz, arquivos: task?.escrita || [] })
+    : '';
   return [
     corpo,
     esp?.corpo ? `## ESPECIALIDADE\n${esp.corpo}` : '',
+    guia ? `## GUIA DA LINGUAGEM\n${guia}` : '',
     /RETORNO/.test(corpo) ? '' : textoLocal('_retorno'),
     `## FERRAMENTAS
 - Só as da lista. Nunca invente conteúdo de arquivo nem saída de comando.
@@ -738,11 +745,23 @@ function noAr(cfg, st, texto) {
   return { ok: false, texto: `${texto}\nFalta o modelo ${nome}. ${resto}.` };
 }
 
+export async function statusLocal(cfg, op = {}) {
+  const url = cfg?.local?.url || 'http://127.0.0.1:11434';
+  return ehProvedorOpenAI(cfg?.local) ? statusOpenAI(url, { ...op, localCfg: cfg.local }) : statusOllama(url, op);
+}
+
 // Ollama parado com local.ativo mandaria tudo para a nuvem sem aviso: liga e espera responder. Não ligou → quem chamou não deve seguir.
-export async function ligarOllama(cfg, { status = statusOllama, abrir = abrirOllama, esperaMs = 45000, intervaloMs = 1000 } = {}) {
+export async function ligarOllama(cfg, { status = null, abrir = abrirOllama, esperaMs = 45000, intervaloMs = 1000 } = {}) {
   if (!usaLocal(cfg)) return { ok: true, texto: 'Agente local desativado: nada a ligar.' };
   const url = String(cfg.local.url || 'http://127.0.0.1:11434');
-  const no = await status(url, { timeoutMs: 3000 });
+  if (ehProvedorOpenAI(cfg.local)) {
+    const st = await (status ? status(url, { timeoutMs: 3000 }) : statusOpenAI(url, { timeoutMs: 3000, localCfg: cfg.local }));
+    if (!st.online) return { ok: false, texto: `Servidor OpenAI-compatible não responde em ${url}: ${st.erro}. Inicie o servidor e rode de novo.` };
+    if (!st.modelos.length) return { ok: true, texto: `Servidor OpenAI-compatible no ar (${url}).` };
+    return noAr(cfg, st, `Servidor OpenAI-compatible no ar (${url}).`);
+  }
+  const consultar = status || statusOllama;
+  const no = await consultar(url, { timeoutMs: 3000 });
   if (no.online) return noAr(cfg, no, `Ollama no ar (${url}).`);
   const falhou = (motivo) => ({ ok: false, texto: `Ollama não responde em ${url} e local.ativo está ligado: ${motivo}. Inicie o Ollama e rode de novo, ou desligue local.ativo para usar só a nuvem.` });
   if (!nestaMaquina(url)) return falhou('o endereço é de outra máquina, o kit não liga');
@@ -751,7 +770,7 @@ export async function ligarOllama(cfg, { status = statusOllama, abrir = abrirOll
   const fim = Date.now() + esperaMs;
   do {
     await new Promise((r) => { setTimeout(r, intervaloMs); });
-    const agora = await status(url, { timeoutMs: 3000 });
+    const agora = await consultar(url, { timeoutMs: 3000 });
     if (agora.online) return { ligou: true, ...noAr(cfg, agora, `Ollama estava parado: ligado pelo kit (${url}).`) };
     const erro = erroAoAbrir?.();
     if (erro) return falhou(erro);
@@ -942,7 +961,9 @@ async function enviar(ex, messages, { comTools = false, opcoes, formato } = {}) 
   const mescladas = { ...extraTentativa, ...opcoesConfig, ...opcoes };
   const ativo = painelAtivo();
   const stream = ativo ? emissorStream(ex) : null;
-  const chamar = () => chamarOllama({ url, modelo: ex.modeloAtivo, messages, tools: comTools ? ex.tools : undefined, contexto, pensar: ex.pensar, timeoutMs: ex.timeoutMs, fetchFn: ex.fetchFn, opcoes: mescladas, formato, manter: localCfg.manterCarregado, onStream: stream?.onStream });
+  const chamar = () => (ehProvedorOpenAI(localCfg)
+    ? chamarOpenAI({ url, modelo: ex.modeloAtivo, messages, tools: comTools ? ex.tools : undefined, contexto, timeoutMs: ex.timeoutMs, fetchFn: ex.fetchFn, opcoes: mescladas, formato, localCfg, onStream: stream?.onStream })
+    : chamarOllama({ url, modelo: ex.modeloAtivo, messages, tools: comTools ? ex.tools : undefined, contexto, pensar: ex.pensar, timeoutMs: ex.timeoutMs, fetchFn: ex.fetchFn, opcoes: mescladas, formato, manter: localCfg.manterCarregado, onStream: stream?.onStream }));
   let res;
   try {
     res = await chamar();
@@ -956,6 +977,7 @@ async function enviar(ex, messages, { comTools = false, opcoes, formato } = {}) 
   } finally {
     stream?.fim();
   }
+  ex.promptTokens += Number(res.prompt_eval_count || 0);
   ex.evalTokens += Number(res.eval_count || 0);
   ex.evalNs += Number(res.eval_duration || 0);
   ex.ultimoPromptTokens = Number(res.prompt_eval_count || 0);
@@ -1111,7 +1133,7 @@ async function usarFerramentas(ex, messages, msg, nativas, chamadas) {
 // Conversa com ferramentas. Devolve a resposta final do modelo.
 async function conversar(ex, pedidoFinal) {
   const messages = [
-    { role: 'system', content: promptSistema(ex.cfg, ex.nomeAgente, ex.cli) },
+    { role: 'system', content: promptSistema(ex.cfg, ex.nomeAgente, ex.cli, { raiz: ex.dirTrabalho, task: ex.task }) },
     { role: 'user', content: pedidoFinal },
   ];
   const conversa = { messages, cobrancas: 0, cutucado: false };
@@ -1165,6 +1187,7 @@ async function corrigir(ex) {
   const { cfg, ctx, task, dirTrabalho, instrucao, contexto, log } = ex;
   const arquivos = alterados(ctx).map((abs) => barras(relativo(dirTrabalho, abs) ?? abs));
   if (!arquivos.length || naoCompila(ctx).length || !comandosDeTeste(ctx, task).length) return '';
+  const guia = montarGuiaLinguagem(cfg, { raiz: dirTrabalho, arquivos });
   const tentar = (extra = '', voltas = undefined) => corrigirPeloTeste({
     dir: dirTrabalho,
     arquivos,
@@ -1175,6 +1198,7 @@ async function corrigir(ex) {
     gravar: (...a) => gravarParte(ex, ...a),
     testar: () => rodarTestes(ctx, task),
     pensar: ex.pensar,
+    guia,
     log,
     voltas,
   });
@@ -1210,7 +1234,8 @@ async function porPartes(ex) {
   const feitos = [];
   for (const [i, rel] of novos.entries()) {
     const base = montarBase({ cfg, dir: dirTrabalho, task, instrucao, contexto, prontos: novos.slice(0, i) });
-    const escrever = (extra = '') => escreverPorPartes({ dir: dirTrabalho, rel, base: base + extra, pedido: instrucao || task.titulo, perguntar: (...a) => perguntarParte(ex, ...a), gravar: (...a) => gravarParte(ex, ...a), aindaNaoExistem: novos.slice(i + 1), arquivos: task.escrita.map((a) => a.caminho), novos, contrato, log });
+    const guia = montarGuiaLinguagem(cfg, { raiz: dirTrabalho, arquivos: [rel] });
+    const escrever = (extra = '') => escreverPorPartes({ dir: dirTrabalho, rel, base: base + extra, pedido: instrucao || task.titulo, perguntar: (...a) => perguntarParte(ex, ...a), gravar: (...a) => gravarParte(ex, ...a), aindaNaoExistem: novos.slice(i + 1), arquivos: task.escrita.map((a) => a.caminho), novos, contrato, guia, log });
     let r = await escrever();
     if (!r.bloqueado && (!r.criado || r.faltam.length)) {
       const info = await ex.internet.sobreFalha(r.criado ? r.faltam.map((x) => x.erro).join('\n') : r.erro, codigoDaTask(ex));
@@ -1244,7 +1269,8 @@ async function testesPorPartes(ex) {
     if (irmao) vizinho = lerTexto(path.join(pasta, irmao)).split(/\r?\n/).slice(0, 30).join('\n');
   }
   const base = montarBase({ cfg, dir: dirTrabalho, task, instrucao, contexto });
-  const r = await escreverTestesPorPartes({ dir: dirTrabalho, rel, base, casos, vizinho, pedido: instrucao || task.titulo, perguntar: (...a) => perguntarParte(ex, ...a), gravar: (...a) => gravarParte(ex, ...a), log });
+  const guia = montarGuiaLinguagem(cfg, { raiz: dirTrabalho, arquivos: [rel] });
+  const r = await escreverTestesPorPartes({ dir: dirTrabalho, rel, base, casos, vizinho, pedido: instrucao || task.titulo, perguntar: (...a) => perguntarParte(ex, ...a), gravar: (...a) => gravarParte(ex, ...a), guia, log });
   if (!r.criado) return { resposta: `FALTA: ${rel} — o modelo local não conseguiu iniciar o teste: ${r.erro}` };
   if (r.faltam.length) return { resposta: `FALTA: ${rel} — escritos ${r.casosFeitos}/${casos.length} caso(s); faltaram: ${r.faltam.join(' · ')}` };
   return { resposta: `FEITO: teste escrito por partes: ${rel} (${r.casosFeitos} caso(s))` };
@@ -1325,7 +1351,14 @@ async function responder(ex, prontas, promptUsuario) {
   return resposta;
 }
 
-const telemetria = (ex) => ({ modelo: ex.modeloAtivo, usouFallback: ex.usouFallback, passos: ex.passosAcumulados + ex.passos + ex.passosDasPartes, picoContexto: ex.picoContexto, modo: ex.modo });
+const telemetria = (ex) => ({
+  modelo: ex.modeloAtivo,
+  usouFallback: ex.usouFallback,
+  passos: ex.passosAcumulados + ex.passos + ex.passosDasPartes,
+  picoContexto: ex.picoContexto,
+  modo: ex.modo,
+  ...(ex.promptTokens || ex.evalTokens ? { tokens: { entrada: ex.promptTokens, saida: ex.evalTokens } } : {}),
+});
 
 const capturarArquivos = (ctx) => new Map([...ctx.originais.keys()].map((abs) => [abs, lerSeHouver(abs)]));
 
@@ -1451,6 +1484,7 @@ export async function executarLocal({
     passosDasPartes: 0,
     passosAcumulados: 0,
     opcoesTentativa: null,
+    promptTokens: 0,
     evalTokens: 0,
     evalNs: 0,
     ultimoPromptTokens: 0,

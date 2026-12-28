@@ -1,14 +1,17 @@
 // Onde o projeto parou: usado no início da sessão, em /andamento e ao concluir task.
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
+import path from 'node:path';
 import { lerFila, lerPendentes, porMigrar } from './aprendizados.mjs';
 import { candidatos } from './arquivo.mjs';
 import { faltaBuild } from './build.mjs';
-import { mesmo, noCheckout } from './caminhos.mjs';
+import { barras, ehDocumento, mesmo, noCheckout } from './caminhos.mjs';
+import { registrarEdicao } from './despacho.mjs';
 import { atualizar, emAndamento, lerEstado } from './estado.mjs';
 import { disjuntor, listarMelhorias } from './melhorias.mjs';
 import { vault } from './obsidian.mjs';
 import { lerPendencias } from './rodar.mjs';
-import { acharTask, direta, listarTasks, marcarFeitas, prontas } from './tarefas.mjs';
+import { acharTask, direta, listarTasks, marcarFeitas, prontas, reabrirTask } from './tarefas.mjs';
 
 export function resumo(cfg, { curto = false } = {}) {
   const t = listarTasks(cfg);
@@ -89,4 +92,64 @@ export function concluir(cfg, id, { forcar = '' } = {}) {
   fs.writeFileSync(t.arquivo, md);
   atualizar(cfg.principal, (x) => { delete x.rodadas[id]; delete x.reprocessos[id]; delete x.vereditos[id]; });
   return `${id} concluída${faltas.length ? ` (forçada: ${forcar}; pendências: ${faltas.join('; ')})` : ''}`;
+}
+
+// Reverte uma task concluída com segurança (git revert, nunca reset --hard) e reabre o checkbox no plano.
+export function desfazer(cfg, id, { semGit = false, simular = false, sessao } = {}) {
+  const t = acharTask(cfg, id);
+  if (!t) {
+    const arq = listarTasks(cfg, { arquivadas: true }).find((x) => x.id === id);
+    if (arq) throw new Error(`${id} está arquivada em ${barras(path.relative(cfg.raiz, arq.arquivo))}. Mova o plano de volta antes de desfazer`);
+    throw new Error(`${id} não existe`);
+  }
+  if (!t.feita) throw new Error(`${id} ainda não está concluída`);
+
+  const git = (...a) => execFileSync('git', ['-C', cfg.raiz, ...a], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true }).trim();
+  const commits = [];
+  if (!semGit) {
+    let sujo = '';
+    try {
+      sujo = git('status', '--porcelain', '--untracked-files=no');
+    } catch (e) { throw new Error(`repositório git indisponível (use --sem-git para só reabrir a task): ${(e.stderr || e.message).trim()}`); }
+    if (sujo) throw new Error('há alterações sem commit neste checkout. Faça commit ou limpe antes de desfazer (ou use --sem-git)');
+    const reId = new RegExp(`\\b${id}\\b`, 'i');
+    const log = git('log', '-n', '100', '--no-merges', '--format=%H%x09%s');
+    for (const l of log.split(/\r?\n/).filter(Boolean)) {
+      const [sha, ...resto] = l.split('\t');
+      const assunto = resto.join('\t');
+      if (/^Revert\s/i.test(assunto)) continue;
+      if (reId.test(assunto)) commits.push({ sha, assunto });
+    }
+  }
+
+  if (simular) {
+    return [
+      'SIMULAÇÃO, nada foi alterado',
+      ...(commits.length ? commits.map((c) => `reverteria commit ${c.sha.slice(0, 7)} (${c.assunto})`) : [semGit ? 'sem alteração no git (--sem-git)' : `nenhum commit citando ${id} encontrado (só reabriria a task)`]),
+      `reabriria ${id} em ${barras(path.relative(cfg.raiz, t.arquivo))}`,
+    ].join('\n');
+  }
+
+  const revertidos = [];
+  const ident = (() => {
+    try { git('var', 'GIT_COMMITTER_IDENT'); git('var', 'GIT_AUTHOR_IDENT'); return []; } catch { return ['-c', 'user.name=kit-agentes', '-c', 'user.email=kit-agentes@localhost']; }
+  })();
+  for (const c of commits) {
+    const antes = git('rev-parse', 'HEAD');
+    try {
+      git(...ident, 'revert', '--no-edit', c.sha);
+    } catch (e) {
+      try { git('revert', '--abort'); } catch { /* ok */ }
+      throw new Error(`conflito ao reverter ${c.sha.slice(0, 7)} (${c.assunto}): revert abortado, nada foi alterado. ${(e.stderr || e.message).trim()}`);
+    }
+    revertidos.push(c.sha.slice(0, 7));
+    for (const f of git('diff', '--name-only', '--relative', '-z', antes, 'HEAD').split('\0')) {
+      if (f && !ehDocumento(f, cfg.docsDir)) registrarEdicao(cfg, path.join(cfg.raiz, f), sessao);
+    }
+  }
+
+  const { md, reaberta } = reabrirTask(fs.readFileSync(t.arquivo, 'utf8'), id);
+  if (reaberta) fs.writeFileSync(t.arquivo, md);
+  atualizar(cfg.principal, (x) => { delete x.rodadas[id]; delete x.reprocessos[id]; delete x.vereditos[id]; });
+  return `${id} desfeita e reaberta em ${barras(path.relative(cfg.raiz, t.arquivo))}${revertidos.length ? ` (revert: ${revertidos.join(', ')})` : ''}`;
 }

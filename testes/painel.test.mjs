@@ -3,12 +3,15 @@ import http from 'node:http';
 import path from 'node:path';
 import test from 'node:test';
 import { projeto } from './apoio.mjs';
+import { anotarPendentes, lerPendentes } from '../nucleo/aprendizados.mjs';
 import { lerAtividades, listarProjetos, painelAtivo, registrarAtividade } from '../nucleo/atividade.mjs';
 import { lerConfig } from '../nucleo/config.mjs';
 import { encerrar, preparar, vincular } from '../nucleo/despacho.mjs';
 import { antes, depoisDeEditar } from '../nucleo/eventos.mjs';
 import { executarLocal, montarPedidoLocal } from '../nucleo/local.mjs';
+import { listarMelhorias, registrar as registrarMelhoria } from '../nucleo/melhorias.mjs';
 import { iniciarServidorPainel } from '../nucleo/painel.mjs';
+import { estaPausado, lerPendencias, registrarPendencia } from '../nucleo/rodar.mjs';
 
 test('atividade: mascara segredos, respeita KIT_SEM_REGISTRO e registra projeto automaticamente', (t) => {
   const p = projeto();
@@ -173,4 +176,60 @@ test('painel + local: Ollama usa stream:true só com painel aberto e reconstrói
   assert.ok(streams.some((x) => x.extra?.canal === 'pensamento' && x.extra?.trecho.includes('analisando')));
   assert.ok(streams.some((x) => x.extra?.canal === 'texto' && x.extra?.trecho.includes('ACHADO: src/cte.mjs:1')));
   assert.ok(passos.some((x) => x.extra?.promptTokens === 120 && x.extra?.modelo === 'qwen3:8b'));
+});
+
+test('painel: ações POST exigem token e origin válido e operam pendências, aprendizados, melhorias e pausa', async (t) => {
+  const p = projeto();
+  t.after(p.fim);
+  const cfg = lerConfig(p.raiz);
+
+  registrarPendencia(cfg.principal, { id: 'T-012', motivo: 'confirmar regra fiscal' });
+  anotarPendentes(cfg, ['## Regra fiscal\nTIPO: decisao\nCAUSA: x\nSOLUCAO: y']);
+  registrarMelhoria(cfg, { tipo: 'bloqueio', texto: 'bloqueio painel teste', alvo: 'x', ia: 'claude' });
+  const [mel] = listarMelhorias({ projeto: path.basename(cfg.principal) });
+
+  const painel = await iniciarServidorPainel({
+    porta: 0,
+    raiz: p.raiz,
+    ollamaStatus: async (url) => ({ online: false, url, erro: 'off', modelos: [], carregados: [] }),
+  });
+  t.after(() => painel.fechar());
+
+  // Sem token -> 403
+  const semToken = await fetch(`${painel.url}/api/rodar/pausar`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ raiz: cfg.principal, pausar: true }),
+  });
+  assert.equal(semToken.status, 403);
+
+  // Origin externa -> 403
+  const origemRuim = await fetch(`${painel.url}/api/rodar/pausar`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-kit-token': painel.token, origin: 'https://evil.example' },
+    body: JSON.stringify({ raiz: cfg.principal, pausar: true }),
+  });
+  assert.equal(origemRuim.status, 403);
+
+  const post = (rota, body) => fetch(`${painel.url}${rota}`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-kit-token': painel.token },
+    body: JSON.stringify(body),
+  });
+
+  // Pausar fila
+  assert.equal((await post('/api/rodar/pausar', { raiz: cfg.principal, pausar: true })).status, 200);
+  assert.equal(estaPausado(cfg.principal), true);
+
+  // Resolver pendência
+  assert.equal((await post('/api/pendencias/resolver', { raiz: cfg.principal, id: 'T-012' })).status, 200);
+  assert.equal(lerPendencias(cfg.principal).length, 0);
+
+  // Aprovar aprendizado
+  assert.equal((await post('/api/aprendizados/resolver', { raiz: cfg.principal, indices: [1], descartar: false })).status, 200);
+  assert.equal(lerPendentes(cfg).length, 0);
+
+  // Resolver melhoria como normal
+  assert.equal((await post('/api/melhorias/resolver', { chaves: [mel.chave], normal: true })).status, 200);
+  assert.equal(listarMelhorias({ projeto: path.basename(cfg.principal) }).some((x) => x.chave === mel.chave), false);
 });

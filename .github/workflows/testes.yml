@@ -4,6 +4,7 @@ on:
   pull_request:
   push:
     branches: [main]
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -14,12 +15,12 @@ concurrency:
 
 jobs:
   testes:
-    # O kit só é testado no Windows.
-    runs-on: windows-latest
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
+        os: [windows-latest, ubuntu-latest]
         node: [22, 24]
     steps:
       - uses: actions/checkout@v4
@@ -27,6 +28,23 @@ jobs:
         with:
           node-version: ${{ matrix.node }}
       # Sem TypeScript na máquina, os testes que dependem dele são pulados em silêncio.
+      - name: TypeScript para os testes
+        shell: bash
+        run: |
+          npm install --global typescript@5.9.3
+          echo "KIT_TS=$(npm root --global)/typescript" >> "$GITHUB_ENV"
+      - run: npm test
+
+  testes-macos:
+    # Runners macOS gratuitos podem ficar longos minutos em fila: roda em push na main ou sob demanda.
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
       - name: TypeScript para os testes
         shell: bash
         run: |

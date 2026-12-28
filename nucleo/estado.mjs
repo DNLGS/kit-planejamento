@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 
 const VAZIO = { sujo: {}, editou: {}, semBuild: {}, cobrouBuild: {}, build: null, agentes: {}, rodadas: {}, reprocessos: {}, vereditos: {}, despachos: [], testes: null };
-const IGNORAR = 'estado.json\n*.lock\n*.tmp\nfila/\nrelatorio-testes.md\nerros.log\npendencias.json\n';
+const IGNORAR = 'estado.json\n*.lock\n*.tmp\nfila/\nrelatorio-testes.md\nerros.log\npendencias.json\npausar.flag\n';
 const pasta = (raiz) => path.join(raiz, '.kit');
 
 export function garantirPasta(raiz) {

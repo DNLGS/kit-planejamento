@@ -41,6 +41,26 @@ function respostaDe(e) {
   return !relatorio || texto.includes(relatorio) ? texto : `${relatorio}\n${texto}`;
 }
 
+// Soma uso de tokens e pega o último modelo citado na transcrição do subagente (Claude Code).
+function usoDaTranscricao(e) {
+  let entrada = 0;
+  let saida = 0;
+  let cache = 0;
+  let modelo = '';
+  for (const linha of transcricaoDe(e).split('\n')) {
+    let x;
+    try { x = JSON.parse(linha); } catch { continue; }
+    const m = x?.message || x;
+    if (m?.model) modelo = String(m.model);
+    const u = m?.usage || x?.usage;
+    if (!u || typeof u !== 'object') continue;
+    entrada += Number(u.input_tokens || 0);
+    saida += Number(u.output_tokens || 0);
+    cache += Number(u.cache_read_input_tokens || 0);
+  }
+  return (entrada || saida || cache) ? { modelo, entrada, saida, cache } : null;
+}
+
 function achar(cfg, e) {
   for (let i = 0; i < 8; i++) {
     const v = lerEstado(cfg.principal).agentes[e.agent_id] || vincular(cfg, e.agent_id, e.agent_type, pedidoDe(e));
@@ -125,7 +145,7 @@ export function tratar(e) {
   if (!cfg.ativo) return null;
   if (evento === 'SubagentStop') {
     achar(cfg, e);
-    const r = encerrar(cfg, e.agent_id, respostaDe(e));
+    const r = encerrar(cfg, e.agent_id, respostaDe(e), { uso: usoDaTranscricao(e) });
     if (!r?.semVeredito || e.stop_hook_active) return null;
     registrar(cfg, { tipo: 'sem veredito', texto: 'terminou sem VEREDITO e foi cobrado', ia: 'claude', agente: e.agent_type });
     return { decision: 'block', reason: '[kit] faltou o veredito. Repita o retorno terminando com "VEREDITO: APROVADO" ou "VEREDITO: REPROVADO"' };

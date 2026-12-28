@@ -70,8 +70,9 @@ const igual = (a, b) => [a, b].map((s) => s.replace(/[\da-f]{8}-[\da-f-]{27}|\d+
 // Lugares do projeto citados na falha: "arquivo:linha".
 function citados(dir, saida) {
   const lugares = [];
-  for (const m of semCor(saida).matchAll(/((?:[A-Za-z]:)?[\w@.\\/-]+\.[mc]?[jt]sx?):(\d+)/g)) {
-    const abs = path.resolve(dir, m[1].replace(/^\/+(?=[A-Za-z]:)/, ''));
+  for (const m of semCor(saida).replace(/\bfile:\/\//gi, '').matchAll(/((?:[A-Za-z]:)?[\w@.\\/-]+\.[mc]?[jt]sx?):(\d+)/g)) {
+    const bruto = m[1].replace(/^\/+(?=[A-Za-z]:)/, '').replace(/^\/+/, '/');
+    const abs = path.resolve(dir, bruto);
     const rel = relativo(dir, abs);
     if (rel && fs.existsSync(abs) && !/(^|\/)node_modules\//.test(barras(rel))) lugares.push({ rel: barras(rel), linha: Number(m[2]) });
   }
@@ -143,7 +144,7 @@ export function simplificacaoSuspeita(antesTexto, depoisTexto) {
 const parou = (e) => ` (interrompida: ${e.message.slice(0, 200)})`;
 
 // testar() devolve { passou, saida }. original(rel) devolve o texto de antes do agente. Nunca termina pior do que começou.
-export async function corrigirPeloTeste({ dir, arquivos, original, baseDe, pedido, perguntar, gravar, testar, log = () => {}, voltas = VOLTAS, pensar = false }) {
+export async function corrigirPeloTeste({ dir, arquivos, original, baseDe, pedido, perguntar, gravar, testar, log = () => {}, voltas = VOLTAS, pensar = false, guia = '' }) {
   let atual = testar();
   if (atual.passou) return null;
   if (AMBIENTE.test(semCor(atual.saida))) return { passou: false, ambiente: true, resultado: atual, texto: 'CORREÇÃO PELO TESTE: não tentei, a falha é do ambiente ou da trava, não do código' };
@@ -183,7 +184,7 @@ export async function corrigirPeloTeste({ dir, arquivos, original, baseDe, pedid
     const abs = path.resolve(dir, f.rel);
     const bruto = lerTexto(abs);
     const comFim = (x) => (bruto.includes('\r\n') ? x.replace(/\r?\n/g, '\r\n') : x); // quebra de linha do Windows fica como estava
-    const { ts, linguagem, tentar } = escritor({ dir, rel: f.rel, perguntar, gravar: (rel, x) => gravar(rel, comFim(x)), semPrefill: Boolean(pensar), log });
+    const { ts, linguagem, tentar } = escritor({ dir, rel: f.rel, perguntar, gravar: (rel, x) => gravar(rel, comFim(x)), semPrefill: Boolean(pensar), guia, log });
     const nomes = todas.filter((x) => x.rel === f.rel).map((x) => x.nome);
     tentadas.add(chave(f));
     let novo = null;

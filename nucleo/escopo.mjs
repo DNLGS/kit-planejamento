@@ -276,6 +276,7 @@ function ehBuscaLivreSegura(ctx, perfil, cmd) {
     const t = tokens[i].replace(/^["']|["']$/g, '');
     if (/^\.\.(?:[\\/]|$)|[\\/]\.\.(?:[\\/]|$)/.test(t)) return false;
     if (gitGrep || FLAG_PADRAO.test(tokens[i - 1])) continue;
+    if (/^[a-zA-Z]:[\\/]/.test(t) && process.platform !== 'win32') return false;
     if ((/^[a-zA-Z]:[\\/]/.test(t) || /^\/[^/\s]/.test(t)) && relativo(raiz, path.resolve(ctx.dir || raiz, t)) === null) return false;
   }
   return true;
@@ -353,6 +354,7 @@ function ehBuscaEscopadaSegura(ctx, perfil, cmd) {
   const raizBase = ctx.dir || ctx.worktree || ctx.cfg.raiz;
   for (const alvo of alvos) {
     if (!alvo || alvo.startsWith('-') || /[*?,`$]/.test(alvo) || /^\.\.(?:[\\/]|$)|[\\/]\.\.(?:[\\/]|$)/.test(alvo)) return false;
+    if (/^[a-zA-Z]:[\\/]/.test(alvo) && process.platform !== 'win32') return false;
     const abs = path.resolve(raizBase, alvo);
     try { if (fs.existsSync(abs) && fs.statSync(abs).isDirectory()) return false; } catch { return false; }
     if (ler({ ...ctx, acao: 'buscar', caminho: alvo }, perfil) !== null) return false;

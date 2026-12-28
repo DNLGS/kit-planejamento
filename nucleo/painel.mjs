@@ -1,15 +1,17 @@
-// Servidor local somente leitura (127.0.0.1) para acompanhar em tempo real o que todos os modelos estão fazendo.
+// Servidor local (127.0.0.1) para acompanhar em tempo real o que todos os modelos estão fazendo e executar ações administrativas seguras.
 // Lê ~/.kit-agentes/atividade.jsonl, custo.jsonl, melhorias.jsonl e o .kit/estado.json dos projetos sem interferir nos agentes.
+import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
+import { lerPendentes, resolverPendentes } from './aprendizados.mjs';
 import { arquivoAtividade, desmarcarPainel, lerAtividades, listarProjetos, marcarPainel } from './atividade.mjs';
 import { lerConfig } from './config.mjs';
 import { custos } from './custo.mjs';
 import { emAndamento, lerEstado } from './estado.mjs';
 import { statusOllama } from './local.mjs';
-import { disjuntor, listarMelhorias } from './melhorias.mjs';
-import { lerPendencias } from './rodar.mjs';
+import { disjuntor, listarMelhorias, resolverMelhorias } from './melhorias.mjs';
+import { estaPausado, lerPendencias, pausarRodar, removerPendencia } from './rodar.mjs';
 import { listarTasks, prontas } from './tarefas.mjs';
 
 function resumirProjeto(raiz) {
@@ -33,12 +35,17 @@ function resumirProjeto(raiz) {
     }));
   const parada = disjuntor(cfg, { estado });
   const pendencias = lerPendencias(cfg.principal);
+  let aprendizadosPendentes = [];
+  try {
+    aprendizadosPendentes = lerPendentes(cfg).map((s, i) => ({ indice: i + 1, titulo: s.split('\n')[0].replace(/^##\s*/, '').trim() }));
+  } catch { /* sem vault */ }
   return {
     nome: path.basename(cfg.principal),
     raiz: cfg.principal,
     localAtivo: Boolean(cfg.local?.ativo),
     localUrl: cfg.local?.url || 'http://127.0.0.1:11434',
     localModelo: cfg.local?.modelo || '',
+    pausado: estaPausado(cfg.principal),
     tasks: { total: tasks.length, concluidas: tasks.length - abertas.length, abertas: abertas.length, proximas: prox },
     agentesAtivos,
     testes: estado.testes,
@@ -48,6 +55,8 @@ function resumirProjeto(raiz) {
     vereditos: estado.vereditos || {},
     disjuntor: parada?.motivos || [],
     pendencias: pendencias.length,
+    pendenciasLista: pendencias,
+    aprendizadosPendentes,
   };
 }
 
@@ -89,8 +98,8 @@ export async function coletarEstado({ raiz = process.cwd(), projeto = '', ollama
     projetos,
     agentesAtivos: filtrados.flatMap((p) => p.agentesAtivos.map((a) => ({ ...a, projeto: p.nome }))),
     ollama,
-    melhorias: { abertas: mel.length, voltaram: mel.filter((m) => m.voltou).length },
-    custos: { agentes: c.agentes.slice(0, 12), locais: c.locais.slice(0, 12) },
+    melhorias: { abertas: mel.length, voltaram: mel.filter((m) => m.voltou).length, lista: mel.slice(0, 15).map((m) => ({ chave: m.chave, tipo: m.tipo, vezes: m.vezes, texto: m.texto, voltou: Boolean(m.voltou), normal: Boolean(m.normal) })) },
+    custos: { total: c.total, agentes: c.agentes.slice(0, 12), locais: c.locais.slice(0, 12) },
   };
 }
 
@@ -145,8 +154,43 @@ function criarSeguidor(aoEvento) {
   };
 }
 
+async function lerCorpoJson(req, maxBytes = 64 * 1024) {
+  const chunks = [];
+  let total = 0;
+  for await (const c of req) {
+    total += c.length;
+    if (total > maxBytes) throw Object.assign(new Error('corpo grande demais'), { status: 413 });
+    chunks.push(c);
+  }
+  const txt = Buffer.concat(chunks).toString('utf8').trim();
+  if (!txt) return {};
+  try { return JSON.parse(txt); } catch { throw Object.assign(new Error('JSON inválido'), { status: 400 }); }
+}
+
 export function iniciarServidorPainel({ porta = 4789, host = '127.0.0.1', raiz = process.cwd(), ollamaStatus = statusOllama, registrarAtivo = true } = {}) {
   const clientes = new Set();
+  const token = randomBytes(24).toString('hex');
+  let portaEfetiva = porta;
+
+  const projetoPermitido = (alvoRaiz) => {
+    const norm = path.resolve(String(alvoRaiz || '')).toLowerCase();
+    const cfgAtual = lerConfig(raiz);
+    const conhecidos = listarProjetos(cfgAtual.ativo ? cfgAtual.principal : '');
+    const achado = conhecidos.find((p) => path.resolve(p.raiz).toLowerCase() === norm);
+    if (!achado) throw Object.assign(new Error('projeto não reconhecido pelo painel'), { status: 403 });
+    const cfg = lerConfig(achado.raiz);
+    if (!cfg.ativo) throw Object.assign(new Error('projeto sem kit ativo'), { status: 400 });
+    return cfg;
+  };
+
+  const validarPost = (req) => {
+    if (req.headers['x-kit-token'] !== token) throw Object.assign(new Error('token de sessão inválido'), { status: 403 });
+    const origem = req.headers.origin;
+    if (origem) {
+      const permitidas = new Set([`http://127.0.0.1:${portaEfetiva}`, `http://localhost:${portaEfetiva}`, `http://${host}:${portaEfetiva}`]);
+      if (!permitidas.has(origem)) throw Object.assign(new Error('origem não permitida'), { status: 403 });
+    }
+  };
 
   const enviar = (res, evento, dados) => {
     try { res.write(`event: ${evento}\ndata: ${JSON.stringify(dados)}\n\n`); } catch { clientes.delete(res); }
@@ -184,7 +228,7 @@ export function iniciarServidorPainel({ porta = 4789, host = '127.0.0.1', raiz =
 
       if (req.method === 'GET' && url.pathname === '/') {
         res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' });
-        return res.end(HTML_PAINEL);
+        return res.end(HTML_PAINEL.replace('__KIT_TOKEN__', token));
       }
 
       if (req.method === 'GET' && url.pathname === '/api/estado') {
@@ -208,10 +252,39 @@ export function iniciarServidorPainel({ porta = 4789, host = '127.0.0.1', raiz =
         return;
       }
 
+      if (req.method === 'POST' && url.pathname.startsWith('/api/')) {
+        validarPost(req);
+        const body = await lerCorpoJson(req);
+        let resultado = null;
+        if (url.pathname === '/api/pendencias/resolver') {
+          const cfg = projetoPermitido(body.raiz);
+          const alvo = String(body.id || '').trim();
+          if (alvo !== 'todas' && !/^T-\d+[a-z]?$/i.test(alvo)) throw Object.assign(new Error('id inválido'), { status: 400 });
+          resultado = { removidas: removerPendencia(cfg.principal, alvo) };
+        } else if (url.pathname === '/api/aprendizados/resolver') {
+          const cfg = projetoPermitido(body.raiz);
+          const indices = body.indices === 'todos' ? 'todos' : (Array.isArray(body.indices) ? body.indices.map(Number).filter((n) => Number.isInteger(n) && n > 0) : []);
+          if (indices !== 'todos' && !indices.length) throw Object.assign(new Error('informe indices'), { status: 400 });
+          resultado = { resolvidos: resolverPendentes(cfg, indices, { descartar: Boolean(body.descartar) }) };
+        } else if (url.pathname === '/api/melhorias/resolver') {
+          const chaves = body.chaves === 'todas' ? 'todas' : (Array.isArray(body.chaves) ? body.chaves.map(String).filter(Boolean) : []);
+          if (chaves !== 'todas' && !chaves.length) throw Object.assign(new Error('informe chaves'), { status: 400 });
+          resultado = { resolvidos: resolverMelhorias(chaves, { normal: Boolean(body.normal) }) };
+        } else if (url.pathname === '/api/rodar/pausar') {
+          const cfg = projetoPermitido(body.raiz);
+          resultado = { pausado: pausarRodar(cfg.principal, body.pausar !== false) };
+        } else {
+          res.writeHead(404, { 'content-type': 'application/json; charset=utf-8' });
+          return res.end(JSON.stringify({ erro: 'não encontrado' }));
+        }
+        res.writeHead(200, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' });
+        return res.end(JSON.stringify({ ok: true, ...resultado }));
+      }
+
       res.writeHead(404, { 'content-type': 'application/json; charset=utf-8' });
       res.end(JSON.stringify({ erro: 'não encontrado' }));
     } catch (e) {
-      if (!res.headersSent) res.writeHead(500, { 'content-type': 'application/json; charset=utf-8' });
+      if (!res.headersSent) res.writeHead(e.status || 500, { 'content-type': 'application/json; charset=utf-8' });
       res.end(JSON.stringify({ erro: e.message }));
     }
   });
@@ -232,8 +305,9 @@ export function iniciarServidorPainel({ porta = 4789, host = '127.0.0.1', raiz =
       server.off('error', falha);
       const addr = server.address();
       const portaReal = typeof addr === 'object' && addr ? addr.port : porta;
+      portaEfetiva = portaReal;
       if (registrarAtivo) marcarPainel(portaReal);
-      ok({ server, host, porta: portaReal, url: `http://${host}:${portaReal}`, fechar });
+      ok({ server, host, porta: portaReal, url: `http://${host}:${portaReal}`, token, fechar });
     });
   });
 }
@@ -548,6 +622,18 @@ function renderStream() {
   if (!st.pausado && pertoFim) box.scrollTop = box.scrollHeight;
 }
 
+const KIT_TOKEN = '__KIT_TOKEN__';
+async function acaoPainel(caminho, payload) {
+  const r = await fetch(caminho, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-kit-token': KIT_TOKEN },
+    body: JSON.stringify(payload),
+  });
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) { alert(d.erro || 'Erro ao executar ação'); return; }
+  await carregar();
+}
+
 function renderProjetos() {
   const lista = st.estado?.projetos || [];
   const sel = $('selProjeto');
@@ -564,20 +650,38 @@ function renderProjetos() {
     const b = p.build ? '<span class="badge st-' + esc(p.build.status) + '">build: ' + esc(p.build.status) + '</span>' : '';
     const d = p.disjuntor.length ? '<div class="alerta">Disjuntor: ' + esc(p.disjuntor.join('; ')) + '</div>' : '';
     const prox = p.tasks.proximas.length ? '<div class="meta">Próximas: ' + esc(p.tasks.proximas.map((x) => x.id).join(', ')) + '</div>' : '';
+    const btnPausa = '<button class="chip" data-acao="pausar" data-raiz="' + esc(p.raiz) + '" data-pausar="' + (p.pausado ? '0' : '1') + '">' + (p.pausado ? 'Retomar fila' : 'Pausar fila') + '</button>';
+    const pends = (p.pendenciasLista || []).map((x) => '<div class="meta" style="display:flex;justify-content:space-between;gap:6px;align-items:center"><span>Pendência ' + esc(x.id) + ': ' + esc(x.motivo) + '</span><button class="chip" data-acao="pendencia" data-raiz="' + esc(p.raiz) + '" data-id="' + esc(x.id) + '">Resolver</button></div>').join('');
+    const aprs = (p.aprendizadosPendentes || []).map((x) => '<div class="meta" style="display:flex;justify-content:space-between;gap:6px;align-items:center"><span>Aprendizado #' + x.indice + ': ' + esc(x.titulo) + '</span><span><button class="chip" data-acao="apr" data-raiz="' + esc(p.raiz) + '" data-idx="' + x.indice + '" data-desc="0">Aprovar</button> <button class="chip" data-acao="apr" data-raiz="' + esc(p.raiz) + '" data-idx="' + x.indice + '" data-desc="1">Descartar</button></span></div>').join('');
     return '<div class="proj-item">'
-      + '<div style="display:flex;justify-content:space-between;gap:8px;align-items:center"><strong>' + esc(p.nome) + '</strong><span class="meta">' + p.tasks.concluidas + '/' + p.tasks.total + ' tasks</span></div>'
-      + '<div style="display:flex;gap:6px;flex-wrap:wrap">' + t + b + (p.localAtivo ? '<span class="badge ia-ollama">local: ' + esc(p.localModelo) + '</span>' : '') + (p.pendencias ? '<span class="badge t-teste">' + p.pendencias + ' pendência(s)</span>' : '') + '</div>'
-      + prox + d + '</div>';
+      + '<div style="display:flex;justify-content:space-between;gap:8px;align-items:center"><strong>' + esc(p.nome) + '</strong><span>' + btnPausa + ' <span class="meta">' + p.tasks.concluidas + '/' + p.tasks.total + ' tasks</span></span></div>'
+      + '<div style="display:flex;gap:6px;flex-wrap:wrap">' + t + b + (p.localAtivo ? '<span class="badge ia-ollama">local: ' + esc(p.localModelo) + '</span>' : '') + (p.pausado ? '<span class="badge t-teste">pausado</span>' : '') + (p.pendencias ? '<span class="badge t-teste">' + p.pendencias + ' pendência(s)</span>' : '') + '</div>'
+      + prox + pends + aprs + d + '</div>';
   }).join('');
 }
 
 function renderCustos() {
   const ag = st.estado?.custos?.agentes || [];
-  if (!ag.length) { $('custos').innerHTML = '<div class="vazio">Sem execuções encerradas ainda.</div>'; return; }
-  $('custos').innerHTML = '<table><thead><tr><th>Agente</th><th>IA</th><th>Vezes</th><th>Tempo</th><th>Repr.</th></tr></thead><tbody>'
-    + ag.map((a) => '<tr><td>' + esc(a.agente) + '</td><td><span class="badge ia-' + esc(a.ia) + '">' + esc(a.ia) + '</span></td><td>' + a.vezes + '</td><td>' + duracao(a.ms) + '</td><td>' + a.reprovacoes + '</td></tr>').join('')
+  const mel = st.estado?.melhorias?.lista || [];
+  const tabCustos = !ag.length ? '<div class="vazio">Sem execuções encerradas ainda.</div>'
+    : '<table><thead><tr><th>Agente</th><th>IA</th><th>Vezes</th><th>Tempo</th><th>Tokens</th><th>USD</th><th>Repr.</th></tr></thead><tbody>'
+    + ag.map((a) => '<tr><td>' + esc(a.agente) + '</td><td><span class="badge ia-' + esc(a.ia) + '">' + esc(a.ia) + '</span></td><td>' + a.vezes + '</td><td>' + duracao(a.ms) + '</td><td>' + ((a.tokensEntrada || 0) + (a.tokensSaida || 0) ? (((a.tokensEntrada || 0) + (a.tokensSaida || 0)) / 1000).toFixed(1) + 'k' : '-') + '</td><td>' + (a.custoUsd > 0 ? '$' + a.custoUsd.toFixed(4) : '-') + '</td><td>' + a.reprovacoes + '</td></tr>').join('')
     + '</tbody></table>';
+  const blocoMel = mel.length ? '<div style="margin-top:10px;border-top:1px solid var(--borda);padding-top:8px"><div class="meta" style="margin-bottom:6px">Melhorias / bloqueios abertos (' + mel.length + ')</div>'
+    + mel.slice(0, 6).map((m) => '<div class="meta" style="display:flex;justify-content:space-between;gap:6px;margin-bottom:4px"><span>[' + esc(m.chave) + '] ' + esc(m.tipo) + ' · ' + esc(m.texto.slice(0, 70)) + '</span><span><button class="chip" data-acao="mel" data-chave="' + esc(m.chave) + '" data-normal="1">Normal</button> <button class="chip" data-acao="mel" data-chave="' + esc(m.chave) + '" data-normal="0">Resolver</button></span></div>').join('')
+    + '</div>' : '';
+  $('custos').innerHTML = tabCustos + blocoMel;
 }
+
+document.addEventListener('click', (e) => {
+  const b = e.target.closest('button[data-acao]');
+  if (!b) return;
+  const acao = b.dataset.acao;
+  if (acao === 'pausar') acaoPainel('/api/rodar/pausar', { raiz: b.dataset.raiz, pausar: b.dataset.pausar === '1' });
+  else if (acao === 'pendencia') acaoPainel('/api/pendencias/resolver', { raiz: b.dataset.raiz, id: b.dataset.id });
+  else if (acao === 'apr') acaoPainel('/api/aprendizados/resolver', { raiz: b.dataset.raiz, indices: [Number(b.dataset.idx)], descartar: b.dataset.desc === '1' });
+  else if (acao === 'mel') acaoPainel('/api/melhorias/resolver', { chaves: [b.dataset.chave], normal: b.dataset.normal === '1' });
+});
 
 function renderTudo() { renderKpis(); renderAgentes(); renderFeed(); renderStream(); renderProjetos(); renderCustos(); }
 

@@ -57,9 +57,13 @@ test('instalar: simula sem escrever, preserva o que é do usuário, é repetíve
   assert.equal(s.hooks.PreToolUse[0].hooks[0].command, 'rtk hook claude');
   assert.equal(Object.keys(s.hooks).length, 6);
   assert.equal(arvore(c.p('.kit-agentes/backup')).filter((f) => f.endsWith('leitor.md')).length, 1);
-  assert.equal(arvore(c.p('.claude/skills')).length, 10);
-  assert.equal(arvore(c.p('.config/opencode/commands')).length, 10);
-  assert.equal(arvore(c.p('.gemini/config/plugins/kit-agentes/skills')).length, 10);
+  assert.equal(arvore(c.p('.claude/skills')).length, 11);
+  assert.equal(arvore(c.p('.config/opencode/commands')).length, 11);
+  assert.equal(arvore(c.p('.gemini/config/plugins/kit-agentes/skills')).length, 11);
+  assert.equal(fs.existsSync(c.p('.claude/skills/kit-investigar/SKILL.md')), true);
+  assert.equal(fs.existsSync(c.p('.config/opencode/commands/kit-investigar.md')), true);
+  assert.equal(fs.existsSync(c.p('.gemini/config/plugins/kit-agentes/skills/kit-investigar/SKILL.md')), true);
+  assert.match(ler(c.p('.claude/skills/kit-investigar/SKILL.md')), /\/kit-planejar/);
   assert.equal(fs.existsSync(c.p('.claude/skills/kit-novo/SKILL.md')), true);
   assert.equal(fs.existsSync(c.p('.config/opencode/commands/kit-novo.md')), true);
   assert.equal(fs.existsSync(c.p('.gemini/config/plugins/kit-agentes/skills/kit-novo/SKILL.md')), true);
@@ -598,4 +602,32 @@ test('disjuntor nos hooks (Claude e Antigravity) e rodadas --zerar', (t) => {
   assert.equal(c.rodar(p.raiz, 'rodadas', 'T-012', '--zerar').status, 0);
   const estDepois = JSON.parse(ler(path.join(p.raiz, '.kit/estado.json')));
   assert.equal(estDepois.reprocessos['T-012'], undefined);
+});
+
+test('hook do Antigravity: devolve aviso no PostToolUse e cobra VEREDITO ausente uma única vez', (t) => {
+  const c = casa(t);
+  const p = projeto();
+  t.after(p.fim);
+  c.rodar(p.raiz, 'instalar', '--ia', 'antigravity');
+  const base = { cwd: p.raiz, conversationId: 'conv-main', workspacePaths: [p.raiz] };
+  const pre = (name, args, extra = {}) => c.hookAgy({ ...base, hookEventName: 'PreToolUse', toolCall: { name, args }, ...extra });
+
+  // Documento acima de 400 linhas devolve aviso no PostToolUse.
+  const docGrande = path.join(p.raiz, 'docs/grande.md');
+  fs.writeFileSync(docGrande, `${Array.from({ length: 410 }, (_, i) => `linha ${i}`).join('\n')}\n`);
+  const postAviso = c.hookAgy({ ...base, hookEventName: 'PostToolUse', toolCall: { name: 'edit_file', args: { Path: docGrande } } });
+  assert.match(postAviso.injectSteps?.[0]?.systemMessage?.systemMessage || '', /410 linhas/);
+
+  // Revisor que encerra sem VEREDITO é cobrado uma vez e não entra em loop na segunda.
+  const dRev = pre('invoke_subagent', { TypeName: 'revisor', Role: 'Code Reviewer', Prompt: 'TASK: T-012' });
+  const revExtra = { conversationId: 'conv-rev-sem', lastUserInput: dRev.overwrite.Prompt };
+  assert.deepEqual(pre('read_file', { Path: path.join(p.raiz, 'src/cte.mjs') }, revExtra), {});
+  const trSem = c.p('rev-sem.jsonl');
+  fs.writeFileSync(trSem, `${JSON.stringify({ type: 'PLANNER_RESPONSE', content: 'Conferi tudo e parece certo.' })}\n`);
+  const primeiroStop = c.hookAgy({ ...base, conversationId: 'conv-rev-sem', transcriptPath: trSem, hookEventName: 'Stop', terminationReason: 'NO_TOOL_CALL' });
+  assert.equal(primeiroStop.decision, 'continue');
+  assert.match(primeiroStop.reason, /faltou o veredito/);
+  assert.match(c.rodar(p.raiz, 'melhorias').stdout, /sem veredito/);
+  const segundoStop = c.hookAgy({ ...base, conversationId: 'conv-rev-sem', transcriptPath: trSem, hookEventName: 'Stop', terminationReason: 'NO_TOOL_CALL' });
+  assert.deepEqual(segundoStop, { decision: 'allow' });
 });
