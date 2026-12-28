@@ -8,7 +8,7 @@ import { lerConfig } from '../nucleo/config.mjs';
 import { custos } from '../nucleo/custo.mjs';
 import { lerEstado } from '../nucleo/estado.mjs';
 import { aoIniciar } from '../nucleo/eventos.mjs';
-import { definirModeloLocal, executarLocal, extrairToolCallsDoTexto, ferramentasDoPerfil, ligarOllama, montarPedidoLocal, postarSemTeto, resolverAgenteLocal } from '../nucleo/local.mjs';
+import { definirModeloLocal, executarLocal, extrairToolCallsDoTexto, ferramentasDoPerfil, ligarOllama, montarPedidoLocal, OPCOES_CODIGO, OPCOES_PENSANDO, postarSemTeto, resolverAgenteLocal } from '../nucleo/local.mjs';
 import { listarMelhorias } from '../nucleo/melhorias.mjs';
 import { perfilDe } from '../nucleo/escopo.mjs';
 
@@ -304,13 +304,13 @@ test('local: editar_arquivo aceita deslocamento uniforme de recuo, preserva inde
   assert.match(r.resposta, /^FEITO: ok/);
 });
 
-test('local: resgata tool call após narração, cutuca resposta parada e usa opções seguras de código', async (t) => {
+test('local: resgata tool call após narração, cutuca resposta parada e separa opções de pensamento e código direto', async (t) => {
   const permitidas = new Set(['ler_arquivo']);
   const achado = extrairToolCallsDoTexto('Vou conferir o arquivo agora:\n{"name": "ler_arquivo", "arguments": {"caminho": "src/cte.mjs"}}', permitidas);
   assert.equal(achado.length, 1);
   assert.equal(achado[0].function.arguments.caminho, 'src/cte.mjs');
 
-  const p = projeto({ config: { local: { ativo: true, leitorPorMapa: false, modelo: 'qwen3:8b', pensar: true, opcoes: { top_k: 20 } } } });
+  const p = projeto({ config: { local: { ativo: true, leitorPorMapa: false, modelo: 'qwen3:8b', pensar: true, opcoes: { seed: 42 } } } });
   t.after(p.fim);
   const { fetchFn, chamadas } = mockOllama([
     { prompt_eval_count: 1500, message: { role: 'assistant', content: 'Vou ler o arquivo src/cte.mjs agora:' } },
@@ -319,13 +319,108 @@ test('local: resgata tool call após narração, cutuca resposta parada e usa op
   const r = await executarLocal({ cfg: lerConfig(p.raiz), agente: 'leitor', pedido: montarPedidoLocal({ ler: 'src/cte.mjs', instrucao: 'Ache emitir' }), fetchFn });
   assert.equal(r.passos, 2);
   assert.equal(r.picoContexto, 1800);
-  assert.equal(chamadas[0].body.options.repeat_penalty, 1.02);
-  assert.equal(chamadas[0].body.options.min_p, 0.05);
-  assert.equal(chamadas[0].body.options.top_k, 20);
+  assert.equal(chamadas[0].body.options.temperature, OPCOES_PENSANDO.temperature);
+  assert.equal(chamadas[0].body.options.top_p, OPCOES_PENSANDO.top_p);
+  assert.equal(chamadas[0].body.options.top_k, OPCOES_PENSANDO.top_k);
+  assert.equal(chamadas[0].body.options.min_p, OPCOES_PENSANDO.min_p);
+  assert.equal(chamadas[0].body.options.repeat_penalty, OPCOES_PENSANDO.repeat_penalty);
+  assert.equal(chamadas[0].body.options.seed, 42);
   assert.equal(chamadas[0].body.options.num_predict, 4096);
   assert.equal(chamadas[0].body.think, true);
   assert.match(chamadas[1].body.messages.at(-1).content, /não chamou nenhuma ferramenta nem entregou o RETORNO/);
   assert.match(r.resposta, /ACHADO: emitir/);
+
+  const pDireto = projeto({ config: { local: { ativo: true, leitorPorMapa: false, modelo: 'qwen3:8b', pensar: false } } });
+  t.after(pDireto.fim);
+  const mDireto = mockOllama([{ message: { role: 'assistant', content: 'ACHADO: emitir\nONDE: src/cte.mjs:1' } }]);
+  await executarLocal({ cfg: lerConfig(pDireto.raiz), agente: 'leitor', pedido: montarPedidoLocal({ ler: 'src/cte.mjs', instrucao: 'Ache emitir' }), fetchFn: mDireto.fetchFn });
+  assert.equal(mDireto.chamadas[0].body.think, false);
+  assert.equal(mDireto.chamadas[0].body.options.temperature, OPCOES_CODIGO.temperature);
+  assert.equal(mDireto.chamadas[0].body.options.repeat_penalty, OPCOES_CODIGO.repeat_penalty);
+  assert.equal(mDireto.chamadas[0].body.options.min_p, OPCOES_CODIGO.min_p);
+});
+
+test('local: fallbackAoFalhar restaura arquivos e tenta limpo no fallback quando o teste do PRONTO reprova, mantendo a melhor versão', async (t) => {
+  const taskComTeste = `### T-012: Validar CFOP na emissão
+- [ ] Concluída
+- TIPO: api · DEP: nenhuma · RISCO: fiscal
+- OBJ: retornar cfop sem espaços
+- LIB: nenhuma
+- ARQ: src/cfop.mjs · tests/cfop.test.mjs (teste)
+- LER: src/cfop.mjs
+- CONTRATO:
+  \`\`\`js
+  export function validarCfop(v) // string
+  \`\`\`
+- PADRÃO: ESM
+- FAZER: 1) retornar v.trim()
+- TESTES: tira espaços · mantém limpo · vazio retorna vazio
+- NUNCA: mudar teste
+- PRONTO: \`node --test tests/cfop.test.mjs\` verde
+`;
+  const arquivosBase = {
+    'docs/planos/cfop.md': `# Plano CFOP\n\n## Sprint 1\n\n${taskComTeste}`,
+    'src/cfop.mjs': 'export function validarCfop(v) {\n  return null;\n}\n',
+    'tests/cfop.test.mjs': "import assert from 'node:assert/strict';\nimport test from 'node:test';\nimport { validarCfop } from '../src/cfop.mjs';\n\ntest('tira espaços', () => {\n  assert.equal(validarCfop(' 5102 '), '5102');\n});\n",
+  };
+
+  // Caso 1: principal reprova no teste; fallback limpa os arquivos e resolve.
+  const pOk = projeto({
+    config: { local: { ativo: true, modelo: 'principal:9b', fallback: 'reserva:9b', pensar: false, corrigirPeloTeste: false, fallbackAoFalhar: true } },
+    arquivos: arquivosBase,
+  });
+  t.after(pOk.fim);
+  const mOk = mockOllama([
+    chamar(['editar_arquivo', { caminho: 'src/cfop.mjs', antigo: 'return null;', novo: 'return v;' }]),
+    { message: { role: 'assistant', content: 'FEITO: ajustado pelo principal' } },
+    // Tentativa limpa no fallback (o arquivo foi restaurado para 'return null;')
+    chamar(['editar_arquivo', { caminho: 'src/cfop.mjs', antigo: 'return null;', novo: 'return v.trim();' }]),
+    { message: { role: 'assistant', content: 'FEITO: corrigido pelo fallback' } },
+  ]);
+  const rOk = await executarLocal({ cfg: lerConfig(pOk.raiz), agente: 'programador', pedido: montarPedidoLocal({ task: 'T-012', instrucao: 'Corrija validarCfop' }), fetchFn: mOk.fetchFn });
+  assert.equal(rOk.modelo, 'reserva:9b');
+  assert.equal(rOk.usouFallback, true);
+  assert.equal(rOk.tentativas, 2);
+  assert.equal(mOk.chamadas[0].body.model, 'principal:9b');
+  assert.equal(mOk.chamadas[2].body.model, 'reserva:9b');
+  assert.match(rOk.resposta, /^FEITO: corrigido pelo fallback[\s\S]*`node --test tests\/cfop\.test\.mjs`: passou/);
+  assert.match(fs.readFileSync(path.join(pOk.raiz, 'src/cfop.mjs'), 'utf8'), /return v\.trim\(\);/);
+
+  // Caso 2: principal compila (1 falha) e fallback quebra sintaxe -> mantém a versão do principal.
+  const pMantem = projeto({
+    config: { local: { ativo: true, modelo: 'principal:9b', fallback: 'reserva:9b', pensar: false, corrigirPeloTeste: false, fallbackAoFalhar: true } },
+    arquivos: arquivosBase,
+  });
+  t.after(pMantem.fim);
+  const mMantem = mockOllama([
+    chamar(['editar_arquivo', { caminho: 'src/cfop.mjs', antigo: 'return null;', novo: 'return v;' }]),
+    { message: { role: 'assistant', content: 'FEITO: principal compilou' } },
+    chamar(['editar_arquivo', { caminho: 'src/cfop.mjs', antigo: 'return null;', novo: 'return {{{;' }]),
+    { message: { role: 'assistant', content: 'FALTA: quebrou sintaxe' } },
+  ]);
+  const rMantem = await executarLocal({ cfg: lerConfig(pMantem.raiz), agente: 'programador', pedido: montarPedidoLocal({ task: 'T-012', instrucao: 'Corrija validarCfop' }), fetchFn: mMantem.fetchFn });
+  assert.equal(rMantem.modelo, 'principal:9b');
+  assert.equal(rMantem.tentativas, 2);
+  assert.match(fs.readFileSync(path.join(pMantem.raiz, 'src/cfop.mjs'), 'utf8'), /return v;/);
+
+  // Caso 3: Best-of-2 com o mesmo modelo (tentativas: 2, sem fallback).
+  const pBest = projeto({
+    config: { local: { ativo: true, modelo: 'principal:9b', fallback: '', pensar: false, corrigirPeloTeste: false, tentativas: 2 } },
+    arquivos: arquivosBase,
+  });
+  t.after(pBest.fim);
+  const mBest = mockOllama([
+    chamar(['editar_arquivo', { caminho: 'src/cfop.mjs', antigo: 'return null;', novo: 'return v;' }]),
+    { message: { role: 'assistant', content: 'FEITO: tentativa 1' } },
+    chamar(['editar_arquivo', { caminho: 'src/cfop.mjs', antigo: 'return null;', novo: 'return v.trim();' }]),
+    { message: { role: 'assistant', content: 'FEITO: tentativa 2' } },
+  ]);
+  const rBest = await executarLocal({ cfg: lerConfig(pBest.raiz), agente: 'programador', pedido: montarPedidoLocal({ task: 'T-012', instrucao: 'Corrija validarCfop' }), fetchFn: mBest.fetchFn });
+  assert.equal(rBest.modelo, 'principal:9b');
+  assert.equal(rBest.usouFallback, false);
+  assert.equal(rBest.tentativas, 2);
+  assert.ok(mBest.chamadas[2].body.options.temperature > mBest.chamadas[0].body.options.temperature);
+  assert.match(rBest.resposta, /^FEITO: tentativa 2[\s\S]*: passou/);
 });
 
 test('local: compacta resultados antigos em lote proativamente quando prompt_eval_count chega a 78% do contexto', async (t) => {
