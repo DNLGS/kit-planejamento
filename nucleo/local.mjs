@@ -17,10 +17,10 @@ import { encerrar, preparar, vincular } from './despacho.mjs';
 import { perfilDe } from './escopo.mjs';
 import { donoAtual } from './estado.mjs';
 import { antes, depoisDeEditar } from './eventos.mjs';
-import { arquivosPorPartes, casosDeTeste, encaixar, escreverPorPartes, escreverTestesPorPartes, funcoesDe, montarBase, restantes } from './partes.mjs';
+import { arquivosPorPartes, casosDeTeste, encaixar, escreverPorPartes, escreverTestesPorPartes, exportadosNoContrato, funcoesDe, montarBase, restantes } from './partes.mjs';
 import { procurar } from './procurar.mjs';
 import { ehSegredo } from './seguranca.mjs';
-import { acharTask, comandosDoPronto, ehFormatadorEmMassa } from './tarefas.mjs';
+import { acharTask, comandosDoPronto, ehFormatador, ehFormatadorEmMassa, soConfereFormato } from './tarefas.mjs';
 
 const TEXTOS = path.join(import.meta.dirname, '..', 'textos');
 const IGNORAR = new Set(['.git', 'node_modules', '.worktrees', 'dist', 'build', '.next', 'coverage']);
@@ -33,6 +33,9 @@ const DESISTIU = /^\W*(FALTA|ESCALAR)\b/;
 const RETORNO_VALIDO = /^\W*(FEITO|FALTA|ESCALAR|ACHADO|NÃO ACHEI|VEREDITO|PENDENTES|OK)\b/i;
 const MAX_RESPOSTA_PARTE = 2048;
 const MAX_RESPOSTA_CONVERSA = 4096;
+// O pensamento conta no limite da resposta: sem folga, a edição sai cortada no meio.
+const MAX_RESPOSTA_PENSANDO = 7168;
+const MAX_CHAMADAS_CORTADAS = 2;
 const LIMIAR_COMPACTAR = 0.78;
 const BYTE_ANSI = new Map(Array.from({ length: 256 }, (_, i) => [new TextDecoder('windows-1252').decode(Uint8Array.of(i)), i]));
 
@@ -443,7 +446,7 @@ function aplicarProntas(ctx, prontas) {
 // Teste só desta task, tirado do PRONTO: a suíte inteira é do verificador.
 function comandosDeTeste({ cfg }, task) {
   const suite = [cfg.comandos.test, cfg.comandos.testReport].map((c) => c?.trim());
-  return comandosDoPronto(task).livres.filter((c) => !suite.includes(c) && !ehFormatadorEmMassa(c, cfg) && /test|jest|spec/i.test(c)).slice(0, 2);
+  return comandosDoPronto(task).livres.filter((c) => !suite.includes(c) && !ehFormatador(c) && !ehFormatadorEmMassa(c, cfg) && /test|jest|spec/i.test(c)).slice(0, 2);
 }
 
 function rodarTestes(ctx, task) {
@@ -452,6 +455,23 @@ function rodarTestes(ctx, task) {
     return { comando, saida, passou: saida.startsWith('exit=0\n') };
   });
   return { feitos, passou: feitos.every((f) => f.passou), saida: feitos.filter((f) => !f.passou).map((f) => f.saida).join('\n') };
+}
+
+// Formatação reprovada é do orquestrador (FORMATAR), não defeito do código: não entra na correção pelo teste.
+function conferirFormato(ctx, task, arquivos) {
+  const linhas = [];
+  const formatar = new Set();
+  for (const comando of comandosDoPronto(task).livres.filter((c) => soConfereFormato(c) && !ehFormatadorEmMassa(c, ctx.cfg))) {
+    const saida = barras(executarFerramenta(ctx, 'executar_comando', { comando }));
+    const ruins = arquivos.filter((a) => saida.split(/[\s'"]+/).includes(a));
+    if (saida.startsWith('exit=0\n')) linhas.push(`- \`${comando}\`: passou`);
+    else if (saida.startsWith('exit=1\n') && ruins.length) {
+      linhas.push(`- \`${comando}\`: só a formatação reprovou`);
+      for (const a of ruins) formatar.add(a);
+    } else linhas.push(`- \`${comando}\`: não conferiu a formatação\n${saida.slice(-600)}`);
+  }
+  if (formatar.size) linhas.push(`FORMATAR: ${[...formatar].join(' · ')}`);
+  return linhas;
 }
 
 function conferirTrabalho(ctx, task, base, testePronto = null) {
@@ -473,6 +493,7 @@ function conferirTrabalho(ctx, task, base, testePronto = null) {
       if (!passou && base !== 'testador') motivo = `\`${comando}\` falhou`;
     }
     if (!feitos.length) linhas.push('- testes: PRONTO não tem comando de teste só desta task; rode a suíte');
+    linhas.push(...conferirFormato(ctx, task, [...new Set([...arquivos.map(rel), ...(task?.escrita || []).map((a) => a.caminho)].map(barras))]));
   }
   return { motivo, texto: `CONFERIDO PELO KIT (vale mais que o relato)\n${linhas.join('\n')}` };
 }
@@ -767,7 +788,8 @@ export function postarSemTeto(url, { method = 'POST', headers = {}, body = '', s
 }
 
 // repeat_penalty padrão do Ollama (1.1) corrompe sintaxe e JSON; min_p limpa tokens ruins quando a temperatura sobe.
-const OPCOES_CODIGO = { temperature: 0.1, top_p: 0.9, min_p: 0.05, repeat_penalty: 1.02 };
+// presence_penalty de fábrica (1.5 no qwen3.5) pune repetir o nome da variável, que em código é obrigatório.
+const OPCOES_CODIGO = { temperature: 0.1, top_p: 0.9, min_p: 0.05, repeat_penalty: 1.02, presence_penalty: 0 };
 
 async function chamarOllama({ url, modelo, messages, tools, contexto, pensar, timeoutMs, fetchFn, opcoes = {}, formato, manter, onStream = null }) {
   const base = String(url || 'http://127.0.0.1:11434').replace(/\/+$/, '');
@@ -838,8 +860,11 @@ function aliviarLote(messages, manterUltimas = 4) {
   return tirados;
 }
 
+// O modelo escreveu a chamada pela metade: o Ollama responde 500, mas o servidor e o modelo estão bons.
+const chamadaCortada = (e) => e?.status === 500 && /invalid tool call arguments/i.test(String(e.message || ''));
+
 function podeTrocarParaFallback(erro) {
-  if (!erro) return false;
+  if (!erro || chamadaCortada(erro)) return false;
   if (erro.name === 'TimeoutError' || erro.name === 'AbortError') return true;
   if (erro.status === 404 || erro.status === 500 || erro.status === 503) return true;
   return /not found|out of memory|cuda|vulkan|vram|timeout|aborted/i.test(String(erro.message || ''));
@@ -930,7 +955,7 @@ async function enviarCabendo(ex, messages, comTools) {
   }
   for (;;) {
     try {
-      return await enviar(ex, messages, { comTools, opcoes: { num_predict: MAX_RESPOSTA_CONVERSA } });
+      return await enviar(ex, messages, { comTools, opcoes: { num_predict: ex.pensar && ex.perfil.escreve ? MAX_RESPOSTA_PENSANDO : MAX_RESPOSTA_CONVERSA } });
     } catch (e) {
       if (!estourouContexto(e) || !aliviar(messages)) throw e;
       ex.ultimoPromptTokens = 0;
@@ -950,7 +975,7 @@ function avaliarResposta(ex, conversa, res, textoLimpo) {
     return `FALTA: a resposta do modelo local foi cortada no limite do contexto (${contexto} tokens). ${DICA_CONTEXTO}`;
   }
   // Modelo local às vezes anuncia "Vou ler..." e encerra sem chamar ferramenta nem devolver o RETORNO.
-  if (!conversa.cutucado && textoLimpo && !RETORNO_VALIDO.test(textoLimpo) && !alterados(ctx).length && ex.passos < ex.limitePassos) {
+  if (!conversa.cutucado && !RETORNO_VALIDO.test(textoLimpo) && !alterados(ctx).length && ex.passos < ex.limitePassos) {
     conversa.cutucado = true;
     messages.push({ role: 'assistant', content: msg.content || '' }, {
       role: 'user',
@@ -977,7 +1002,9 @@ function avaliarResposta(ex, conversa, res, textoLimpo) {
     }
     ex.ultimoTeste = t;
   }
-  return textoLimpo || 'FALTA: resposta vazia do modelo local';
+  if (textoLimpo) return textoLimpo;
+  // Modelo que pensa às vezes termina o trabalho e não escreve nada: quem decide é o teste, conferido a seguir.
+  return ex.perfil.base === 'programador' && alterados(ctx).length && comandosDeTeste(ctx, task).length ? 'FEITO: o modelo terminou sem relato; vale o que o kit conferiu.' : 'FALTA: resposta vazia do modelo local';
 }
 
 // Executa as ferramentas pedidas. Devolve o motivo para parar ou null.
@@ -1010,9 +1037,18 @@ async function conversar(ex, pedidoFinal) {
     { role: 'user', content: pedidoFinal },
   ];
   const conversa = { messages, cobrancas: 0, cutucado: false };
+  let cortadas = 0;
   while (ex.passos < ex.limitePassos) {
     ex.passos++;
-    const res = await enviarCabendo(ex, messages, true);
+    let res;
+    try {
+      res = await enviarCabendo(ex, messages, true);
+    } catch (e) {
+      if (!chamadaCortada(e) || ++cortadas > MAX_CHAMADAS_CORTADAS) throw e;
+      ex.log(`[local] chamada de ferramenta cortada; pedindo de novo (${cortadas}/${MAX_CHAMADAS_CORTADAS})`);
+      messages.push({ role: 'user', content: 'Sua última chamada de ferramenta veio cortada e não foi executada. Chame de novo com o JSON completo, uma ferramenta só e um trecho menor.' });
+      continue;
+    }
     const msg = res.message || {};
     const textoLimpo = limparPensamento(msg.content);
     const nativas = Array.isArray(msg.tool_calls) ? msg.tool_calls : [];
@@ -1073,10 +1109,11 @@ async function porPartes(ex) {
   const { cfg, task, dirTrabalho, instrucao, contexto, log } = ex;
   const novos = arquivosPorPartes({ task, dir: dirTrabalho, pedido: instrucao });
   if (!novos.length) return {};
+  const contrato = task.escrita.filter((a) => !a.teste).length === 1 ? exportadosNoContrato(task) : [];
   const feitos = [];
   for (const [i, rel] of novos.entries()) {
     const base = montarBase({ cfg, dir: dirTrabalho, task, instrucao, contexto, prontos: novos.slice(0, i) });
-    const r = await escreverPorPartes({ dir: dirTrabalho, rel, base, pedido: instrucao || task.titulo, perguntar: (...a) => perguntarParte(ex, ...a), gravar: (...a) => gravarParte(ex, ...a), aindaNaoExistem: novos.slice(i + 1), log });
+    const r = await escreverPorPartes({ dir: dirTrabalho, rel, base, pedido: instrucao || task.titulo, perguntar: (...a) => perguntarParte(ex, ...a), gravar: (...a) => gravarParte(ex, ...a), aindaNaoExistem: novos.slice(i + 1), arquivos: task.escrita.map((a) => a.caminho), novos, contrato, log });
     if (!r.criado) return { resposta: `FALTA: ${rel} — o modelo local não conseguiu nem o esqueleto: ${r.erro}` };
     if (r.faltam.length) {
       const erros = r.faltam.map((x) => `${x.nome}: ${x.erro}`).join('\n');
@@ -1213,7 +1250,7 @@ export async function executarLocal({
     || localCfg.modelosPorPapel?.[papel]
     || localCfg.modelosPorPapel?.[nomeAgente]
     || localCfg.modelo
-    || 'qwen3:8b';
+    || PADRAO.local.modelo;
   const fallback = localCfg.fallback && localCfg.fallback !== modeloAtivo ? localCfg.fallback : '';
 
   const perfil = perfilDe(nomeAgente);
@@ -1258,8 +1295,8 @@ export async function executarLocal({
     url,
     contexto,
     limitePassos,
-    timeoutMs: Number(localCfg.timeoutMs) || 180000,
-    pensar: typeof pensar === 'boolean' ? pensar : Boolean(localCfg.pensar),
+    timeoutMs: Number(localCfg.timeoutMs) || PADRAO.local.timeoutMs,
+    pensar: typeof pensar === 'boolean' ? pensar : Array.isArray(localCfg.pensar) ? localCfg.pensar.includes(papel) || localCfg.pensar.includes(nomeAgente) : Boolean(localCfg.pensar),
     fallback,
     fetchFn,
     log: registrarLog,
@@ -1295,7 +1332,7 @@ export async function executarLocal({
   const encerrado = cfg.ativo ? encerrar(cfg, agenteId, respostaFinal, { local: telemetria(ex) }) : null;
   if (['teste', 'codigo'].includes(perfil.escreve)) {
     const c = conferirTrabalho(ex.ctx, task, perfil.base, ex.ultimoTeste);
-    const desmentido = c.motivo && /^\W*FEITO\b/.test(respostaFinal) ? `FALTA: o relato diz FEITO, mas o kit conferiu: ${c.motivo}\n` : '';
+    const desmentido = c.motivo && /^\W*FEITO\b/m.test(respostaFinal) ? `FALTA: o relato diz FEITO, mas o kit conferiu: ${c.motivo}\n` : '';
     respostaFinal = `${desmentido}${respostaFinal}\n\n${c.texto}`;
   }
   return {

@@ -22,14 +22,17 @@ export const PADRAO = {
   local: {
     ativo: false,
     url: 'http://127.0.0.1:11434',
-    modelo: 'qwen3:8b',
-    fallback: 'qwen2.5-coder:7b',
+    // Medido em 5 tasks de programação, 2 voltas, placa de 8 GB: qwen3.5:9b 7 de 10 e ornith-1.5:9b 6 de 10, cada um acertando tasks que o outro errou.
+    modelo: 'qwen3.5:9b',
+    fallback: 'ornith-1.5:9b',
     papeis: ['ler', 'verificar', 'construir', 'anotar', 'testar', 'programar'],
     modelosPorPapel: {},
     contexto: 16384,
     maxPassos: 18,
-    timeoutMs: 180000,
-    pensar: false,
+    // Por chamada. Pensando, uma resposta passa de 3 minutos a 35 tokens por segundo.
+    timeoutMs: 600000,
+    // true, false ou a lista de papéis que pensam antes de agir (ex.: ['programar']). Escrita por partes e respostas em JSON nunca pensam.
+    pensar: ['programar'],
     // Tempo que o Ollama segura o modelo na memória depois da última resposta. Curto demais recarrega a cada delegação (minutos num modelo grande).
     manterCarregado: '30m',
     // Arquivo novo em JS ou TS: o kit pede uma função por vez e confere cada uma (precisa de TypeScript no projeto).

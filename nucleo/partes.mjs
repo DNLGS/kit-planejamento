@@ -390,16 +390,54 @@ export function escritor({ dir, rel, perguntar, gravar, aindaNaoExistem = [], lo
   return { abs, ts, linguagem, erros, tentar };
 }
 
-// Funções nomeadas explicitamente em itens do pedido ("- nome(...):"): o esqueleto precisa trazer todas.
-export function funcoesPedidas(pedido) {
+// Funções nomeadas em itens do pedido ("- nome(...):"): o esqueleto precisa trazer todas.
+// Espaço antes do parêntese é prosa: "9. Participantes (emit e dest)" não pede função nenhuma.
+const ITEM_FUNCAO = /^\s*(?:[-*•]|\d+[.)])\s*[`*]*(?:(?:export|default|public|private|protected|static|async|function|const)\s+)*([A-Za-z_$#][\w$]*)[`*]*\(/;
+
+// Título que nomeia arquivo ("Arquivo novo src/ids.ts:") diz de quem são os itens abaixo dele, até o próximo título.
+// Com mais de um arquivo novo, item fora de título não é cobrado: o kit não sabe de quem é.
+export function funcoesPedidas(pedido, { rel = '', arquivos = [], novos = [] } = {}) {
+  const citados = (l) => {
+    const inteiros = arquivos.filter((a) => l.includes(a));
+    return inteiros.length ? inteiros : arquivos.filter((a) => l.split(/[^\w.$-]+/).includes(path.basename(a)));
+  };
+  const solto = novos.length <= 1;
   const achadas = [];
-  const re = /^\s*(?:[-*•]|\d+[.)])\s*`?(?:(?:export|default|public|private|protected|static|async|function|const)\s+)*([A-Za-z_$#][\w$]*)\s*`?\s*\(/gm;
-  for (const m of String(pedido || '').matchAll(re)) {
-    const nome = m[1];
-    if (!PALAVRAS_CHAVE.has(nome) && !achadas.includes(nome)) achadas.push(nome);
+  let vale = solto;
+  for (const l of String(pedido || '').split('\n')) {
+    const nome = l.match(ITEM_FUNCAO)?.[1];
+    if (!nome && rel && (/:[\s*`]*$/.test(l) || /^\s*#/.test(l))) {
+      const donos = citados(l);
+      if (donos.length) vale = donos.includes(rel) && (solto || donos.length === 1);
+      else if (/^[^\s\-•\d]/.test(l)) vale = solto;
+    }
+    if (nome && vale && !PALAVRAS_CHAVE.has(nome) && !achadas.includes(nome)) achadas.push(nome);
   }
   return achadas;
 }
+
+// Nomes que o bloco do CONTRATO exporta. Só vale quando a task tem um arquivo de código: com mais, não dá para saber de quem é cada um.
+export function exportadosNoContrato(task) {
+  const re = /^\s*export\s+(?:default\s+)?(?:declare\s+)?(?:abstract\s+)?(?:async\s+)?(?:function\s*\*?|class|const|let)\s+([A-Za-z_$][\w$]*)/gm;
+  return [...new Set([...String(task?.campos?.CONTRATO || '').matchAll(re)].map((m) => m[1]))];
+}
+
+const MODULO_DE_TESTE = /^(node:test|vitest|@jest\/globals|bun:test)$/;
+
+function exportados(ts, sf) {
+  const nomes = new Set();
+  for (const s of sf.statements) {
+    if (ts.isExportDeclaration(s) && s.exportClause && ts.isNamedExports(s.exportClause)) for (const e of s.exportClause.elements) nomes.add(e.name.text);
+    if (!(s.modifiers || []).some((m) => m.kind === ts.SyntaxKind.ExportKeyword)) continue;
+    if (ts.isVariableStatement(s)) for (const d of s.declarationList.declarations) nomes.add(d.name.getText(sf));
+    else if (s.name) nomes.add(s.name.text);
+  }
+  return nomes;
+}
+
+// Classe cujo construtor recebe valores e não guarda nenhum: o kit não pede o construtor depois, e os métodos nasceriam sem os campos.
+const construtorVazio = (ts, sf) => sf.statements.filter((s) => ts.isClassDeclaration(s)).find((s) => s.members.some((m) => ts.isConstructorDeclaration(m)
+  && m.body && !m.body.statements.length && m.parameters.length && !m.parameters.some((p) => p.modifiers?.length)))?.name?.text;
 
 // Quando o arquivo cresce, colapsa corpos de funções já escritas sem relação com a atual para não estourar o contexto.
 export function arquivoCompacto(ts, rel, texto, alvo, assunto, max = MAX_ARQUIVO_PROMPT) {
@@ -421,19 +459,29 @@ export function arquivoCompacto(ts, rel, texto, alvo, assunto, max = MAX_ARQUIVO
   return melhor;
 }
 
-export async function escreverPorPartes({ dir, rel, base, pedido, perguntar, gravar, aindaNaoExistem = [], log = () => {} }) {
+export async function escreverPorPartes({ dir, rel, base, pedido, perguntar, gravar, aindaNaoExistem = [], arquivos = [], novos = [], contrato = [], log = () => {} }) {
   const { abs, ts, linguagem, erros, tentar } = escritor({ dir, rel, perguntar, gravar, aindaNaoExistem, log });
   const antes = fs.existsSync(abs) ? lerTexto(abs) : null;
 
   let texto = antes;
   if (!antes?.includes(MARCA)) {
-    const esperadas = funcoesPedidas(pedido);
+    const esperadas = funcoesPedidas(pedido, { rel, arquivos, novos });
+    let avisouConstrutor = false;
     const r = await tentar(
       null,
-      `${base}\n\nPEDIDO\n${pedido}\n\nESCREVA AGORA só o ESQUELETO de ${rel}: imports, tipos, classe, construtor e a assinatura completa de cada função, com o tipo de retorno. Corpo de toda função: {} vazio. O kit pede o código de cada uma depois.`,
+      `${base}\n\nPEDIDO\n${pedido}\n\nESCREVA AGORA só o ESQUELETO de ${rel}: imports, tipos, classe, construtor e a assinatura completa de cada função, com o tipo de retorno. O construtor vai completo: guarda nos campos o que recebe e cria os que os métodos usam. Corpo de toda outra função: {} vazio. O kit pede o código de cada uma depois.`,
       (codigo) => {
         const sf = abrir(ts(), rel, codigo);
         if (!codigo || sf.parseDiagnostics?.length) return codigo ? problemaDeSintaxe(ts(), sf, codigo, 0) : { erro: 'Resposta vazia.' };
+        if (sf.statements.some((s) => ts().isImportDeclaration(s) && MODULO_DE_TESTE.test(s.moduleSpecifier.text))) return { erro: `Isso é um arquivo de teste. ${rel} é o código que o teste usa: escreva o que o CONTRATO pede.` };
+        const tem = exportados(ts(), sf);
+        const semExport = contrato.filter((n) => !tem.has(n));
+        if (semExport.length) return { erro: `Falta exportar no esqueleto o que o CONTRATO pede: ${semExport.join(', ')}.` };
+        const semCampos = !avisouConstrutor && construtorVazio(ts(), sf);
+        if (semCampos) {
+          avisouConstrutor = true;
+          return { erro: `O construtor de ${semCampos} está vazio: guarde nos campos o que ele recebe e crie os que os métodos vão usar.` };
+        }
         if (esperadas.length >= 2) {
           const presentes = new Set(funcoes(ts(), sf).map((x) => x.nome));
           const faltando = esperadas.filter((n) => !presentes.has(n));

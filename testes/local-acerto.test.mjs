@@ -397,6 +397,39 @@ test('por partes: compacta corpos já escritos quando o arquivo fica grande e li
   assert.match(visao, /KIT: falta escrever/);
 });
 
+test('por partes: item em prosa com parêntese não é função pedida', () => {
+  const pedido = '9. Participantes (`emit`/`enderEmit`):\n   - Formatos (fora do formato → `null`): CEP\n12. Itens (`det` array): validar\n- lerNfe(xml: Buffer): NotaLida\n- `limpar`(s): tira espaço\n- export async function gravar(id: string): grava';
+  assert.deepEqual(funcoesPedidas(pedido), ['lerNfe', 'limpar', 'gravar']);
+});
+
+test('por partes: função pedida para outro arquivo não é cobrada neste', () => {
+  const ids = 'src/comum/ids.ts';
+  const nivel = 'src/acesso/nivel.ts';
+  const arquivos = [ids, nivel, 'src/acesso/index.ts'];
+  const pedido = `Crie ${ids} e ${nivel}, e atualize o index.\n\nArquivo novo ${ids}:\n- exigirId(id: string): void\n  Se inválido:\n  - exigirTexto(id)\n\nArquivo novo ${nivel}:\n- exigirNivel(nivel: string): void\n\nRegras gerais:\n- registrar(x): nos dois`;
+  const de = (rel, texto = pedido, novos = [ids, nivel]) => funcoesPedidas(texto, { rel, arquivos, novos });
+  assert.deepEqual(de(ids), ['exigirId', 'exigirTexto']);
+  assert.deepEqual(de(nivel), ['exigirNivel']);
+  // Um arquivo novo só: o que está fora de título é dele; o que está sob outro arquivo, não.
+  assert.deepEqual(de(ids, pedido, [ids]), ['exigirId', 'exigirTexto', 'registrar']);
+  assert.deepEqual(de(ids, '- `ids.ts`:\n  - exigirId(a)\n- **nivel.ts**:\n  - exigirNivel(b)'), ['exigirId']);
+  // Dois arquivos novos sem dizer de quem é cada função: não há o que cobrar.
+  assert.deepEqual(de(ids, '- exigirId(a)\n- exigirNivel(b)'), []);
+});
+
+test('por partes: dois arquivos novos no mesmo pedido, cada esqueleto só com as suas funções', { skip: semTs }, async (t) => {
+  const p = projeto(comTask(TASK_TS.replace('src/cfop.controller.ts (novo) · src/cfop.service.ts (novo)', 'src/ids.ts (novo) · src/nivel.ts (novo)'), { arquivos: { ...arquivosDoTs(ts), 'src/banco.ts': BANCO } }));
+  t.after(p.fim);
+  const f = (nome) => `export function ${nome}(v: string): string {}`;
+  const corpo = dizer('  return v;\n}');
+  const bloco = (...nomes) => dizer(`\`\`\`ts\n${nomes.map(f).join('\n\n')}\n\`\`\``);
+  const r = await rodar(p, [bloco('um', 'dois'), corpo, corpo, bloco('tres', 'quatro'), corpo, corpo], {
+    instrucao: 'Arquivo novo src/ids.ts:\n- um(v: string): devolve v\n- dois(v: string): devolve v\n\nArquivo novo src/nivel.ts:\n- tres(v: string): devolve v\n- quatro(v: string): devolve v',
+  });
+  assert.equal(r.chamadas.length, 6);
+  assert.match(r.resposta, /^FEITO: escrito por partes: src\/ids\.ts \(2 função\(ões\)\) · src\/nivel\.ts \(2 função\(ões\)\)/);
+});
+
 test('imports mecânicos: acerta extensão .js faltando (TS2835), import type (TS1484), arquivo novo no cache e recorte de assinaturas', { skip: semTs }, (t) => {
   const baseTs = arquivosDoTs(ts);
   const tsconfig = JSON.parse(baseTs['tsconfig.json']);
