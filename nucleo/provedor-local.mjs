@@ -44,18 +44,25 @@ export function resolverDestinoLocal(localCfg = {}, espec = '') {
   };
 }
 
-export function cabecalhosOpenAI(localCfg = {}) {
+export function urlOpenAI(url = 'http://127.0.0.1:8080', caminho = '') {
+  const base = String(url || 'http://127.0.0.1:8080').replace(/\/+$/, '');
+  const c = String(caminho || '').replace(/^\/+/, '');
+  return /\/v\d+$/i.test(base) ? `${base}/${c}` : `${base}/v1/${c}`;
+}
+
+export function cabecalhosOpenAI(localCfg = {}, url = '') {
   const h = { 'content-type': 'application/json' };
   const nomeEnv = String(localCfg.apiKeyEnv || '').trim();
   const chave = nomeEnv ? process.env[nomeEnv] : '';
   if (chave) h.authorization = `Bearer ${chave}`;
+  if (/openrouter\.ai/i.test(String(url || localCfg.url || ''))) h['x-title'] = 'kit-agentes';
   return h;
 }
 
 export async function statusOpenAI(url = 'http://127.0.0.1:8080', { fetchFn = fetch, timeoutMs = 5000, localCfg = {} } = {}) {
   const base = String(url || 'http://127.0.0.1:8080').replace(/\/+$/, '');
   try {
-    const res = await fetchFn(`${base}/v1/models`, { headers: cabecalhosOpenAI(localCfg), signal: AbortSignal.timeout(timeoutMs) });
+    const res = await fetchFn(urlOpenAI(base, 'models'), { headers: cabecalhosOpenAI(localCfg, base), signal: AbortSignal.timeout(timeoutMs) });
     if (!res.ok) throw new Error(`servidor OpenAI-compatible respondeu HTTP ${res.status}`);
     const dados = await res.json();
     const lista = Array.isArray(dados?.data) ? dados.data : (Array.isArray(dados?.models) ? dados.models : []);
@@ -71,16 +78,17 @@ export async function statusOpenAI(url = 'http://127.0.0.1:8080', { fetchFn = fe
   }
 }
 
-// Converte histórico do formato Ollama para o formato OpenAI Chat Completions.
+// Converte histórico do formato Ollama para o formato OpenAI Chat Completions (suporta múltiplos tool_calls no mesmo turno).
 function paraMensagensOpenAI(messages) {
   const out = [];
-  let ultimoCallId = '';
+  const filaIds = [];
   let seq = 0;
   for (const m of messages || []) {
     if (m.role === 'assistant' && Array.isArray(m.tool_calls) && m.tool_calls.length) {
+      filaIds.length = 0;
       const calls = m.tool_calls.map((tc) => {
         const id = tc.id || `call_${++seq}`;
-        ultimoCallId = id;
+        filaIds.push(id);
         const args = typeof tc.function?.arguments === 'string'
           ? tc.function.arguments
           : JSON.stringify(tc.function?.arguments || {});
@@ -90,9 +98,10 @@ function paraMensagensOpenAI(messages) {
       continue;
     }
     if (m.role === 'tool') {
+      const id = m.tool_call_id || filaIds.shift() || `call_${++seq}`;
       out.push({
         role: 'tool',
-        tool_call_id: m.tool_call_id || ultimoCallId || `call_${++seq}`,
+        tool_call_id: id,
         content: typeof m.content === 'string' ? m.content : JSON.stringify(m.content ?? ''),
       });
       continue;
@@ -146,8 +155,8 @@ function postarSseOpenAI(url, { headers = {}, body = '', signal, onEvento }) {
         if (ch.finish_reason) doneReason = ch.finish_reason;
         const delta = ch.delta || {};
         const pens = delta.reasoning_content ?? delta.reasoning;
-        if (pens) { thinking += pens; onEvento?.('pensamento', pens); }
-        if (delta.content) { content += delta.content; onEvento?.('texto', delta.content); }
+        if (pens) { thinking += pens; onEvento?.({ canal: 'pensamento', trecho: pens }); }
+        if (delta.content) { content += delta.content; onEvento?.({ canal: 'texto', trecho: delta.content }); }
         if (Array.isArray(delta.tool_calls)) {
           for (const tc of delta.tool_calls) {
             const idx = tc.index ?? 0;
@@ -203,17 +212,19 @@ export async function chamarOpenAI({ url, modelo, messages, tools, timeoutMs, fe
     ...(formato ? { response_format: { type: 'json_object' } } : {}),
   };
 
+  const endpoint = urlOpenAI(base, 'chat/completions');
+  const headers = cabecalhosOpenAI(localCfg, base);
   const inicio = Date.now();
   const res = usarStream
-    ? await postarSseOpenAI(`${base}/v1/chat/completions`, {
-      headers: cabecalhosOpenAI(localCfg),
+    ? await postarSseOpenAI(endpoint, {
+      headers,
       body: JSON.stringify(corpo),
       signal: AbortSignal.timeout(timeoutMs),
       onEvento: onStream,
     })
-    : await fetchFn(`${base}/v1/chat/completions`, {
+    : await fetchFn(endpoint, {
       method: 'POST',
-      headers: cabecalhosOpenAI(localCfg),
+      headers,
       body: JSON.stringify(corpo),
       signal: AbortSignal.timeout(timeoutMs),
     });
@@ -238,6 +249,7 @@ export async function chamarOpenAI({ url, modelo, messages, tools, timeoutMs, fe
     done_reason: choice.finish_reason || 'stop',
     prompt_eval_count: Number(usage.prompt_tokens || 0),
     eval_count: Number(usage.completion_tokens || 0),
+    ...(Number(usage.cost) > 0 ? { custoUsd: Number(usage.cost) } : {}),
     eval_duration: durNs,
   };
 }

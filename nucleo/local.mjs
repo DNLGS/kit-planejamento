@@ -1037,6 +1037,7 @@ async function enviar(ex, messages, { comTools = false, opcoes, formato } = {}) 
   const contexto = ex.contexto;
   ex.promptTokens += Number(res.prompt_eval_count || 0);
   ex.evalTokens += Number(res.eval_count || 0);
+  if (Number(res.custoUsd || 0) > 0) ex.custoUsdReal += Number(res.custoUsd);
   ex.evalNs += Number(res.eval_duration || 0);
   ex.ultimoPromptTokens = Number(res.prompt_eval_count || 0);
   if (ex.ultimoPromptTokens > ex.picoContexto) ex.picoContexto = ex.ultimoPromptTokens;
@@ -1178,7 +1179,7 @@ async function usarFerramentas(ex, messages, msg, nativas, chamadas) {
     if (saidaTool.startsWith('[kit] ')) recusadas.set(chaveDaChamada(nomeTool, fn.arguments, saidaTool), saidaTool.slice(6));
     else if (/^OK: /.test(saidaTool)) recusas.clear(); // gravou: está avançando
     messages.push(nativas.length
-      ? { role: 'tool', tool_name: nomeTool, content: String(saidaTool) }
+      ? { role: 'tool', ...(tc.id ? { tool_call_id: tc.id } : {}), tool_name: nomeTool, content: String(saidaTool) }
       : { role: 'user', content: `Resultado de ${nomeTool}:\n${saidaTool}\nContinue ou entregue o RETORNO final.` });
   }
   for (const [chave, motivo] of recusadas) {
@@ -1419,8 +1420,8 @@ const telemetria = (ex) => ({
   ...(ex.promptTokens || ex.evalTokens ? { tokens: { entrada: ex.promptTokens, saida: ex.evalTokens } } : {}),
 });
 
-const usoRemoto = (ex) => (ex.destinoAtivo?.remoto && (ex.promptTokens || ex.evalTokens)
-  ? { modelo: ex.destinoAtivo.modelo, provedor: ex.destinoAtivo.nomeProvedor || 'openai', entrada: ex.promptTokens, saida: ex.evalTokens }
+const usoRemoto = (ex) => (ex.destinoAtivo?.remoto && (ex.promptTokens || ex.evalTokens || ex.custoUsdReal)
+  ? { modelo: ex.destinoAtivo.modelo, provedor: ex.destinoAtivo.nomeProvedor || 'openai', entrada: ex.promptTokens, saida: ex.evalTokens, ...(ex.custoUsdReal > 0 ? { custoUsd: Number(ex.custoUsdReal.toFixed(6)) } : {}) }
   : undefined);
 
 const capturarArquivos = (ctx) => new Map([...ctx.originais.keys()].map((abs) => [abs, lerSeHouver(abs)]));
@@ -1554,6 +1555,7 @@ export async function executarLocal({
     opcoesTentativa: null,
     promptTokens: 0,
     evalTokens: 0,
+    custoUsdReal: 0,
     evalNs: 0,
     ultimoPromptTokens: 0,
     picoContexto: 0,
