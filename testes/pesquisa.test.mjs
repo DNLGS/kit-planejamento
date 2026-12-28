@@ -30,6 +30,7 @@ test('consulta: nada do projeto sai da máquina', (t) => {
   assert.match(q, /Cannot find module 'lru-cache'/);
   assert.doesNotMatch(q, /Fulano|Loja|cache\.mjs|ana@|12345678|interno|segredo|cfop/i);
   assert.ok(q.length <= 140);
+  assert.equal(limparConsulta(p.cfg, 'import Temporal in Node.js at src/node.js pedido.js:12'), 'import Temporal in Node.js at src/');
   assert.equal(limparConsulta(p.cfg, 'LRU Cache in validarCfop and nota-fiscal', ['Cache', 'validarCfop', 'nota-fiscal']), 'LRU Cache in and');
 });
 
@@ -84,11 +85,11 @@ test('recorte: cabe no limite, mostra os nomes que existem e não corta exemplo 
 });
 
 test('API pouco comum: pergunta por ela, sem apelido do projeto e sem o que todo modelo conhece', () => {
-  assert.equal(apiIncomum("const f = new Intl.DurationFormat('pt', { hour: 1 });").pergunta, 'Intl.DurationFormat');
+  assert.equal(apiIncomum("const f = new Intl.ListFormat('pt', { tipo: 1 });").pergunta, 'Intl.ListFormat');
   assert.equal(apiIncomum('const c = structuredClone(x);').pergunta, 'structuredClone');
   assert.deepEqual(apiIncomum("import { pipeline as enviarNotaFiscal } from 'node:stream/promises';"), { pergunta: 'stream/promises pipeline', modulo: 'stream' });
   assert.equal(apiIncomum("import clienteSecreto from 'node:zlib';").pergunta, 'zlib');
-  for (const c of ["import fs from 'node:fs';\nfs.readFileSync(x);", 'Math.max(parseInt(a, 10), 1); setTimeout(f, 1); new Map(); Object.entries(x)', '// usa Intl.DurationFormat', 'nota.Intl.x; pedido.crypto()', '']) assert.equal(apiIncomum(c), null, c);
+  for (const c of ["import fs from 'node:fs';\nfs.readFileSync(x);", 'Math.max(parseInt(a, 10), 1); setTimeout(f, 1); new Map(); Object.entries(x)', '// usa Intl.ListFormat', 'nota.Intl.x; pedido.crypto()', '']) assert.equal(apiIncomum(c), null, c);
 });
 
 test('pesquisa não confirmada fica fora do contexto dos outros agentes', async (t) => {
@@ -161,7 +162,7 @@ const op = { skip: ts ? false : 'nenhum TypeScript nesta máquina' };
 const dizer = (content, extra = {}) => ({ message: { role: 'assistant', content, ...extra } });
 const TESTE = `import assert from 'node:assert/strict';\nimport test from 'node:test';\nimport { validarCfop } from '../src/cfop.mjs';\n\ntest('ordena', () => {\n  assert.deepEqual(validarCfop([2, 1]), [1, 2]);\n});\n`;
 const cenario = (extra = {}) => projeto({
-  config: { local: { ativo: true, modelo: 'principal:9b', fallback: '', ...extra } },
+  config: { local: { ativo: true, modelo: 'principal:9b', fallback: '', pesquisarNaInternet: true, ...extra } },
   arquivos: { ...arquivosDoTs(ts), 'tests/cfop.test.mjs': TESTE, 'docs/planos/cfop.md': `# Plano\n\n## Sprint 1\n\n${TASK.replace('`npm test`', '`node --test tests/cfop.test.mjs`')}` },
 });
 const SORT = { '/api/v1/search': { documents: [{ mdn_url: '/en-US/docs/Web/JavaScript/Reference/Global_Objects/Array/ordenarJa', title: 'Array.prototype.ordenarJa()' }] }, 'ordenarJa/index.json': { doc: { body: [{ type: 'prose', value: { content: '<p>ordenarJa does not exist, use toSorted() instead.</p>' } }] } }, 'api.stackexchange.com': { items: [] } };
@@ -227,8 +228,8 @@ test('opção errada em API pouco comum: não dá erro, só o resultado sai dife
   assert.ok(net.vistos.some((u) => /q=Intl\.ListFormat/.test(u)), net.vistos.join('\n'));
 });
 
-test('desligada na config: sem ferramenta e sem pesquisa', op, async (t) => {
-  const p = cenario({ pesquisarNaInternet: false, porPartes: false });
+test('desligada por padrão: sem ferramenta e sem pesquisa', op, async (t) => {
+  const p = cenario({ pesquisarNaInternet: undefined, porPartes: false });
   t.after(p.fim);
   const net = internet(SORT);
   const r = await rodar(p, [dizer('FALTA: nada')], net);

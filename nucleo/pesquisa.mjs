@@ -27,7 +27,8 @@ export function limparConsulta(cfg, texto, nomesDaTask = []) {
     .replace(/\S+@\S+\.\S+/g, ' ')
     .replace(/(?:[a-z]:)?(?:[\\/][\w@.~-]+){2,}/gi, ' ')
     .replace(/\.{1,2}[\\/][\w@./\\-]+/g, ' ')
-    .replace(/\b[\w-]+\.(?:[cm]?[jt]sx?|json|vue|svelte|sql|env|md)\b(?::\d+)*/gi, ' ')
+    // Node.js, Vue.js e parecidos são nome de tecnologia, não arquivo.
+    .replace(/\b(?!(?<![\\/])(?:node|vue|next|nuxt|react|express|three|chart|d3|day|moment|socket|discord|pdf)\.js\b)[\w-]+\.(?:[cm]?[jt]sx?|json|vue|svelte|sql|env|md)\b(?::\d+)*/gi, ' ')
     .replace(/(["'`])(?:(?!\1).){40,}\1/g, ' ')
     .replace(/\b\d{5,}\b/g, ' ');
   if (nomes.length) t = t.replace(new RegExp(nomes.join('|'), 'gi'), ' ');
@@ -230,7 +231,7 @@ const MODULOS_COMUNS = new Set(['assert', 'test', 'fs', 'path', 'os', 'url', 'ch
 export function apiIncomum(codigo) {
   const s = String(codigo || '').replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|\s)\/\/.*$/gm, '');
   for (const [, nomes, m] of s.matchAll(/import\s+([^'"]+?)\s+from\s+['"]node:([a-z_/]+)['"]/g)) {
-    const existe = process.getBuiltinModule(m);
+    const existe = process.getBuiltinModule?.(m);
     if (existe && !MODULOS_COMUNS.has(m.split('/')[0])) return { pergunta: [m, ...(nomes.match(/[\w$]+/g) || []).filter((n) => Object.hasOwn(existe, n))].join(' '), modulo: m.split('/')[0] };
   }
   for (const [, dono, membro] of s.matchAll(/(?<![\w$.'"`])([A-Za-z]\w+)(?:\.(\w+))?/g)) {
