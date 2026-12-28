@@ -39,12 +39,16 @@ export const PADRAO = {
     porPartes: true,
     // Compila e reprova no teste do PRONTO: devolve a falha ao modelo, uma função por vez, e só fica com o que falha menos.
     corrigirPeloTeste: true,
+    // Se ainda reprova no teste do PRONTO, restaura os arquivos e tenta limpo uma vez no modelo fallback, ficando com a versão que falha menos.
+    fallbackAoFalhar: true,
+    // Quantas tentativas limpas o modelo principal faz quando a task tem teste no PRONTO e reprova (1 = só a primeira; >1 = Best-of-N).
+    tentativas: 1,
     // Leitor: o kit monta a lista de lugares do projeto e o modelo só escolhe e responde. false = o modelo busca sozinho.
     leitorPorMapa: true,
     // Errou por falta de informação: o kit consulta fontes fixas (MDN, Node, npm, Stack Overflow), guarda no Obsidian e reaproveita. Só a pergunta sai, sem nada do projeto.
     // Desligada: medida com o qwen3.5:9b em 3 tasks de API pouco comum, 3 voltas, 0 de 9 com ela e 0 de 9 sem, e 71% mais tempo.
     pesquisarNaInternet: false,
-    // Opções extras de amostragem do Ollama (ex.: { repeat_penalty: 1.0, min_p: 0.05, top_p: 0.8 }).
+    // Opções extras de amostragem do Ollama (ex.: { temperature: 0.6, top_p: 0.95, top_k: 20 }). Sobrescrevem o padrão de código/pensamento.
     opcoes: {},
   },
   // minutosPorSessao: cada sessão do rodar e da autocorreção é encerrada ao passar disso (0 = sem limite).

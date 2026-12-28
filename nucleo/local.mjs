@@ -12,7 +12,7 @@ import { compilar } from './build.mjs';
 import { barras, ehTeste, lerTexto, relativo, textoDe } from './caminhos.mjs';
 import { acharTs, checar, consertarImports, textoDosErros } from './checar.mjs';
 import { INSTALADO, lerConfig, lerJson, lerPadrao, PADRAO } from './config.mjs';
-import { corrigirPeloTeste, FOLGA, trechoDaFalha } from './corrigir.mjs';
+import { corrigirPeloTeste, FOLGA, quantasFalhas, trechoDaFalha } from './corrigir.mjs';
 import { encerrar, preparar, vincular } from './despacho.mjs';
 import { perfilDe } from './escopo.mjs';
 import { donoAtual } from './estado.mjs';
@@ -506,11 +506,13 @@ function conferirTrabalho(ctx, task, base, testePronto = null) {
   for (const q of quebrados) linhas.push(`- não compila: ${q.rel}\n${textoDosErros(q.erros)}`);
   const semConferencia = arquivos.filter((abs) => checar(ctx.dir, abs) === null).map(rel);
   if (semConferencia.length) linhas.push(`- o kit não sabe conferir a sintaxe de: ${semConferencia.join(' · ')}`);
+  let teste = null;
   if (quebrados.length) {
     motivo = `${quebrados.map((q) => q.rel).join(', ')} não compila`;
     linhas.push('- testes: não rodei, porque não compila');
   } else if (arquivos.length) {
-    const { feitos } = testePronto || rodarTestes(ctx, task);
+    teste = testePronto || rodarTestes(ctx, task);
+    const { feitos } = teste;
     testou = feitos.length > 0;
     for (const { comando, saida, passou } of feitos) {
       linhas.push(`- \`${comando}\`: ${passou ? 'passou' : `falhou${base === 'testador' ? ' (antes do código, é o esperado: confira se é pelo motivo certo)' : ''}\n${saida.slice(-1500)}`}`);
@@ -519,7 +521,7 @@ function conferirTrabalho(ctx, task, base, testePronto = null) {
     if (!feitos.length) linhas.push('- testes: PRONTO não tem comando de teste só desta task; rode a suíte');
     linhas.push(...conferirFormato(ctx, task, [...new Set([...arquivos.map(rel), ...(task?.escrita || []).map((a) => a.caminho)].map(barras))]));
   }
-  return { motivo, testou, texto: `CONFERIDO PELO KIT (vale mais que o relato)\n${linhas.join('\n')}` };
+  return { motivo, testou, teste, compila: arquivos.length > 0 && !quebrados.length, texto: `CONFERIDO PELO KIT (vale mais que o relato)\n${linhas.join('\n')}` };
 }
 
 function executarFerramenta(ctx, nome, rawArgs) {
@@ -815,12 +817,17 @@ export function postarSemTeto(url, { method = 'POST', headers = {}, body = '', s
 
 // repeat_penalty padrão do Ollama (1.1) corrompe sintaxe e JSON; min_p limpa tokens ruins quando a temperatura sobe.
 // presence_penalty de fábrica (1.5 no qwen3.5) pune repetir o nome da variável, que em código é obrigatório.
-const OPCOES_CODIGO = { temperature: 0.1, top_p: 0.9, min_p: 0.05, repeat_penalty: 1.02, presence_penalty: 0 };
+export const OPCOES_CODIGO = { temperature: 0.1, top_p: 0.9, min_p: 0.05, repeat_penalty: 1.02, presence_penalty: 0 };
+// No modo pensando (Qwen3/3.5), temperatura baixa/greedy (0.0-0.1) degrada o raciocínio e causa loops no <think>.
+export const OPCOES_PENSANDO = { temperature: 0.6, top_p: 0.95, top_k: 20, min_p: 0, repeat_penalty: 1.0, presence_penalty: 0 };
 
 async function chamarOllama({ url, modelo, messages, tools, contexto, pensar, timeoutMs, fetchFn, opcoes = {}, formato, manter, onStream = null }) {
   const base = String(url || 'http://127.0.0.1:11434').replace(/\/+$/, '');
   const comPrefill = messages.at(-1)?.role === 'assistant';
   const usarStream = Boolean(onStream) && (fetchFn === postarSemTeto || Boolean(fetchFn?.suportaStream));
+  // Prefill e JSON schema (GBNF) conflitam com <think> no Qwen3/Ollama: força think=false nesses casos.
+  const pensarEfetivo = formato || comPrefill ? false : pensar;
+  const baseOpcoes = pensarEfetivo === true ? OPCOES_PENSANDO : OPCOES_CODIGO;
   const corpo = {
     model: modelo,
     messages,
@@ -828,13 +835,11 @@ async function chamarOllama({ url, modelo, messages, tools, contexto, pensar, ti
     // Sem isto o Ollama corta o começo da conversa em silêncio (a task e as regras) e o modelo responde sem saber o que foi pedido.
     truncate: false,
     shift: false,
-    options: { num_ctx: contexto, ...OPCOES_CODIGO, ...opcoes },
+    options: { num_ctx: contexto, ...baseOpcoes, ...opcoes },
   };
   if (tools?.length) corpo.tools = tools;
   if (formato) corpo.format = formato;
   if (manter) corpo.keep_alive = manter;
-  // Prefill e JSON schema (GBNF) conflitam com <think> no Qwen3/Ollama: força think=false nesses casos.
-  const pensarEfetivo = formato || comPrefill ? false : pensar;
   if (typeof pensarEfetivo === 'boolean') corpo.think = pensarEfetivo;
 
   const res = await fetchFn(`${base}/api/chat`, {
@@ -933,7 +938,8 @@ function emissorStream(ex) {
 async function enviar(ex, messages, { comTools = false, opcoes, formato } = {}) {
   const { url, localCfg, contexto, fallback, log } = ex;
   const opcoesConfig = localCfg.opcoes && typeof localCfg.opcoes === 'object' ? localCfg.opcoes : {};
-  const mescladas = { ...opcoesConfig, ...opcoes };
+  const extraTentativa = ex.opcoesTentativa && typeof ex.opcoesTentativa === 'object' ? ex.opcoesTentativa : {};
+  const mescladas = { ...extraTentativa, ...opcoesConfig, ...opcoes };
   const ativo = painelAtivo();
   const stream = ativo ? emissorStream(ex) : null;
   const chamar = () => chamarOllama({ url, modelo: ex.modeloAtivo, messages, tools: comTools ? ex.tools : undefined, contexto, pensar: ex.pensar, timeoutMs: ex.timeoutMs, fetchFn: ex.fetchFn, opcoes: mescladas, formato, manter: localCfg.manterCarregado, onStream: stream?.onStream });
@@ -1314,7 +1320,33 @@ async function responder(ex, prontas, promptUsuario) {
   return resposta;
 }
 
-const telemetria = (ex) => ({ modelo: ex.modeloAtivo, usouFallback: ex.usouFallback, passos: ex.passos + ex.passosDasPartes, picoContexto: ex.picoContexto, modo: ex.modo });
+const telemetria = (ex) => ({ modelo: ex.modeloAtivo, usouFallback: ex.usouFallback, passos: ex.passosAcumulados + ex.passos + ex.passosDasPartes, picoContexto: ex.picoContexto, modo: ex.modo });
+
+const capturarArquivos = (ctx) => new Map([...ctx.originais.keys()].map((abs) => [abs, lerSeHouver(abs)]));
+
+function restaurarArquivos(mapa) {
+  for (const [abs, buf] of mapa) {
+    if (buf === null) {
+      if (fs.existsSync(abs)) fs.rmSync(abs, { force: true });
+    } else {
+      fs.mkdirSync(path.dirname(abs), { recursive: true });
+      fs.writeFileSync(abs, buf);
+    }
+  }
+}
+
+function pontuarVerificacao(c) {
+  const passou = !c.motivo;
+  const falhas = passou ? 0 : c.teste && !c.teste.passou ? (quantasFalhas(c.teste.saida) ?? Infinity) : Infinity;
+  return { passou, compila: Boolean(c.compila), falhas };
+}
+
+function ehMelhorVerificacao(nova, atual) {
+  if (nova.passou !== atual.passou) return nova.passou;
+  if (nova.compila !== atual.compila) return nova.compila;
+  if (nova.falhas !== atual.falhas) return nova.falhas < atual.falhas;
+  return false;
+}
 
 // Executa um subagente localmente via Ollama com todas as regras e estado do kit.
 export async function executarLocal({
@@ -1326,6 +1358,8 @@ export async function executarLocal({
   modelo = '',
   pensar = undefined,
   maxPassos = undefined,
+  tentativas = undefined,
+  fallbackAoFalhar = undefined,
   fetchFn = postarSemTeto,
   fetchInternet = undefined,
   log = () => {},
@@ -1338,6 +1372,8 @@ export async function executarLocal({
   const url = localCfg.url || 'http://127.0.0.1:11434';
   const contexto = Number(localCfg.contexto) || 16384;
   const limitePassos = Number(maxPassos || localCfg.maxPassos) || 18;
+  const totalTentativas = Math.max(1, Number(tentativas ?? localCfg.tentativas) || 1);
+  const tentarFallback = typeof fallbackAoFalhar === 'boolean' ? fallbackAoFalhar : localCfg.fallbackAoFalhar !== false;
 
   const modeloAtivo = modelo || modeloDoPapel(localCfg, papel, nomeAgente);
   const fallback = localCfg.fallback && localCfg.fallback !== modeloAtivo ? localCfg.fallback : '';
@@ -1408,6 +1444,8 @@ export async function executarLocal({
     modo: 'conversa',
     passos: 0,
     passosDasPartes: 0,
+    passosAcumulados: 0,
+    opcoesTentativa: null,
     evalTokens: 0,
     evalNs: 0,
     ultimoPromptTokens: 0,
@@ -1426,21 +1464,96 @@ export async function executarLocal({
     respostaFinal = `FALTA: o pedido não cabe no contexto do modelo local (${contexto} tokens). ${DICA_CONTEXTO}`;
   }
 
-  const encerrado = cfg.ativo ? encerrar(cfg, agenteId, respostaFinal, { local: telemetria(ex) }) : null;
+  let verificacao = null;
+  let tentativasFeitas = 1;
   if (['teste', 'codigo'].includes(perfil.escreve)) {
-    const c = conferirTrabalho(ex.ctx, task, perfil.base, ex.ultimoTeste);
-    const desmentido = c.motivo && /^\W*FEITO\b/m.test(respostaFinal) ? `FALTA: o relato diz FEITO, mas o kit conferiu: ${c.motivo}\n` : '';
+    verificacao = conferirTrabalho(ex.ctx, task, perfil.base, ex.ultimoTeste);
+    const podeTentarLimpo = perfil.base === 'programador'
+      && Boolean(task)
+      && comandosDeTeste(ex.ctx, task).length > 0
+      && Boolean(verificacao.motivo)
+      && !/a falha é do ambiente/i.test(respostaFinal);
+
+    if (podeTentarLimpo) {
+      const extras = [];
+      for (let i = 1; i < totalTentativas; i++) extras.push({ modelo: ex.modeloAtivo, fallback: false, temperatura: Math.min(0.6, 0.35 + (i - 1) * 0.15) });
+      if (tentarFallback && ex.fallback && !ex.usouFallback) extras.push({ modelo: ex.fallback, fallback: true, temperatura: null });
+
+      if (extras.length) {
+        let melhor = {
+          resposta: respostaFinal,
+          verificacao,
+          pontos: pontuarVerificacao(verificacao),
+          snapshot: capturarArquivos(ex.ctx),
+          modelo: ex.modeloAtivo,
+          usouFallback: ex.usouFallback,
+        };
+        for (const extra of extras) {
+          if (melhor.pontos.passou) break;
+          tentativasFeitas++;
+          ex.passosAcumulados += ex.passos + ex.passosDasPartes;
+          ex.passos = 0;
+          ex.passosDasPartes = 0;
+          ex.recusas.clear();
+          ex.ultimoTeste = null;
+          ex.ultimoPromptTokens = 0;
+          ex.modo = 'conversa';
+          ex.modeloAtivo = extra.modelo;
+          if (extra.fallback) ex.usouFallback = true;
+          ex.opcoesTentativa = !ex.pensar && extra.temperatura != null ? { temperature: extra.temperatura } : null;
+          restaurarArquivos(ex.ctx.originais);
+          registrarLog(`[local] tentativa anterior reprovou (${melhor.verificacao.motivo}); tentando limpo (${tentativasFeitas}) com ${extra.modelo}...`);
+
+          let respNova;
+          try {
+            respNova = await responder(ex, separado.arquivos, promptUsuario);
+          } catch (e) {
+            registrarLog(`[local] tentativa limpa com ${extra.modelo} falhou: ${e.message}`);
+            continue;
+          }
+          const confNova = conferirTrabalho(ex.ctx, task, perfil.base, ex.ultimoTeste);
+          const pontosNovos = pontuarVerificacao(confNova);
+          if (ehMelhorVerificacao(pontosNovos, melhor.pontos)) {
+            melhor = {
+              resposta: respNova,
+              verificacao: confNova,
+              pontos: pontosNovos,
+              snapshot: capturarArquivos(ex.ctx),
+              modelo: ex.modeloAtivo,
+              usouFallback: ex.usouFallback,
+            };
+            registrarLog(`[local] tentativa ${tentativasFeitas} (${ex.modeloAtivo}) melhorou o resultado${pontosNovos.passou ? ' (passou nos testes)' : ''}`);
+          } else {
+            registrarLog(`[local] tentativa ${tentativasFeitas} (${ex.modeloAtivo}) não superou a melhor anterior; mantendo a melhor`);
+          }
+        }
+        // Restaura estado original e aplica o snapshot vencedor para não sobrar lixo de tentativa descartada.
+        restaurarArquivos(ex.ctx.originais);
+        restaurarArquivos(melhor.snapshot);
+        ex.modeloAtivo = melhor.modelo;
+        ex.usouFallback = melhor.usouFallback;
+        ex.opcoesTentativa = null;
+        respostaFinal = melhor.resposta;
+        verificacao = melhor.verificacao;
+      }
+    }
+  }
+
+  const encerrado = cfg.ativo ? encerrar(cfg, agenteId, respostaFinal, { local: telemetria(ex) }) : null;
+  if (verificacao) {
+    const desmentido = verificacao.motivo && /^\W*FEITO\b/m.test(respostaFinal) ? `FALTA: o relato diz FEITO, mas o kit conferiu: ${verificacao.motivo}\n` : '';
     const { usadas } = ex.internet;
     // Teste escrito antes do código falha de propósito: não prova nem desmente a pesquisa.
-    if (usadas.length && c.testou && perfil.base !== 'testador') ex.internet.avaliar({ passou: !c.motivo, task: task?.id });
+    if (usadas.length && verificacao.testou && perfil.base !== 'testador') ex.internet.avaliar({ passou: !verificacao.motivo, task: task?.id });
     const pesquisas = usadas.map((u) => `\n- pesquisou na internet: "${u.consulta}" (${u.origem === 'guardada' ? 'nota já guardada' : 'nota nova'}: ${path.basename(u.nota)})`).join('');
-    respostaFinal = `${desmentido}${respostaFinal}\n\n${c.texto}${pesquisas}`;
+    respostaFinal = `${desmentido}${respostaFinal}\n\n${verificacao.texto}${pesquisas}`;
   }
   return {
     agente: nomeAgente,
     modelo: ex.modeloAtivo,
     usouFallback: ex.usouFallback,
-    passos: ex.passos + ex.passosDasPartes,
+    tentativas: tentativasFeitas,
+    passos: ex.passosAcumulados + ex.passos + ex.passosDasPartes,
     duracaoMs: Date.now() - inicio,
     tokPorSeg: ex.evalNs > 0 ? +(ex.evalTokens / (ex.evalNs / 1e9)).toFixed(1) : null,
     picoContexto: ex.picoContexto,

@@ -20,6 +20,7 @@ import { conferir, doKit } from './nucleo/despacho.mjs';
 import { atualizar, garantirPasta } from './nucleo/estado.mjs';
 import { depoisDeEditar, regrasDoLocal } from './nucleo/eventos.mjs';
 import { ajustarLocal, ambienteDoOllama, definirModeloLocal, executarLocal, ligarOllama, modeloDoPapel, modelosAusentes, montarPedidoLocal, statusOllama, usaLocal } from './nucleo/local.mjs';
+import { CASOS_BENCHMARK, formatarBenchmark, rodarBenchmark } from './nucleo/benchmark.mjs';
 import { cheia, listarMelhorias, registrar, resolverMelhorias } from './nucleo/melhorias.mjs';
 import { definirVault, gravarNota, listarNotas, pastas, semFrente, vault } from './nucleo/obsidian.mjs';
 import { iniciarServidorPainel } from './nucleo/painel.mjs';
@@ -30,7 +31,7 @@ import { acharTask, impeditivos, listarTasks, prontas, validar } from './nucleo/
 import { rodarSuite } from './nucleo/testes.mjs';
 
 const [cmd = 'ajuda', ...resto] = process.argv.slice(2);
-const COM_VALOR = new Set(['--forcar', '--ia', '--modelo', '--limite', '--minutos', '--fonte', '--projeto', '--task', '--pasta', '--ler', '--fallback', '--max-passos', '--porta']);
+const COM_VALOR = new Set(['--forcar', '--ia', '--modelo', '--modelos', '--limite', '--minutos', '--fonte', '--projeto', '--task', '--pasta', '--ler', '--fallback', '--max-passos', '--porta', '--tentativas', '--rodadas', '--casos', '--opcoes', '--salvar', '--contexto']);
 const OPCOES = {
   concluir: ['--forcar'],
   rodadas: ['--zerar'],
@@ -40,7 +41,7 @@ const OPCOES = {
   custo: ['--todos'],
   rodar: ['--ia', '--modelo', '--limite', '--minutos', '--sem-commits', '--simular', '--sem-autocorrigir'],
   autocorrigir: ['--ia', '--modelo', '--projeto', '--fonte'],
-  local: ['--task', '--pasta', '--ler', '--modelo', '--fallback', '--pensar', '--max-passos', '--no-projeto'],
+  local: ['--task', '--pasta', '--ler', '--modelo', '--modelos', '--fallback', '--pensar', '--sem-pensar', '--sem-fallback', '--com-fallback', '--tentativas', '--max-passos', '--no-projeto', '--rodadas', '--casos', '--opcoes', '--salvar', '--listar', '--contexto'],
   painel: ['--porta', '--abrir'],
   configurar: ['--maquina'],
   sincronizar: ['--simular'],
@@ -374,6 +375,50 @@ const COMANDOS = {
       dizer(`Salvo em ${r.destino}: principal=${r.local.modelo} · fallback=${r.local.fallback}`);
       return;
     }
+    if (sub === 'benchmark') {
+      if (op('listar')) {
+        dizer(CASOS_BENCHMARK.map((b) => `- ${b.id} (${b.agente}): ${b.titulo}`).join('\n'));
+        return;
+      }
+      const modelosArg = valorDe('modelos') || valorDe('modelo');
+      const modelos = modelosArg ? modelosArg.split(',').map((s) => s.trim()).filter(Boolean) : [c.local?.modelo || PADRAO.local.modelo];
+      const casosArg = valorDe('casos');
+      const casos = casosArg ? casosArg.split(',').map((s) => s.trim()).filter(Boolean) : null;
+      const rodadas = valorDe('rodadas') ? Number(valorDe('rodadas')) : 1;
+      const tentativas = valorDe('tentativas') ? Number(valorDe('tentativas')) : 1;
+      const contexto = valorDe('contexto') ? Number(valorDe('contexto')) : (c.local?.contexto || PADRAO.local.contexto);
+      const maxP = valorDe('max-passos') ? Number(valorDe('max-passos')) : (c.local?.maxPassos || PADRAO.local.maxPassos);
+      let opcoes = c.local?.opcoes || {};
+      if (valorDe('opcoes')) {
+        try { opcoes = { ...opcoes, ...JSON.parse(valorDe('opcoes')) }; } catch { throw new Error('--opcoes precisa ser um JSON válido (ex.: \'{"temperature":0.1}\')'); }
+      }
+      const pensar = op('sem-pensar') ? false : op('pensar') ? true : undefined;
+      const fb = valorDe('fallback') || (op('com-fallback') ? (c.local?.fallback || '') : '');
+      const comFb = op('com-fallback') || Boolean(valorDe('fallback'));
+      const rel = await rodarBenchmark({
+        modelos,
+        url: c.local?.url || PADRAO.local.url,
+        casos,
+        rodadas,
+        contexto,
+        pensar,
+        fallback: fb,
+        fallbackAoFalhar: comFb && !op('sem-fallback'),
+        tentativas,
+        opcoes,
+        maxPassos: maxP,
+        timeoutMs: c.local?.timeoutMs || PADRAO.local.timeoutMs,
+        log: (m) => process.stderr.write(`${m}\n`),
+      });
+      dizer(`\n${formatarBenchmark(rel)}`);
+      const salvar = valorDe('salvar');
+      if (salvar) {
+        fs.mkdirSync(path.dirname(path.resolve(salvar)), { recursive: true });
+        fs.writeFileSync(path.resolve(salvar), `${JSON.stringify(rel, null, 2)}\n`, 'utf8');
+        dizer(`\nRelatório JSON salvo em ${path.resolve(salvar)}`);
+      }
+      return;
+    }
     let instrucao = restoArgs.join(' ').trim();
     if (!instrucao && !process.stdin.isTTY) {
       instrucao = fs.readFileSync(0, 'utf8').trim();
@@ -386,6 +431,7 @@ const COMANDOS = {
     });
     if (!pedido) throw new Error('informe a instrução (ou --task T-xxx / entrada padrão)');
     const maxP = valorDe('max-passos') ? Number(valorDe('max-passos')) : undefined;
+    const tent = valorDe('tentativas') ? Number(valorDe('tentativas')) : undefined;
     const r = await executarLocal({
       cfg: c,
       agente: sub,
@@ -393,13 +439,16 @@ const COMANDOS = {
       cli: comandoCli(),
       sessao,
       modelo: valorDe('modelo'),
-      pensar: op('pensar') ? true : undefined,
+      pensar: op('sem-pensar') ? false : op('pensar') ? true : undefined,
       maxPassos: maxP,
+      tentativas: tent,
+      fallbackAoFalhar: op('sem-fallback') ? false : undefined,
       log: (m) => process.stderr.write(`${m}\n`),
     });
     dizer(r.resposta);
     const ctxLog = r.picoContexto ? ` · ctx ${(r.picoContexto / 1000).toFixed(1)}k/${Math.round((c.local?.contexto || 16384) / 1000)}k` : '';
-    process.stderr.write(`[local] ${r.agente} · ${r.modelo}${r.usouFallback ? ' (fallback)' : ''} · ${r.passos} passo(s) · ${(r.duracaoMs / 1000).toFixed(1)}s${r.tokPorSeg ? ` · ${r.tokPorSeg} tok/s` : ''}${ctxLog}\n`);
+    const tentLog = r.tentativas > 1 ? ` · ${r.tentativas} tentativa(s)` : '';
+    process.stderr.write(`[local] ${r.agente} · ${r.modelo}${r.usouFallback ? ' (fallback)' : ''} · ${r.passos} passo(s)${tentLog} · ${(r.duracaoMs / 1000).toFixed(1)}s${r.tokPorSeg ? ` · ${r.tokPorSeg} tok/s` : ''}${ctxLog}\n`);
   },
 
   modelos() {
@@ -620,7 +669,7 @@ const AJUDA_CMD = {
   custo: 'uso: custo [T-012] [--todos]',
   rodar: 'uso: rodar [alvo] [--ia antigravity|claude|opencode] [--modelo <m>] [--limite N] [--minutos N] [--sem-commits] [--simular] [--sem-autocorrigir]',
   autocorrigir: 'uso: autocorrigir [--ia antigravity|claude|opencode] [--modelo <m>] [--projeto <nome>] [--fonte <dir>]',
-  local: 'uso: local status | local ligar | local regras | local modelo <m> [--fallback <m2>] [--no-projeto] | local <agente> [--task T-012] [--pasta <dir>] [--ler "<arqs>"] [--modelo <m>] [--pensar] "<instrução>"',
+  local: 'uso: local status | local ligar | local regras | local modelo <m> [--fallback <m2>] [--no-projeto] | local benchmark [--listar] [--modelos m1,m2] [--rodadas N] [--casos id1,id2] [--tentativas N] [--com-fallback] [--pensar|--sem-pensar] [--opcoes \'{...}\'] [--salvar arq.json] | local <agente> [--task T-012] [--pasta <dir>] [--ler "<arqs>"] [--modelo <m>] [--pensar|--sem-pensar] [--tentativas N] [--sem-fallback] "<instrução>"',
   painel: 'uso: painel [--porta 4789] [--abrir]',
   modelos: 'uso: modelos [filtro]',
   configurar: 'uso: configurar [--maquina] [<ia> <papel> <modelo#esforço|->] | configurar [--maquina] local ativo <sim|nao> | local modelo|fallback <m|-> | local <papel> <m|-|nuvem>',
