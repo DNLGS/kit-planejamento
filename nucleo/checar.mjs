@@ -249,11 +249,12 @@ function existeModulo(abs, nome) {
 // Pacote que ninguém instalou nem declarou. Com bundler, o nome pode ser apelido da configuração dele: não dá para acusar.
 const BUNDLER = /^(vite|webpack|rollup|next|nuxt|metro|babel|esbuild|craco|vue|svelte|astro|rspack)\.config\.[mc]?[jt]s$/i;
 function pacoteInventado(ts, raiz, abs, nome) {
-  if (/^(@\/|~|\/|\w+:)/.test(nome)) return false;
+  // jsr: e npm: só funcionam no Deno; os outros com dois-pontos (node:, virtual:, bun:) são de quem os declara.
+  if (/^(@\/|~|\/|(?!(?:jsr|npm):)\w+:)/.test(nome)) return false;
   let temPacote = false;
   for (let d = path.dirname(abs); relativo(raiz, d) !== null; d = path.dirname(d)) {
     if (fs.existsSync(path.join(d, 'package.json'))) temPacote = true;
-    if (fs.existsSync(d) && fs.readdirSync(d).some((f) => BUNDLER.test(f) || /^jsconfig\.json$/i.test(f))) return false;
+    if (fs.existsSync(d) && fs.readdirSync(d).some((f) => BUNDLER.test(f) || /^(jsconfig\.json|deno\.jsonc?)$/i.test(f))) return false;
     if (path.dirname(d) === d) break;
   }
   if (!temPacote || moduloDoProjeto(raiz, abs, projetoTs(ts, raiz, abs) || { options: {} }, nome)) return false;
@@ -264,6 +265,17 @@ function pacoteInventado(ts, raiz, abs, nome) {
   }
 }
 
+// Modelo que não sabe que o Node já tem Temporal ou fetch inventa de onde importar. Só vale se tudo o que o import traz já é global.
+function jaSaoGlobais(ts, s) {
+  const c = ts.isImportDeclaration(s) && s.importClause;
+  if (!c) return '';
+  const nomes = [c.name, ...(c.namedBindings?.elements || []).map((e) => e.propertyName || e.name)].filter(Boolean).map((n) => n.text);
+  return nomes.length && nomes.every((n) => Object.hasOwn(globalThis, n)) ? nomes.join(', ') : '';
+}
+
+// Erros que o Node acusa ao carregar e o parser do TypeScript deixa passar: nome declarado duas vezes, "a?.b++", "a?.b = 1" e troca de const.
+const NAO_CARREGA = new Set([2451, 2588, 2777, 2779]);
+
 // JS não tem tipos para conferir, mas modelo pequeno põe "import type" e importa arquivo que inventou: só apareceria ao rodar.
 function checarJs(ts, raiz, abs, sf) {
   const host = {
@@ -271,21 +283,23 @@ function checarJs(ts, raiz, abs, sf) {
     getDefaultLibFileName: () => 'lib.d.ts', writeFile() {}, getCurrentDirectory: () => path.dirname(abs), getCanonicalFileName: (f) => f,
     useCaseSensitiveFileNames: () => true, getNewLine: () => '\n', fileExists: (f) => chave(f) === chave(abs), readFile: () => undefined,
   };
-  const p = ts.createProgram({ rootNames: [abs], options: { allowJs: true, noLib: true, noResolve: true, types: [] }, host });
+  const p = ts.createProgram({ rootNames: [abs], options: { allowJs: true, checkJs: true, noLib: true, noResolve: true, types: [], target: ts.ScriptTarget.Latest }, host });
   // 8002 a 8017: sintaxe que só existe em TypeScript.
   const soTs = p.getSyntacticDiagnostics(sf).filter((d) => d.code >= 8002 && d.code <= 8017).map(deTs(ts, sf, true))
     .map((e) => ({ ...e, texto: `${e.texto.replace(/\.?$/, '.')} Este arquivo é JavaScript: não use sintaxe de TypeScript.` }));
+  const certos = [...soTs, ...p.getSemanticDiagnostics(sf).filter((d) => NAO_CARREGA.has(d.code)).map(deTs(ts, sf, true))];
   // Teste nasce antes do código: o arquivo que ele importa ainda pode não existir.
-  if (ehTeste(relativo(raiz, abs) ?? abs)) return soTs;
+  if (ehTeste(relativo(raiz, abs) ?? abs)) return certos;
   const inventados = [];
   for (const s of sf.statements.filter((x) => (ts.isImportDeclaration(x) || ts.isExportDeclaration(x)) && x.moduleSpecifier)) {
     const nome = s.moduleSpecifier.text;
     const doProjeto = /^\.{1,2}\//.test(nome);
-    if (doProjeto ? existeModulo(abs, nome) : !pacoteInventado(ts, raiz, abs, nome)) continue;
-    const dica = doProjeto ? 'Esse arquivo não existe no projeto: tire o import ou escreva aqui o que falta.' : 'Esse pacote não existe neste projeto: use só o que está no package.json ou o que o Node já tem.';
+    const globais = doProjeto ? '' : jaSaoGlobais(ts, s);
+    if (doProjeto ? existeModulo(abs, nome) : !pacoteInventado(ts, raiz, abs, nome) && !(globais && /^https?:/.test(nome))) continue;
+    const dica = globais ? `${globais} já existe no Node: tire o import e use direto.` : doProjeto ? 'Esse arquivo não existe no projeto: tire o import ou escreva aqui o que falta.' : 'Esse pacote não existe neste projeto: use só o que está no package.json ou o que o Node já tem.';
     inventados.push({ linha: sf.getLineAndCharacterOfPosition(s.getStart(sf)).line + 1, codigo: 2307, texto: `Cannot find module '${nome}'. ${dica}`, sintaxe: false });
   }
-  return [...soTs, ...inventados];
+  return [...certos, ...inventados];
 }
 
 function checarTs(ts, raiz, abs) {

@@ -59,6 +59,24 @@ test('contrato: nomes exportados, sem os que só aparecem em prosa', () => {
   assert.deepEqual(exportadosNoContrato({ campos: {} }), []);
 });
 
+test('checar: import de endereço que só o Deno entende e de nome que o Node já tem', op, (t) => {
+  const p = comTs({
+    'package.json': '{"type":"module"}',
+    'src/jsr.mjs': "import { soma } from 'jsr:@std/math';\n\nexport const a = soma(1);\n",
+    'src/temporal.mjs': "import { structuredClone } from 'https://deno.land/x/clone/mod.ts';\n\nexport const b = structuredClone({});\n",
+    'src/fetch.mjs': "import fetch from 'node-fetch';\n\nexport const c = fetch;\n",
+    'src/site.mjs': "import { Cena } from 'https://unpkg.com/cena';\nimport 'virtual:tema';\nimport { Buffer } from 'node:buffer';\n\nexport const d = [Cena, Buffer];\n",
+  });
+  t.after(p.fim);
+  const ver = (f) => checar(p.raiz, path.join(p.raiz, f));
+  assert.match(ver('src/jsr.mjs')[0].texto, /não existe neste projeto/);
+  assert.match(ver('src/temporal.mjs')[0].texto, /structuredClone já existe no Node: tire o import/);
+  assert.match(ver('src/fetch.mjs')[0].texto, /fetch já existe no Node/);
+  assert.deepEqual(ver('src/site.mjs'), []);
+  fs.writeFileSync(path.join(p.raiz, 'deno.json'), '{}');
+  assert.deepEqual(ver('src/jsr.mjs'), []);
+});
+
 test('esqueleto: recusa arquivo de teste no lugar do código e esqueleto sem o que o CONTRATO exporta', op, async (t) => {
   const p = comTs();
   t.after(p.fim);
@@ -132,6 +150,16 @@ test('esqueleto: construtor que recebe e não guarda é recusado uma vez; insist
   assert.match((await rodar(p, [vazio, vazio, dizer('    return 1;\n  }')])).resposta, /^FEITO: escrito por partes/);
 });
 
+test('esqueleto: comentário do CONTRATO copiado na assinatura não comenta a chave que o kit abre', op, async (t) => {
+  const p = comTs();
+  t.after(p.fim);
+  const r = await rodar(p, [cerca('export function validarCfop(cfop, ufOrig, ufDest) // string\n{\n}'), CORPO]);
+  assert.match(r.resposta, /^FEITO: escrito por partes/);
+  const codigo = fs.readFileSync(path.join(p.raiz, 'src/cfop.mjs'), 'utf8');
+  assert.match(codigo, /return '';/);
+  assert.deepEqual(checar(p.raiz, path.join(p.raiz, 'src/cfop.mjs')), []);
+});
+
 const comTeste = (codigo) => projeto({ config: { local: { ...local, fallback: '' } }, arquivos: {
   ...EDICAO, 'tests/cfop.test.mjs': "import assert from 'node:assert/strict';\nimport test from 'node:test';\nimport { velho } from '../src/cfop.mjs';\n\ntest('x', () => assert.equal(velho, 2));\n",
   'docs/planos/cfop.md': `# Plano CFOP\n\n## Sprint 1\n\n${TASK.replace('`npm test` verde', '`node --test tests/cfop.test.mjs` verde')}`,
@@ -152,4 +180,19 @@ test('amostragem: zera a penalidade de presença que alguns modelos trazem de f�
   const p = projeto({ config: { local }, arquivos: EDICAO });
   t.after(p.fim);
   assert.equal((await rodar(p, [dizer('FALTA: nada')])).pedidos[0].options.presence_penalty, 0);
+});
+
+test('checar: JS que o Node recusa ao carregar é acusado na hora', op, (t) => {
+  const p = comTs({
+    'src/repetiu.mjs': 'export function f(agora) {\n  const a = agora;\n  const a = 2;\n  return a;\n}\n',
+    'src/lista.mjs': 'export function f(l) {\n  const [_, v, _, u] = l;\n  return v + u;\n}\n',
+    'src/opcional.mjs': 'export function f(x) {\n  x?.uso++;\n}\n',
+    'src/constante.mjs': 'export function f() {\n  const n = 1;\n  n = 2;\n  return n;\n}\n',
+    'src/certo.js': 'function f(a) { return a?.b ?? window.x; }\nfunction f(b) { return b; }\nvar x = 1;\nvar x = 2;\nclass A { m() { return this.nada; } }\nmodule.exports = { f, x, A };\n',
+  });
+  t.after(p.fim);
+  const ver = (f) => checar(p.raiz, path.join(p.raiz, f));
+  assert.equal(ver('src/repetiu.mjs')[0].linha, 2);
+  for (const f of ['repetiu', 'lista', 'opcional', 'constante']) assert.ok(ver(`src/${f}.mjs`).length, f);
+  assert.deepEqual(ver('src/certo.js'), []);
 });

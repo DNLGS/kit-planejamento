@@ -18,6 +18,7 @@ import { perfilDe } from './escopo.mjs';
 import { donoAtual } from './estado.mjs';
 import { antes, depoisDeEditar } from './eventos.mjs';
 import { arquivosPorPartes, casosDeTeste, encaixar, escreverPorPartes, escreverTestesPorPartes, exportadosNoContrato, funcoesDe, montarBase, restantes } from './partes.mjs';
+import { criarPesquisador } from './pesquisa.mjs';
 import { procurar } from './procurar.mjs';
 import { ehSegredo } from './seguranca.mjs';
 import { acharTask, comandosDoPronto, ehFormatador, ehFormatadorEmMassa, soConfereFormato } from './tarefas.mjs';
@@ -36,6 +37,8 @@ const MAX_RESPOSTA_CONVERSA = 4096;
 // O pensamento conta no limite da resposta: sem folga, a edição sai cortada no meio.
 const MAX_RESPOSTA_PENSANDO = 7168;
 const MAX_CHAMADAS_CORTADAS = 2;
+// Em tokens, o que a pesquisa acrescenta ao pedido.
+const FOLGA_PESQUISA = 1000;
 const LIMIAR_COMPACTAR = 0.78;
 const BYTE_ANSI = new Map(Array.from({ length: 256 }, (_, i) => [new TextDecoder('windows-1252').decode(Uint8Array.of(i)), i]));
 
@@ -81,7 +84,7 @@ export function promptSistema(cfg, agente, cli) {
   ].filter(Boolean).join('\n\n').replaceAll('{{KIT}}', cli || 'kit').trim();
 }
 
-export function ferramentasDoPerfil(perfil) {
+export function ferramentasDoPerfil(perfil, { internet = false } = {}) {
   const lista = [
     {
       type: 'function',
@@ -194,6 +197,25 @@ export function ferramentasDoPerfil(perfil) {
             comando: { type: 'string', description: 'Comando exato.' },
           },
           required: ['comando'],
+        },
+      },
+    });
+  }
+
+  if (internet) {
+    lista.push({
+      type: 'function',
+      function: {
+        name: 'pesquisar_internet',
+        description: 'Consulta a documentação do JavaScript, do Node ou de um pacote do projeto. Use quando não souber como algo funciona, em vez de inventar.',
+        parameters: {
+          type: 'object',
+          properties: {
+            pergunta: { type: 'string', description: 'Em inglês, 2 a 8 palavras. Sem nome nem dado do projeto.' },
+            modulo: { type: 'string', description: 'Módulo do Node, ex.: fs.' },
+            pacote: { type: 'string', description: 'Pacote que já está no package.json.' },
+          },
+          required: ['pergunta'],
         },
       },
     });
@@ -477,6 +499,7 @@ function conferirFormato(ctx, task, arquivos) {
 function conferirTrabalho(ctx, task, base, testePronto = null) {
   const arquivos = alterados(ctx);
   const rel = (abs) => relativo(ctx.dir, abs) ?? abs;
+  let testou = false;
   const linhas = [`- alterados: ${arquivos.map(rel).join(' · ') || 'nenhum arquivo'}`];
   let motivo = arquivos.length ? '' : 'nenhum arquivo foi alterado';
   const quebrados = naoCompila(ctx);
@@ -488,6 +511,7 @@ function conferirTrabalho(ctx, task, base, testePronto = null) {
     linhas.push('- testes: não rodei, porque não compila');
   } else if (arquivos.length) {
     const { feitos } = testePronto || rodarTestes(ctx, task);
+    testou = feitos.length > 0;
     for (const { comando, saida, passou } of feitos) {
       linhas.push(`- \`${comando}\`: ${passou ? 'passou' : `falhou${base === 'testador' ? ' (antes do código, é o esperado: confira se é pelo motivo certo)' : ''}\n${saida.slice(-1500)}`}`);
       if (!passou && base !== 'testador') motivo = `\`${comando}\` falhou`;
@@ -495,7 +519,7 @@ function conferirTrabalho(ctx, task, base, testePronto = null) {
     if (!feitos.length) linhas.push('- testes: PRONTO não tem comando de teste só desta task; rode a suíte');
     linhas.push(...conferirFormato(ctx, task, [...new Set([...arquivos.map(rel), ...(task?.escrita || []).map((a) => a.caminho)].map(barras))]));
   }
-  return { motivo, texto: `CONFERIDO PELO KIT (vale mais que o relato)\n${linhas.join('\n')}` };
+  return { motivo, testou, texto: `CONFERIDO PELO KIT (vale mais que o relato)\n${linhas.join('\n')}` };
 }
 
 function executarFerramenta(ctx, nome, rawArgs) {
@@ -1009,8 +1033,50 @@ function avaliarResposta(ex, conversa, res, textoLimpo) {
   return ex.perfil.base === 'programador' && alterados(ctx).length && comandosDeTeste(ctx, task).length ? 'FEITO: o modelo terminou sem relato; vale o que o kit conferiu.' : 'FALTA: resposta vazia do modelo local';
 }
 
+// O que é do projeto, para não confundir nome dele com nome de biblioteca.
+const codigoDaTask = ({ ctx, task }) => [task?.texto || '', ...alterados(ctx).filter((abs) => fs.existsSync(abs)).map((abs) => lerTexto(abs))].join('\n');
+
+function pacotesDe(dir) {
+  const p = lerJson(path.join(dir, 'package.json')).valor || {};
+  return Object.keys({ ...p.dependencies, ...p.devDependencies, ...p.peerDependencies });
+}
+
+const DUVIDA = {
+  type: 'object',
+  required: ['precisa', 'pergunta'],
+  properties: { precisa: { type: 'boolean' }, pergunta: { type: 'string', maxLength: 120 }, modulo: { type: 'string', maxLength: 30 }, pacote: { type: 'string', maxLength: 60 } },
+};
+
+// Continua errando depois da correção: o erro diz o assunto, ou o próprio modelo diz o que não sabe.
+async function informar(ex, saida) {
+  const { internet } = ex;
+  if (!internet.ligado || internet.esgotado()) return '';
+  const codigo = codigoDaTask(ex);
+  const direto = await internet.sobreFalha(saida, codigo);
+  if (direto) return direto;
+  const erro = trechoDaFalha(saida).slice(0, 300);
+  const daApi = await internet.sobreApi(codigo, erro);
+  if (daApi) return daApi;
+  const r = await perguntarParte(ex, [
+    { role: 'system', content: 'Você decide se falta informação de documentação. Responda em JSON.' },
+    { role: 'user', content: `O teste continua falhando depois de várias correções.\n\nCÓDIGO\n${codigo.slice(-5000)}\n\nFALHA\n${trechoDaFalha(saida)}\n\n"precisa": true só se falta saber como funciona algo do JavaScript, do Node ou de um pacote do projeto. Defeito de lógica ou de regra do pedido → false. "pergunta": em inglês, 3 a 8 palavras, sem nome nem dado do projeto. "modulo": módulo do Node, se for dele. "pacote": só se já está no package.json.` },
+  ], { formato: DUVIDA }).catch(() => ({ texto: '' }));
+  let d = {};
+  try { d = JSON.parse(r.texto); } catch { /* cortada: segue sem pesquisa */ }
+  if (d.precisa !== true) ex.log('[local] pesquisa: o modelo diz que não falta informação');
+  return d.precisa === true ? internet.perguntar(d.pergunta, { modulo: d.modulo, pacote: d.pacote, erro, codigo }) : '';
+}
+
+async function pesquisarPedido(ex, rawArgs) {
+  let a = rawArgs;
+  if (typeof a === 'string') { try { a = JSON.parse(a); } catch { a = {}; } }
+  if (!String(a?.pergunta || '').trim()) return 'ERRO: informe "pergunta"';
+  if (ex.internet.esgotado()) return 'ERRO: limite de pesquisas desta task atingido. Siga com o que você tem.';
+  return await ex.internet.perguntar(a.pergunta, { modulo: a.modulo, pacote: a.pacote, codigo: codigoDaTask(ex) }) || 'Nada confiável encontrado. Não invente: use só o que você tem certeza que existe.';
+}
+
 // Executa as ferramentas pedidas. Devolve o motivo para parar ou null.
-function usarFerramentas(ex, messages, msg, nativas, chamadas) {
+async function usarFerramentas(ex, messages, msg, nativas, chamadas) {
   const { ctx, recusas } = ex;
   messages.push({ role: 'assistant', content: msg.content || '', ...(nativas.length ? { tool_calls: nativas } : {}) });
   // Conta por passo: chamadas iguais no mesmo passo saíram antes de o modelo ver a recusa.
@@ -1018,7 +1084,11 @@ function usarFerramentas(ex, messages, msg, nativas, chamadas) {
   for (const tc of chamadas) {
     const fn = tc.function || {};
     const nomeTool = String(fn.name || '');
-    const saidaTool = executarFerramenta(ctx, nomeTool, fn.arguments);
+    let saidaTool = nomeTool === 'pesquisar_internet' && ex.internet.ligado ? await pesquisarPedido(ex, fn.arguments) : executarFerramenta(ctx, nomeTool, fn.arguments);
+    if (/^(OK|ERRO): |^exit=[1-9]/.test(saidaTool)) {
+      const info = await ex.internet.seRepetiu(saidaTool, codigoDaTask(ex));
+      if (info) saidaTool += `\n\n${info}`;
+    }
     if (saidaTool.startsWith('[kit] ')) recusadas.set(chaveDaChamada(nomeTool, fn.arguments, saidaTool), saidaTool.slice(6));
     else if (/^OK: /.test(saidaTool)) recusas.clear(); // gravou: está avançando
     messages.push(nativas.length
@@ -1055,7 +1125,7 @@ async function conversar(ex, pedidoFinal) {
     const textoLimpo = limparPensamento(msg.content);
     const nativas = Array.isArray(msg.tool_calls) ? msg.tool_calls : [];
     const chamadas = nativas.length ? nativas : extrairToolCallsDoTexto(textoLimpo, ex.nomesTools);
-    const fim = chamadas.length ? usarFerramentas(ex, messages, msg, nativas, chamadas) : avaliarResposta(ex, conversa, res, textoLimpo);
+    const fim = chamadas.length ? await usarFerramentas(ex, messages, msg, nativas, chamadas) : avaliarResposta(ex, conversa, res, textoLimpo);
     if (fim !== null) return fim;
   }
   messages.push({
@@ -1085,20 +1155,34 @@ async function corrigir(ex) {
   const { cfg, ctx, task, dirTrabalho, instrucao, contexto, log } = ex;
   const arquivos = alterados(ctx).map((abs) => barras(relativo(dirTrabalho, abs) ?? abs));
   if (!arquivos.length || naoCompila(ctx).length || !comandosDeTeste(ctx, task).length) return '';
+  const tentar = (extra = '', voltas = undefined) => corrigirPeloTeste({
+    dir: dirTrabalho,
+    arquivos,
+    original: (rel) => textoDe(ctx.originais.get(path.resolve(dirTrabalho, rel)) || Buffer.alloc(0)).replace(/\r\n/g, '\n'),
+    baseDe: (rel) => montarBase({ cfg, dir: dirTrabalho, task, instrucao, contexto: contexto - FOLGA - (extra ? FOLGA_PESQUISA : 0), prontos: arquivos.filter((a) => a !== rel) }) + extra,
+    pedido: instrucao || task.titulo,
+    perguntar: (...a) => perguntarParte(ex, ...a),
+    gravar: (...a) => gravarParte(ex, ...a),
+    testar: () => rodarTestes(ctx, task),
+    log,
+    voltas,
+  });
   try {
-    const r = await corrigirPeloTeste({
-      dir: dirTrabalho,
-      arquivos,
-      original: (rel) => textoDe(ctx.originais.get(path.resolve(dirTrabalho, rel)) || Buffer.alloc(0)).replace(/\r\n/g, '\n'),
-      baseDe: (rel) => montarBase({ cfg, dir: dirTrabalho, task, instrucao, contexto: contexto - FOLGA, prontos: arquivos.filter((a) => a !== rel) }),
-      pedido: instrucao || task.titulo,
-      perguntar: (...a) => perguntarParte(ex, ...a),
-      gravar: (...a) => gravarParte(ex, ...a),
-      testar: () => rodarTestes(ctx, task),
-      log,
-    });
-    if (r?.resultado) ex.ultimoTeste = r.resultado;
-    return r ? `\n${r.texto}` : '';
+    const r = await tentar();
+    if (!r) return '';
+    ex.ultimoTeste = r.resultado;
+    let ultima = r;
+    let relato = '';
+    // A segunda pesquisa é para quando a primeira não era o assunto certo ou o erro mudou.
+    for (let n = 0; n < 2 && !ultima.passou && !ultima.ambiente; n++) {
+      const info = await informar(ex, ultima.resultado.saida);
+      const depois = info ? await tentar(`\n\n${info}`, 2) : null;
+      if (!depois) break;
+      ultima = depois;
+      ex.ultimoTeste = depois.resultado;
+      relato += `\nDEPOIS DE PESQUISAR · ${depois.texto}`;
+    }
+    return `\n${r.texto}${relato}`;
   } catch (e) {
     log(`[local] correção pelo teste interrompida: ${e.message}`);
     ex.ultimoTeste = null;
@@ -1115,7 +1199,13 @@ async function porPartes(ex) {
   const feitos = [];
   for (const [i, rel] of novos.entries()) {
     const base = montarBase({ cfg, dir: dirTrabalho, task, instrucao, contexto, prontos: novos.slice(0, i) });
-    const r = await escreverPorPartes({ dir: dirTrabalho, rel, base, pedido: instrucao || task.titulo, perguntar: (...a) => perguntarParte(ex, ...a), gravar: (...a) => gravarParte(ex, ...a), aindaNaoExistem: novos.slice(i + 1), arquivos: task.escrita.map((a) => a.caminho), novos, contrato, log });
+    const escrever = (extra = '') => escreverPorPartes({ dir: dirTrabalho, rel, base: base + extra, pedido: instrucao || task.titulo, perguntar: (...a) => perguntarParte(ex, ...a), gravar: (...a) => gravarParte(ex, ...a), aindaNaoExistem: novos.slice(i + 1), arquivos: task.escrita.map((a) => a.caminho), novos, contrato, log });
+    let r = await escrever();
+    if (!r.bloqueado && (!r.criado || r.faltam.length)) {
+      const info = await ex.internet.sobreFalha(r.criado ? r.faltam.map((x) => x.erro).join('\n') : r.erro, codigoDaTask(ex));
+      const antes = r.feitas;
+      if (info) { r = await escrever(`\n\n${info}`); r.feitas = [...antes, ...r.feitas]; }
+    }
     if (!r.criado) return { resposta: `FALTA: ${rel} — o modelo local não conseguiu nem o esqueleto: ${r.erro}` };
     if (r.faltam.length) {
       const erros = r.faltam.map((x) => `${x.nome}: ${x.erro}`).join('\n');
@@ -1237,6 +1327,7 @@ export async function executarLocal({
   pensar = undefined,
   maxPassos = undefined,
   fetchFn = postarSemTeto,
+  fetchInternet = undefined,
   log = () => {},
 }) {
   const localCfg = cfg.local || {};
@@ -1269,7 +1360,8 @@ export async function executarLocal({
     task = v?.task ? acharTask(cfg, v.task) : null;
   }
 
-  const tools = ferramentasDoPerfil(perfil);
+  const comInternet = Boolean(localCfg.pesquisarNaInternet) && ['teste', 'codigo'].includes(perfil.escreve);
+  const tools = ferramentasDoPerfil(perfil, { internet: comInternet });
   const inicio = Date.now();
   const registrarLog = (msg) => {
     log(msg);
@@ -1298,6 +1390,13 @@ export async function executarLocal({
     fallback,
     fetchFn,
     log: registrarLog,
+    internet: criarPesquisador(cfg, {
+      ligado: comInternet,
+      nomes: task ? [...exportadosNoContrato(task), ...task.escrita.map((a) => path.basename(a.caminho).replace(/\..*$/, ''))] : [],
+      pacotes: () => pacotesDe(dirTrabalho),
+      fetchFn: fetchInternet,
+      log: registrarLog,
+    }),
     tools,
     nomesTools: new Set(tools.map((t) => t.function.name)),
     corrige: Boolean(task) && perfil.base === 'programador' && localCfg.corrigirPeloTeste !== false,
@@ -1331,7 +1430,11 @@ export async function executarLocal({
   if (['teste', 'codigo'].includes(perfil.escreve)) {
     const c = conferirTrabalho(ex.ctx, task, perfil.base, ex.ultimoTeste);
     const desmentido = c.motivo && /^\W*FEITO\b/m.test(respostaFinal) ? `FALTA: o relato diz FEITO, mas o kit conferiu: ${c.motivo}\n` : '';
-    respostaFinal = `${desmentido}${respostaFinal}\n\n${c.texto}`;
+    const { usadas } = ex.internet;
+    // Teste escrito antes do código falha de propósito: não prova nem desmente a pesquisa.
+    if (usadas.length && c.testou && perfil.base !== 'testador') ex.internet.avaliar({ passou: !c.motivo, task: task?.id });
+    const pesquisas = usadas.map((u) => `\n- pesquisou na internet: "${u.consulta}" (${u.origem === 'guardada' ? 'nota já guardada' : 'nota nova'}: ${path.basename(u.nota)})`).join('');
+    respostaFinal = `${desmentido}${respostaFinal}\n\n${c.texto}${pesquisas}`;
   }
   return {
     agente: nomeAgente,
