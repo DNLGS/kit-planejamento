@@ -316,7 +316,7 @@ export function montarBase({ cfg, dir, task, instrucao, contexto, prontos = [] }
 
 // perguntar(messages, { temperatura }) → { texto, cortada } · gravar(rel, conteudo) → '' ou o motivo do bloqueio
 // Pede um trecho ao modelo, encaixa no arquivo, grava e confere. aindaNaoExistem: arquivos da mesma task que virão depois; importar um deles não é erro deste.
-export function escritor({ dir, rel, perguntar, gravar, aindaNaoExistem = [], log = () => {} }) {
+export function escritor({ dir, rel, perguntar, gravar, aindaNaoExistem = [], semPrefill = false, log = () => {} }) {
   const abs = path.resolve(dir, rel);
   const ts = () => acharTs(path.dirname(abs));
   const linguagem = /tsx?$/i.test(rel) ? 'ts' : 'js';
@@ -352,14 +352,21 @@ export function escritor({ dir, rel, perguntar, gravar, aindaNaoExistem = [], lo
     for (let n = 0; n < tentativas; n++) {
       // Se o erro anterior pede um import novo (ex.: node:crypto), não abre o corpo "{" no prefill para deixar o modelo escrever o import antes.
       const comeco = precisaImport ? prefillLivre : prefillCompleto;
-      const r = await perguntar([
-        { role: 'system', content: SISTEMA }, { role: 'user', content: pergunta + recado }, { role: 'assistant', content: comeco },
-      ], { temperatura: TEMPERATURAS[n] ?? TEMPERATURAS.at(-1) });
+      const mensagens = [
+        { role: 'system', content: SISTEMA },
+        { role: 'user', content: pergunta + recado },
+        ...(semPrefill ? [] : [{ role: 'assistant', content: comeco }]),
+      ];
+      const r = await perguntar(mensagens, { temperatura: TEMPERATURAS[n] ?? TEMPERATURAS.at(-1), pensar: semPrefill });
       // Modelo que não continua a resposta começa de novo: vale o que ele escreveu.
       const recomecou = /^\s*(```|import\b|export\b|class\b|@\w)/.test(r.texto);
       // Recomeçou sem abrir a cerca: ele continuou a que o kit abriu, e o fechamento dela vem no fim.
       const inteira = /^\s*```/.test(r.texto) ? r.texto : prefillLivre + r.texto;
-      const versoes = (recomecou ? [inteira] : [comeco + r.texto, r.texto]).map((x) => codigoDe(x).replace(/ *\/\/ ← ERRO:.*$/gm, ''));
+      const pareceInteira = recomecou || Boolean(alvo && r.texto.includes(alvo.nome));
+      const candidatas = semPrefill
+        ? (pareceInteira ? [r.texto, comeco + r.texto] : [comeco + r.texto, r.texto])
+        : (recomecou ? [inteira] : [comeco + r.texto, r.texto]);
+      const versoes = candidatas.map((x) => codigoDe(x).replace(/ *\/\/ ← ERRO:.*$/gm, ''));
       let novo = { erro: 'Resposta cortada por ser longa demais. Escreva mais curto.' };
       if (!r.cortada) {
         const lidas = versoes.map((v) => (CALA_ERRO.test(v) ? { erro: 'Não cale o compilador com any, "as unknown as" nem @ts-ignore: use o tipo certo.' } : aplicar(v)));

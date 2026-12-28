@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { mockOllama } from './apoio.mjs';
-import { CASOS_BENCHMARK, formatarBenchmark, rodarBenchmark } from '../nucleo/benchmark.mjs';
+import { CASOS_BENCHMARK, formatarBenchmark, resumoFalha, rodarBenchmark } from '../nucleo/benchmark.mjs';
 import { lerConfig } from '../nucleo/config.mjs';
 import { acharTask, impeditivos, validar } from '../nucleo/tarefas.mjs';
 
@@ -101,4 +101,12 @@ test('benchmark: CLI lista os casos de prova com --listar', () => {
   assert.match(saida, /cache-lru/);
   assert.match(saida, /parser-faixas/);
   assert.match(saida, /leitor-localizacao/);
+});
+
+test('benchmark: resumoFalha extrai nome do teste e AssertionError real em vez de "fail 1"', () => {
+  const tap = `TAP version 13\nok 1 - ok\nnot ok 2 - parsearFaixas rejeita entradas inválidas\n  ---\n  failureType: 'testCodeFailure'\n  error: |-\n    Missing expected exception (Error). esperava erro para "2.5"\n  code: 'ERR_ASSERTION'\n  ...\n# fail 1\n`;
+  assert.equal(resumoFalha(tap), 'parsearFaixas rejeita entradas inválidas: Missing expected exception (Error). esperava erro para "2.5"');
+
+  const spec = `✔ primeiro (1.2ms)\n✖ CacheLru expira itens por TTL (2.1ms)\nℹ tests 2\nℹ fail 1\n✖ failing tests:\n  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal: 'ok' !== undefined\n`;
+  assert.equal(resumoFalha(spec), "CacheLru expira itens por TTL: AssertionError [ERR_ASSERTION]: Expected values to be strictly equal: 'ok' !== undefined");
 });
