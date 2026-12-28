@@ -199,7 +199,7 @@ export function comoDado(r, codigo = '') {
 }
 
 // Falha que é regra de negócio, digitação ou variável errada não se resolve com documentação.
-const SEM_DUVIDA = /ERR_(ASSERTION|TEST_FAILURE|MODULE_NOT_FOUND)|Cannot (read|set) propert|is not (defined|iterable|a constructor)|before initialization|constant variable|already been declared|Unexpected|[Mm]issing|left-hand/;
+const SEM_DUVIDA = /ERR_(ASSERTION|TEST_FAILURE|MODULE_NOT_FOUND|UNSUPPORTED_ESM_URL_SCHEME)|Cannot (read|set) propert|is not (defined|iterable|a constructor)|before initialization|constant variable|already been declared|Unexpected|[Mm]issing|left-hand/;
 
 // Do erro ao assunto: nome que o modelo achou que existia, código de erro do Node ou mensagem do próprio JavaScript. null = não é falta de informação.
 // "codigo": a task e os arquivos do projeto. O que está lá é do projeto, e a internet não conhece.

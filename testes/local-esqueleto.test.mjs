@@ -59,6 +59,24 @@ test('contrato: nomes exportados, sem os que só aparecem em prosa', () => {
   assert.deepEqual(exportadosNoContrato({ campos: {} }), []);
 });
 
+test('checar: import de endereço que só o Deno entende e de nome que o Node já tem', op, (t) => {
+  const p = comTs({
+    'package.json': '{"type":"module"}',
+    'src/jsr.mjs': "import { soma } from 'jsr:@std/math';\n\nexport const a = soma(1);\n",
+    'src/temporal.mjs': "import { structuredClone } from 'https://deno.land/x/clone/mod.ts';\n\nexport const b = structuredClone({});\n",
+    'src/fetch.mjs': "import fetch from 'node-fetch';\n\nexport const c = fetch;\n",
+    'src/site.mjs': "import { Cena } from 'https://unpkg.com/cena';\nimport 'virtual:tema';\nimport { Buffer } from 'node:buffer';\n\nexport const d = [Cena, Buffer];\n",
+  });
+  t.after(p.fim);
+  const ver = (f) => checar(p.raiz, path.join(p.raiz, f));
+  assert.match(ver('src/jsr.mjs')[0].texto, /não existe neste projeto/);
+  assert.match(ver('src/temporal.mjs')[0].texto, /structuredClone já existe no Node: tire o import/);
+  assert.match(ver('src/fetch.mjs')[0].texto, /fetch já existe no Node/);
+  assert.deepEqual(ver('src/site.mjs'), []);
+  fs.writeFileSync(path.join(p.raiz, 'deno.json'), '{}');
+  assert.deepEqual(ver('src/jsr.mjs'), []);
+});
+
 test('esqueleto: recusa arquivo de teste no lugar do código e esqueleto sem o que o CONTRATO exporta', op, async (t) => {
   const p = comTs();
   t.after(p.fim);

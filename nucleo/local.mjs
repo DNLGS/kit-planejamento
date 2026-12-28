@@ -1169,10 +1169,18 @@ async function corrigir(ex) {
     const r = await tentar();
     if (!r) return '';
     ex.ultimoTeste = r.resultado;
-    const info = r.passou || r.ambiente ? '' : await informar(ex, r.resultado.saida);
-    const depois = info ? await tentar(`\n\n${info}`, 2) : null;
-    if (depois) ex.ultimoTeste = depois.resultado;
-    return `\n${r.texto}${depois ? `\nDEPOIS DE PESQUISAR · ${depois.texto}` : ''}`;
+    let ultima = r;
+    let relato = '';
+    // A segunda pesquisa é para quando a primeira não era o assunto certo ou o erro mudou.
+    for (let n = 0; n < 2 && !ultima.passou && !ultima.ambiente; n++) {
+      const info = await informar(ex, ultima.resultado.saida);
+      const depois = info ? await tentar(`\n\n${info}`, 2) : null;
+      if (!depois) break;
+      ultima = depois;
+      ex.ultimoTeste = depois.resultado;
+      relato += `\nDEPOIS DE PESQUISAR · ${depois.texto}`;
+    }
+    return `\n${r.texto}${relato}`;
   } catch (e) {
     log(`[local] correção pelo teste interrompida: ${e.message}`);
     ex.ultimoTeste = null;
