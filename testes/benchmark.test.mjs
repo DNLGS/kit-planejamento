@@ -109,4 +109,7 @@ test('benchmark: resumoFalha extrai nome do teste e AssertionError real em vez d
 
   const spec = `✔ primeiro (1.2ms)\n✖ CacheLru expira itens por TTL (2.1ms)\nℹ tests 2\nℹ fail 1\n✖ failing tests:\n  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal: 'ok' !== undefined\n`;
   assert.equal(resumoFalha(spec), "CacheLru expira itens por TTL: AssertionError [ERR_ASSERTION]: Expected values to be strictly equal: 'ok' !== undefined");
+
+  const esm = `not ok 1 - tests\\cache.test.mjs\n  ---\n  error: |-\n    node:internal/modules/esm/load:191\n      return new ERR_MODULE_NOT_FOUND(url);\n    Error [ERR_MODULE_NOT_FOUND]: Cannot find module 'src/cache.mjs'\n  ...\n`;
+  assert.equal(resumoFalha(esm), "tests\\cache.test.mjs: Error [ERR_MODULE_NOT_FOUND]: Cannot find module 'src/cache.mjs'");
 });
