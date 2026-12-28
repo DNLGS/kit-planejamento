@@ -189,3 +189,64 @@ test('publicar: commit só de documentos dispensa suíte e build verdes', (t) =>
   r.commit(r.g, 'src/codigo.mjs', 'export const ok = true;\n');
   assert.throws(() => r.ir(), /suíte não está verde/);
 });
+
+test('publicar: estrategia auto escolhe squash quando mergeCommitAllowed=false e atualiza checkout com segurança', (t) => {
+  const r = comRemoto(t);
+  const ghSquash = (_dir, a) => {
+    if (a[0] === 'repo') return JSON.stringify({ defaultBranchRef: { name: 'main' }, mergeCommitAllowed: false, squashMergeAllowed: true, rebaseMergeAllowed: false });
+    if (a[1] === 'merge') {
+      r.chamadas.push(a.join(' '));
+      assert.ok(a.includes('--squash'), `esperava --squash em ${a.join(' ')}`);
+      const pr = r.prs.find((x) => String(x.number) === a[2]);
+      r.o('fetch', '-q', 'origin');
+      r.o('checkout', '-q', '-B', pr.base, `origin/${pr.base}`);
+      r.o('merge', '-q', '--squash', `origin/${pr.head}`);
+      r.o('commit', '-qm', `squash PR ${pr.number}`);
+      r.o('push', '-q', 'origin', pr.base);
+      pr.state = 'MERGED';
+      return '';
+    }
+    return r.gh(_dir, a);
+  };
+  r.commit(r.g, 'src/a.mjs', '1');
+  r.commit(r.g, 'src/b.mjs', '2');
+  const res = r.ir({ gh: ghSquash });
+  assert.match(res, /PR com merge em main/);
+  assert.match(res, /Checkout atualizado/);
+  assert.equal(r.g('rev-parse', 'HEAD'), r.g('ls-remote', 'origin', 'refs/heads/main').split('\t')[0]);
+});
+
+test('publicar: provedor gitlab usa glab mr create/merge e checa CI', (t) => {
+  const r = comRemoto(t, { config: { publicacao: { provedor: 'gitlab', estrategia: 'squash' } } });
+  const mrs = [];
+  const chamadas = [];
+  const glab = (_dir, a) => {
+    chamadas.push(a.join(' '));
+    const val = (n) => a[a.indexOf(n) + 1];
+    if (a[0] === 'repo') return JSON.stringify({ default_branch: 'main' });
+    if (a[0] === 'mr' && a[1] === 'list') return JSON.stringify(mrs.filter((m) => m.state === 'opened' && m.source === val('--source-branch')));
+    if (a[0] === 'mr' && a[1] === 'create') {
+      const iid = mrs.length + 1;
+      mrs.push({ iid, web_url: `https://gitlab.com/x/y/-/merge_requests/${iid}`, source: val('--source-branch'), target: val('--target-branch'), state: 'opened' });
+      return mrs.at(-1).web_url;
+    }
+    if (a[0] === 'ci') return 'passed';
+    if (a[0] === 'mr' && a[1] === 'merge') {
+      const mr = mrs.find((m) => String(m.iid) === a[2]);
+      assert.ok(a.includes('--squash'));
+      r.o('fetch', '-q', 'origin');
+      r.o('checkout', '-q', '-B', mr.target, `origin/${mr.target}`);
+      r.o('merge', '-q', '--squash', `origin/${mr.source}`);
+      r.o('commit', '-qm', `MR !${mr.iid}`);
+      r.o('push', '-q', 'origin', mr.target);
+      mr.state = 'merged';
+      return '';
+    }
+    return '';
+  };
+  r.commit(r.g, 'src/gl.mjs', 'export const gl = 1;\n');
+  const res = publicar(lerConfig(r.raiz), { glab, pausa: 0 });
+  assert.match(res, /MR com merge em main: https:\/\/gitlab\.com\/x\/y\/-\/merge_requests\/1/);
+  assert.match(res, /Checkout atualizado/);
+  assert.ok(chamadas.some((c) => c.startsWith('mr merge 1')));
+});

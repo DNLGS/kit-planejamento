@@ -3,9 +3,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { lerConfig } from '../../nucleo/config.mjs';
 import { encerrar, preparar, vincular } from '../../nucleo/despacho.mjs';
-import { emAndamento, lerEstado } from '../../nucleo/estado.mjs';
+import { atualizar, emAndamento, lerEstado } from '../../nucleo/estado.mjs';
 import { antes, aoIniciar, aoPedir, depoisDeEditar, motivoFalha, pedirBuild, precisaTestar } from '../../nucleo/eventos.mjs';
-import { registrarErro } from '../../nucleo/melhorias.mjs';
+import { registrar, registrarErro } from '../../nucleo/melhorias.mjs';
 import { rodarSuite } from '../../nucleo/testes.mjs';
 import { comandoCli } from '../gerar.mjs';
 
@@ -85,6 +85,28 @@ function ultimaRespostaDe(arquivo) {
   } catch { return ''; }
 }
 
+function usoDe(arquivo) {
+  const alvo = caminhoTranscript(arquivo);
+  if (!alvo) return null;
+  let entrada = 0;
+  let saida = 0;
+  let cache = 0;
+  let modelo = '';
+  try {
+    for (const l of fs.readFileSync(alvo, 'utf8').split(/\r?\n/)) {
+      let j;
+      try { j = JSON.parse(l); } catch { continue; }
+      if (j?.model) modelo = String(j.model);
+      const u = j?.usage || j?.tokenUsage || j?.metadata?.usage;
+      if (!u || typeof u !== 'object') continue;
+      entrada += Number(u.inputTokens ?? u.input_tokens ?? u.promptTokenCount ?? 0);
+      saida += Number(u.outputTokens ?? u.output_tokens ?? u.candidatesTokenCount ?? 0);
+      cache += Number(u.cachedContentTokenCount ?? u.cache_read_input_tokens ?? 0);
+    }
+  } catch { return null; }
+  return (entrada || saida || cache) ? { modelo, entrada, saida, cache } : null;
+}
+
 function acharSub(cfg, e) {
   const id = e.conversationId;
   if (!id || !cfg.ativo) return null;
@@ -158,8 +180,8 @@ export function tratar(e) {
       return {};
     }
     const f = extrairCaminho(args);
-    if (ehEdicao(call.name) && f && !e.error) depoisDeEditar(path.resolve(dirBase, f), e.conversationId);
-    return {};
+    const aviso = ehEdicao(call.name) && f && !e.error ? depoisDeEditar(path.resolve(dirBase, f), e.conversationId) : null;
+    return aviso ? injetar(`[kit] ${aviso}`) : {};
   }
 
   if (!cfg.ativo) return evento === 'Stop' ? { decision: 'allow' } : {};
@@ -180,7 +202,12 @@ export function tratar(e) {
   if (evento === 'Stop') {
     const v = acharSub(cfg, e);
     if (v) {
-      encerrar(cfg, e.conversationId, ultimaRespostaDe(e.transcriptPath));
+      const r = encerrar(cfg, e.conversationId, ultimaRespostaDe(e.transcriptPath), { uso: usoDe(e.transcriptPath) });
+      if (r?.semVeredito && !r.cobrouVeredito) {
+        atualizar(cfg.principal, (st) => { if (st.agentes[e.conversationId]) st.agentes[e.conversationId].cobrouVeredito = true; });
+        registrar(cfg, { tipo: 'sem veredito', texto: 'terminou sem VEREDITO e foi cobrado', ia: 'antigravity', agente: v.agente });
+        return { decision: 'continue', reason: '[kit] faltou o veredito. Repita o retorno terminando com "VEREDITO: APROVADO" ou "VEREDITO: REPROVADO"' };
+      }
       return { decision: 'allow' };
     }
     if (e.continuationActive || e.fullyIdle === false) return { decision: 'allow' };

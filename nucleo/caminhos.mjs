@@ -40,7 +40,7 @@ const NOME_TESTE = /[._](test|spec)\.\w+$|(^|\/)test_[^/]+$|_test\.\w+$|(^|\/)(T
 export const ehTeste = (rel) => PASTA_TESTE.test(barras(rel)) || NOME_TESTE.test(barras(rel));
 
 // Dependências e scripts do projeto: pequeno, não é código, e todo agente precisa às vezes.
-export const ehManifesto = (rel) => /(^|\/)(package\.json|requirements[\w-]*\.txt|pyproject\.toml|go\.mod|pom\.xml|build\.gradle(\.kts)?|Directory\.Packages\.props|([^/]+\.)?Dockerfile(\.[^/]+)?|[^/]+\.(csproj|dproj|lpi|lpk))$/i.test(barras(rel));
+export const ehManifesto = (rel) => /(^|\/)(package\.json|requirements[\w-]*\.txt|pyproject\.toml|go\.mod|Cargo\.toml|pom\.xml|build\.gradle(\.kts)?|Directory\.Packages\.props|([^/]+\.)?Dockerfile(\.[^/]+)?|[^/]+\.(csproj|dproj|lpi|lpk))$/i.test(barras(rel));
 
 // Relatórios de saída de testes (JUnit XML, relatório do próprio kit): somente leitura para diagnosticar falhas.
 export const ehRelatorioTeste = (rel) => /(^|\/)(junit[\w.-]*\.xml|test-results\/.+\.xml|\.kit\/relatorio-testes\.md)$/i.test(barras(rel));

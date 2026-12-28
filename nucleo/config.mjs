@@ -21,7 +21,11 @@ export const PADRAO = {
   // Agentes locais via Ollama (útil para economizar cota de nuvem em tarefas básicas e programação rotineira).
   local: {
     ativo: false,
+    // provedor: 'ollama' (nativo /api/chat) | 'openai' (OpenAI-compatible /v1/chat/completions: llama.cpp, LM Studio, vLLM)
+    provedor: 'ollama',
     url: 'http://127.0.0.1:11434',
+    // Nome de variável de ambiente com a chave Bearer (opcional, só para provedor openai; nunca grave segredo aqui).
+    apiKeyEnv: '',
     // Medido em 5 tasks de programação, 2 voltas, placa de 8 GB: qwen3.5:9b 7 de 10 e ornith-1.5:9b 6 de 10, cada um acertando tasks que o outro errou.
     modelo: 'qwen3.5:9b',
     fallback: 'ornith-1.5:9b',
@@ -52,7 +56,7 @@ export const PADRAO = {
     opcoes: {},
   },
   // minutosPorSessao: cada sessão do rodar e da autocorreção é encerrada ao passar disso (0 = sem limite).
-  limites: { linhasPorLeitura: 300, linhasPorTask: 1500, linhasLeitor: 6000, pacote: 8000, rodadas: 3, paralelo: 4, fila: 10, minutosPorSessao: 180 },
+  limites: { linhasPorLeitura: 300, linhasPorTask: 1500, linhasLeitor: 6000, pacote: 8000, rodadas: 3, paralelo: 4, fila: 10, minutosPorSessao: 180, minutosTotaisRodar: 0, custoMaximoRodar: 0 },
   // Interrompe a execução quando o kit acumula erros, bloqueios repetidos, atritos ou reprocessos: pede para corrigir o kit antes de continuar.
   // Bloqueio só entra em atritos se já foi dado como corrigido e voltou; bloqueiosRepetidos vale para o mesmo motivo nas últimas 2 horas.
   disjuntor: { ativo: true, erros: 2, bloqueiosRepetidos: 8, atritos: 15, reprocessos: 8 },
@@ -60,14 +64,20 @@ export const PADRAO = {
   autocorrigir: { ativo: true, maxTentativas: 1 },
   // Segredos: bloqueados para o orquestrador no Claude e Antigravity; no OpenCode ficam a critério do usuário. Subagente nunca lê segredo.
   segredos: { claude: true, opencode: false, antigravity: true },
-  // vault vazio = o único que o Obsidian conhece nesta máquina. projeto vazio = nome da pasta.
-  obsidian: { vault: '', pasta: 'Kit', projeto: '' },
+  // vault vazio = o único que o Obsidian conhece nesta máquina. fallbackLocal: true usa ~/.kit-agentes/conhecimento sem exigir Obsidian.
+  obsidian: { vault: '', pasta: 'Kit', projeto: '', fallbackLocal: false },
+  // Busca semântica híbrida opcional (BM25 + embeddings locais via Ollama/OpenAI-compatible).
+  conhecimento: { buscaSemantica: false, modeloEmbedding: 'nomic-embed-text', timeoutMs: 2500 },
   testarAoEncerrar: true,
   compilarAoEncerrar: true,
-  // Com origin no GitHub: PR, merge e pull depois do commit.
+  // Com origin no GitHub/GitLab: PR/MR, merge e pull depois do commit.
   publicarAoConcluir: true,
   // false: sem CI no PR, ele fica aberto para o usuário (só documentos entra direto).
   mergeSemCi: false,
+  // estrategia: auto | merge | squash | rebase · provedor: auto | github | gitlab
+  publicacao: { estrategia: 'auto', provedor: 'auto' },
+  // Notificações do /kit-rodar ao terminar, pausar por crítico ou disparar disjuntor.
+  notificacoes: { ativo: false, desktop: true, som: false, webhook: '', eventos: ['fim', 'critico', 'disjuntor', 'autocorrecao', 'erro'] },
   // Agentes de fora do kit que o orquestrador pode chamar.
   agentesLiberados: ['web-fetch', 'claude-code-guide', 'image-generator'],
 };

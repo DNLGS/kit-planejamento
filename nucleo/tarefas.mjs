@@ -125,6 +125,19 @@ export function marcarFeitas(md, ids) {
   return { md: linhas.join('\n'), marcadas };
 }
 
+export function reabrirTask(md, id) {
+  const linhas = md.split('\n');
+  const ini = linhas.findIndex((l) => l.match(TASK)?.[1] === id);
+  if (ini < 0) return { md, reaberta: false };
+  for (let i = ini + 1; i < linhas.length && !/^#{1,3}\s/.test(linhas[i]); i++) {
+    if (/^\s*- \[[xX]\]/.test(linhas[i])) {
+      linhas[i] = linhas[i].replace(/- \[[xX]\]/, '- [ ]');
+      return { md: linhas.join('\n'), reaberta: true };
+    }
+  }
+  return { md, reaberta: false };
+}
+
 // Plano direto sem risco alto: o programador escreve também o teste e não há revisão (regra do /executar).
 export const direta = (t) => t?.nivel === 'direto' && !RISCO_ALTO.test(t.campos.RISCO || '');
 

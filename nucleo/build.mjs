@@ -45,6 +45,15 @@ export function comandoBuild({ raiz, comandos }) {
     const gestor = nomes.includes('pnpm-lock.yaml') ? 'pnpm' : nomes.includes('yarn.lock') ? 'yarn' : 'npm';
     if (scripts?.build) return { comando: `${gestor} run build` };
   }
+  if (nomes.includes('go.mod')) return { comando: 'go build ./...' };
+  if (nomes.includes('Cargo.toml')) return { comando: 'cargo build' };
+  if (nomes.includes('pom.xml')) return { comando: 'mvn -q -DskipTests compile' };
+  if (nomes.includes('build.gradle') || nomes.includes('build.gradle.kts')) {
+    const wrapper = process.platform === 'win32'
+      ? (nomes.includes('gradlew.bat') ? 'gradlew.bat' : 'gradle')
+      : (nomes.includes('gradlew') ? './gradlew' : 'gradle');
+    return { comando: `${wrapper} compileJava` };
+  }
   return null;
 }
 

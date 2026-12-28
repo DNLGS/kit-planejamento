@@ -73,13 +73,16 @@ export function listarProjetos(raizAtual = '') {
   return lista.sort((a, b) => (b.vistoEm || 0) - (a.vistoEm || 0));
 }
 
-function rotacionarSeGrande(f) {
+export function rotacionarAtividade({ maxBytes = MAX_BYTES, manterBytes = MANTER_BYTES, forcar = false } = {}) {
+  const f = arquivoAtividade();
+  if (!fs.existsSync(f)) return { rotacionado: false, antes: 0, depois: 0 };
   try {
     const st = fs.statSync(f);
-    if (st.size <= MAX_BYTES) return;
+    if (!forcar && st.size <= maxBytes) return { rotacionado: false, antes: st.size, depois: st.size };
+    if (st.size <= manterBytes) return { rotacionado: false, antes: st.size, depois: st.size };
     const fd = fs.openSync(f, 'r');
     try {
-      const inicio = Math.max(0, st.size - MANTER_BYTES);
+      const inicio = Math.max(0, st.size - manterBytes);
       const buf = Buffer.alloc(st.size - inicio);
       fs.readSync(fd, buf, 0, buf.length, inicio);
       const primeiraQuebra = buf.indexOf(10);
@@ -87,11 +90,14 @@ function rotacionarSeGrande(f) {
       const tmp = `${f}.${process.pid}.tmp`;
       fs.writeFileSync(tmp, corte);
       try { fs.renameSync(tmp, f); } catch { fs.writeFileSync(f, corte); fs.rmSync(tmp, { force: true }); }
+      return { rotacionado: true, antes: st.size, depois: corte.length };
     } finally {
       fs.closeSync(fd);
     }
-  } catch { /* outro processo pode ter rotacionado */ }
+  } catch { /* outro processo pode ter rotacionado */ return { rotacionado: false, antes: 0, depois: 0 }; }
 }
+
+const rotacionarSeGrande = () => rotacionarAtividade();
 
 let escritas = 0;
 

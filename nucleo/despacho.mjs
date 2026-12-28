@@ -176,12 +176,14 @@ export function encerrar(cfg, agenteId, resposta, extra = {}) {
   const julga = ['revisor', 'verificador', 'construtor'].includes(base);
   const achado = julga ? [...texto.matchAll(VEREDITO)].at(-1) : null;
   const veredito = achado?.[1].toUpperCase() || null;
+  const jaTeveVeredito = Boolean(v.veredito);
   atualizar(cfg.principal, (e) => {
     const a = e.agentes[agenteId];
     if (!a) return;
     // Falha de ambiente (banco, porta, variável) impede concluir, mas não é rodada do programador.
     const reprovadoAgora = veredito === 'REPROVADO' && !achado[2] && !a.contado;
     a.fim = Date.now();
+    if (veredito) a.veredito = veredito;
     if (!v.task || !veredito) return;
     (e.vereditos[v.task] ||= {})[base] = { veredito, quando: Date.now() };
     if (reprovadoAgora) {
@@ -190,7 +192,7 @@ export function encerrar(cfg, agenteId, resposta, extra = {}) {
       a.contado = true;
     }
   });
-  registrarExecucao(cfg, v, { veredito, ambiente: Boolean(achado?.[2]), local: extra.local });
+  registrarExecucao(cfg, v, { veredito, ambiente: Boolean(achado?.[2]), local: extra.local, uso: extra.uso });
   registrarAtividade(cfg, {
     tipo: 'fim', ia: v.ia, agente: v.agente, agenteId, task: v.task || '',
     detalhe: veredito ? `VEREDITO: ${veredito}${achado?.[2] ? ' AMBIENTE' : ''}` : 'encerrado',
@@ -203,7 +205,7 @@ export function encerrar(cfg, agenteId, resposta, extra = {}) {
     if (novos.length) anotarPendentes(cfg, novos);
     if (novos.length || /^\W*PENDENTES\W+0\b/m.test(texto)) concluirFila(cfg.principal);
   }
-  return { anotados: itens.length, veredito, semVeredito: julga && !veredito };
+  return { anotados: itens.length, veredito, semVeredito: julga && !veredito && !jaTeveVeredito, cobrouVeredito: Boolean(v.cobrouVeredito) };
 }
 
 // "sujo" vale para todas as sessões (concluir); "editou" diz de quem é a edição, para a suíte só segurar quem mexeu.

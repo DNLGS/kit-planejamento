@@ -20,6 +20,7 @@ import { antes, depoisDeEditar } from './eventos.mjs';
 import { arquivosPorPartes, casosDeTeste, encaixar, escreverPorPartes, escreverTestesPorPartes, exportadosNoContrato, funcoesDe, montarBase, restantes } from './partes.mjs';
 import { criarPesquisador } from './pesquisa.mjs';
 import { procurar } from './procurar.mjs';
+import { chamarOpenAI, ehProvedorOpenAI, statusOpenAI } from './provedor-local.mjs';
 import { ehSegredo } from './seguranca.mjs';
 import { acharTask, comandosDoPronto, ehFormatador, ehFormatadorEmMassa, soConfereFormato } from './tarefas.mjs';
 
@@ -738,11 +739,23 @@ function noAr(cfg, st, texto) {
   return { ok: false, texto: `${texto}\nFalta o modelo ${nome}. ${resto}.` };
 }
 
+export async function statusLocal(cfg, op = {}) {
+  const url = cfg?.local?.url || 'http://127.0.0.1:11434';
+  return ehProvedorOpenAI(cfg?.local) ? statusOpenAI(url, { ...op, localCfg: cfg.local }) : statusOllama(url, op);
+}
+
 // Ollama parado com local.ativo mandaria tudo para a nuvem sem aviso: liga e espera responder. Não ligou → quem chamou não deve seguir.
-export async function ligarOllama(cfg, { status = statusOllama, abrir = abrirOllama, esperaMs = 45000, intervaloMs = 1000 } = {}) {
+export async function ligarOllama(cfg, { status = null, abrir = abrirOllama, esperaMs = 45000, intervaloMs = 1000 } = {}) {
   if (!usaLocal(cfg)) return { ok: true, texto: 'Agente local desativado: nada a ligar.' };
   const url = String(cfg.local.url || 'http://127.0.0.1:11434');
-  const no = await status(url, { timeoutMs: 3000 });
+  if (ehProvedorOpenAI(cfg.local)) {
+    const st = await (status ? status(url, { timeoutMs: 3000 }) : statusOpenAI(url, { timeoutMs: 3000, localCfg: cfg.local }));
+    if (!st.online) return { ok: false, texto: `Servidor OpenAI-compatible não responde em ${url}: ${st.erro}. Inicie o servidor e rode de novo.` };
+    if (!st.modelos.length) return { ok: true, texto: `Servidor OpenAI-compatible no ar (${url}).` };
+    return noAr(cfg, st, `Servidor OpenAI-compatible no ar (${url}).`);
+  }
+  const consultar = status || statusOllama;
+  const no = await consultar(url, { timeoutMs: 3000 });
   if (no.online) return noAr(cfg, no, `Ollama no ar (${url}).`);
   const falhou = (motivo) => ({ ok: false, texto: `Ollama não responde em ${url} e local.ativo está ligado: ${motivo}. Inicie o Ollama e rode de novo, ou desligue local.ativo para usar só a nuvem.` });
   if (!nestaMaquina(url)) return falhou('o endereço é de outra máquina, o kit não liga');
@@ -751,7 +764,7 @@ export async function ligarOllama(cfg, { status = statusOllama, abrir = abrirOll
   const fim = Date.now() + esperaMs;
   do {
     await new Promise((r) => { setTimeout(r, intervaloMs); });
-    const agora = await status(url, { timeoutMs: 3000 });
+    const agora = await consultar(url, { timeoutMs: 3000 });
     if (agora.online) return { ligou: true, ...noAr(cfg, agora, `Ollama estava parado: ligado pelo kit (${url}).`) };
     const erro = erroAoAbrir?.();
     if (erro) return falhou(erro);
@@ -942,7 +955,9 @@ async function enviar(ex, messages, { comTools = false, opcoes, formato } = {}) 
   const mescladas = { ...extraTentativa, ...opcoesConfig, ...opcoes };
   const ativo = painelAtivo();
   const stream = ativo ? emissorStream(ex) : null;
-  const chamar = () => chamarOllama({ url, modelo: ex.modeloAtivo, messages, tools: comTools ? ex.tools : undefined, contexto, pensar: ex.pensar, timeoutMs: ex.timeoutMs, fetchFn: ex.fetchFn, opcoes: mescladas, formato, manter: localCfg.manterCarregado, onStream: stream?.onStream });
+  const chamar = () => (ehProvedorOpenAI(localCfg)
+    ? chamarOpenAI({ url, modelo: ex.modeloAtivo, messages, tools: comTools ? ex.tools : undefined, contexto, timeoutMs: ex.timeoutMs, fetchFn: ex.fetchFn, opcoes: mescladas, formato, localCfg, onStream: stream?.onStream })
+    : chamarOllama({ url, modelo: ex.modeloAtivo, messages, tools: comTools ? ex.tools : undefined, contexto, pensar: ex.pensar, timeoutMs: ex.timeoutMs, fetchFn: ex.fetchFn, opcoes: mescladas, formato, manter: localCfg.manterCarregado, onStream: stream?.onStream }));
   let res;
   try {
     res = await chamar();
@@ -956,6 +971,7 @@ async function enviar(ex, messages, { comTools = false, opcoes, formato } = {}) 
   } finally {
     stream?.fim();
   }
+  ex.promptTokens += Number(res.prompt_eval_count || 0);
   ex.evalTokens += Number(res.eval_count || 0);
   ex.evalNs += Number(res.eval_duration || 0);
   ex.ultimoPromptTokens = Number(res.prompt_eval_count || 0);
@@ -1325,7 +1341,14 @@ async function responder(ex, prontas, promptUsuario) {
   return resposta;
 }
 
-const telemetria = (ex) => ({ modelo: ex.modeloAtivo, usouFallback: ex.usouFallback, passos: ex.passosAcumulados + ex.passos + ex.passosDasPartes, picoContexto: ex.picoContexto, modo: ex.modo });
+const telemetria = (ex) => ({
+  modelo: ex.modeloAtivo,
+  usouFallback: ex.usouFallback,
+  passos: ex.passosAcumulados + ex.passos + ex.passosDasPartes,
+  picoContexto: ex.picoContexto,
+  modo: ex.modo,
+  ...(ex.promptTokens || ex.evalTokens ? { tokens: { entrada: ex.promptTokens, saida: ex.evalTokens } } : {}),
+});
 
 const capturarArquivos = (ctx) => new Map([...ctx.originais.keys()].map((abs) => [abs, lerSeHouver(abs)]));
 
@@ -1451,6 +1474,7 @@ export async function executarLocal({
     passosDasPartes: 0,
     passosAcumulados: 0,
     opcoesTentativa: null,
+    promptTokens: 0,
     evalTokens: 0,
     evalNs: 0,
     ultimoPromptTokens: 0,

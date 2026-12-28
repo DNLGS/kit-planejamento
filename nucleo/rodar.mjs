@@ -8,12 +8,24 @@ import { autocorrigirKit } from './autocorrigir.mjs';
 import { barras } from './caminhos.mjs';
 import { executarComLimite } from './comlimite.mjs';
 import { INSTALADO, lerJson } from './config.mjs';
+import { custoDesde } from './custo.mjs';
 import { garantirPasta } from './estado.mjs';
 import { usaLocal } from './local.mjs';
 import { disjuntor } from './melhorias.mjs';
+import { notificarSemEsperar } from './notificar.mjs';
 import { acharTask, listarTasks, sobrepoe } from './tarefas.mjs';
 
 const arquivoPendencias = (raiz) => path.join(raiz, '.kit', 'pendencias.json');
+export const arquivoPausa = (raiz) => path.join(raiz, '.kit', 'pausar.flag');
+export const estaPausado = (raiz) => fs.existsSync(arquivoPausa(raiz));
+
+export function pausarRodar(raiz, ativo = true) {
+  const dir = garantirPasta(raiz);
+  const f = path.join(dir, 'pausar.flag');
+  if (ativo) fs.writeFileSync(f, `${new Date().toISOString()}\n`);
+  else fs.rmSync(f, { force: true });
+  return ativo;
+}
 
 export function lerPendencias(raiz) {
   try {
@@ -236,10 +248,12 @@ function commitsDesde(raiz, antes) {
   } catch { return []; }
 }
 
-export function formatarResumo({ concluidas, pendencias, aguardando, commits, rodadas, limite, interrompidoPorLimite, interrompidoPorDisjuntor, interrompidoPorErro, cli }) {
+export function formatarResumo({ concluidas, pendencias, aguardando, commits, rodadas, limite, interrompidoPorLimite, interrompidoPorDisjuntor, interrompidoPorErro, interrompidoPorPausa, interrompidoPorOrcamento, cli }) {
   const linhas = ['# RESUMO DA EXECUÇÃO AUTÔNOMA'];
   if (interrompidoPorDisjuntor) linhas.push(`⚠️ ${interrompidoPorDisjuntor}`);
   if (interrompidoPorErro) linhas.push(`⚠️ ${interrompidoPorErro}`);
+  if (interrompidoPorPausa) linhas.push('⏸️ Execução pausada a pedido do usuário (pausa limpa entre lotes).');
+  if (interrompidoPorOrcamento) linhas.push(`⏱️ ${interrompidoPorOrcamento}`);
   linhas.push(`Sessões executadas: ${rodadas}${interrompidoPorLimite ? ` (parou no limite de ${limite})` : ''}`);
   linhas.push(`Concluídas: ${concluidas.length}${concluidas.length ? ` — ${concluidas.map((t) => `${t.id} (${t.titulo})`).join(' · ')}` : ''}`);
   if (commits.length) linhas.push(`Commits:\n${commits.map((c) => `- ${c}`).join('\n')}`);
@@ -257,12 +271,15 @@ export function formatarResumo({ concluidas, pendencias, aguardando, commits, ro
   return linhas.join('\n');
 }
 
-export function rodarFila(cfg, { ia = '', alvo = '', modelo = '', limite = 20, minutos = cfg.limites.minutosPorSessao, semCommits = false, simular = false, semAutocorrigir = false, cli = 'kit', log = () => {}, executarSessao = executarSessaoCli, verificar = null, autocorrigir = null, prepararLocal = null } = {}) {
+export function rodarFila(cfg, { ia = '', alvo = '', modelo = '', limite = 20, minutos = cfg.limites.minutosPorSessao, minutosTotal = cfg.limites.minutosTotaisRodar || 0, custoMax = cfg.limites.custoMaximoRodar || 0, semCommits = false, simular = false, semAutocorrigir = false, cli = 'kit', log = () => {}, executarSessao = executarSessaoCli, verificar = null, autocorrigir = null, prepararLocal = null, notificarFn = notificarSemEsperar } = {}) {
   conferirAlvo(cfg, alvo);
   const escolhida = detectarIa(ia);
   const pular = new Set(lerPendencias(cfg.principal).map((p) => p.id));
   const concluidas = [];
   const headInicial = headAtual(cfg.raiz);
+  const inicioFila = Date.now();
+  const inicioIso = new Date(inicioFila).toISOString();
+  const nomeProj = path.basename(cfg.principal);
   let rodadas = 0;
 
   if (simular) {
@@ -289,6 +306,9 @@ export function rodarFila(cfg, { ia = '', alvo = '', modelo = '', limite = 20, m
   let verificado = false;
   let interrompidoPorDisjuntor = '';
   let interrompidoPorErro = '';
+  let interrompidoPorPausa = false;
+  let interrompidoPorOrcamento = '';
+  let autocorrecaoPronta = false;
 
   const tentarCurarDisjuntor = (parada) => {
     if (!fnAuto || tentativasAuto >= maxAuto) return false;
@@ -300,12 +320,32 @@ export function rodarFila(cfg, { ia = '', alvo = '', modelo = '', limite = 20, m
       log(`[autocorreção] ${r.motivo || 'Disjuntor liberado.'} Retomando a fila.`);
       return true;
     }
+    if (r?.aguardaAprovacao) autocorrecaoPronta = true;
     interrompidoPorDisjuntor = r?.aguardaAprovacao ? `Fila parada: ${r.motivo}` : `${parada.texto}\nAutocorreção não resolveu: ${r?.motivo || 'disjuntor continuou ativo'}`;
     log(interrompidoPorDisjuntor);
     return false;
   };
 
   while (rodadas < limite) {
+    if (estaPausado(cfg.principal)) {
+      interrompidoPorPausa = true;
+      pausarRodar(cfg.principal, false);
+      log('⏸️ Pausa limpa solicitada (.kit/pausar.flag). Encerrando antes do próximo lote.');
+      break;
+    }
+    if (minutosTotal > 0 && (Date.now() - inicioFila) >= minutosTotal * 60e3) {
+      interrompidoPorOrcamento = `Tempo total da fila atingiu o teto de ${minutosTotal} min.`;
+      log(`⏱️ ${interrompidoPorOrcamento}`);
+      break;
+    }
+    if (custoMax > 0) {
+      const gasto = custoDesde(nomeProj, inicioIso);
+      if (gasto >= custoMax) {
+        interrompidoPorOrcamento = `Custo estimado da fila ($${gasto.toFixed(4)}) atingiu o teto de $${custoMax}.`;
+        log(`⏱️ ${interrompidoPorOrcamento}`);
+        break;
+      }
+    }
     const paradaAntes = disjuntor(cfg);
     if (paradaAntes) {
       if (tentarCurarDisjuntor(paradaAntes)) continue;
@@ -384,11 +424,19 @@ export function rodarFila(cfg, { ia = '', alvo = '', modelo = '', limite = 20, m
     }
   }
 
-  const interrompidoPorLimite = !interrompidoPorDisjuntor && !interrompidoPorErro && rodadas >= limite && selecionarLote(cfg, { alvo, pular }).length > 0;
+  const interrompidoPorLimite = !interrompidoPorDisjuntor && !interrompidoPorErro && !interrompidoPorPausa && !interrompidoPorOrcamento && rodadas >= limite && selecionarLote(cfg, { alvo, pular }).length > 0;
   const pendencias = lerPendencias(cfg.principal);
   const bloqueadas = new Set([...pular, ...pendencias.map((p) => p.id)]);
   const aguardando = dependentesDe(cfg, bloqueadas, alvo);
   const commits = commitsDesde(cfg.raiz, headInicial);
-  const texto = formatarResumo({ concluidas, pendencias, aguardando, commits, rodadas, limite, interrompidoPorLimite, interrompidoPorDisjuntor, interrompidoPorErro, cli });
-  return { concluidas, pendencias, aguardando, commits, rodadas, interrompidoPorLimite, interrompidoPorDisjuntor, interrompidoPorErro, texto };
+  const texto = formatarResumo({ concluidas, pendencias, aguardando, commits, rodadas, limite, interrompidoPorLimite, interrompidoPorDisjuntor, interrompidoPorErro, interrompidoPorPausa, interrompidoPorOrcamento, cli });
+  if (notificarFn) {
+    const evento = autocorrecaoPronta ? 'autocorrecao' : interrompidoPorDisjuntor ? 'disjuntor' : interrompidoPorErro ? 'erro' : pendencias.length ? 'critico' : 'fim';
+    notificarFn(cfg, {
+      evento,
+      titulo: `Kit · ${nomeProj} (${evento})`,
+      mensagem: `${concluidas.length} concluída(s), ${pendencias.length} pendência(s). ${interrompidoPorErro || interrompidoPorDisjuntor || interrompidoPorOrcamento || ''}`.trim(),
+    });
+  }
+  return { concluidas, pendencias, aguardando, commits, rodadas, interrompidoPorLimite, interrompidoPorDisjuntor, interrompidoPorErro, interrompidoPorPausa, interrompidoPorOrcamento, texto };
 }

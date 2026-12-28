@@ -10,6 +10,7 @@ Um núcleo de regras, um adaptador fino por IA. Cada agente faz um serviço, só
 | `/kit-iniciar` | detecta stack e comandos, cria `.kit/config.json` e `AGENTS.md` |
 | `/kit-configurar` | modelo por tipo de tarefa, na nuvem ou no Ollama, neste projeto ou em todos |
 | `/kit-conhecimento` | lê uma documentação e guarda no Obsidian o que é necessário |
+| `/kit-investigar` | investiga um bug (evidência, reprodução e causa raiz) sem editar código |
 | `/kit-planejar` | escolhe o tamanho (direto, enxuto, completo), pesquisa e gera as tasks |
 | `/kit-executar` | teste → código → revisão → verificação → fechamento, commit e PR com merge (se houver GitHub), em paralelo quando dá |
 | `/kit-rodar` | executa todas as tasks em sequência automática com sessão nova por lote e resumo só de decisões críticas |
@@ -20,7 +21,7 @@ Um núcleo de regras, um adaptador fino por IA. Cada agente faz um serviço, só
 ## Instalar
 
 Precisa de Node 22 ou mais novo (`node --version`), git e Claude Code, OpenCode ou Antigravity.
-Testado no Windows 10; macOS e Linux não foram testados.
+Compatível com Windows, Linux e macOS (CI validado nos três sistemas).
 
 Descompacte, abra o terminal na pasta e rode:
 
@@ -143,12 +144,14 @@ Modelo pequeno erra mais com pedido grande e não percebe o próprio erro. Por i
 
 `node ~/.kit-agentes/cli.mjs <comando>`, na pasta do projeto:
 
-- `rodar [alvo] [--ia antigravity|claude|opencode]`: executa todos os lotes em sessões novas (contexto limpo), pulando decisões críticas e resumindo só elas no fim. Para sem criar pendência se a IA bater no limite de uso ou se o Ollama (com `local.ativo`) não ligar. Cada sessão tem até 180 minutos (`--minutos N` ou `"limites": { "minutosPorSessao": N }`; 0 = sem limite): a que passa disso é encerrada, a task vira pendência e a fila segue
+- `rodar [alvo | pausar | retomar] [--ia antigravity|claude|opencode] [--minutos N] [--minutos-total N] [--custo-max USD]`: executa todos os lotes em sessões novas (contexto limpo), pula decisões críticas, aceita pausa limpa entre lotes, teto global de tempo/custo e notificações configuráveis (`"notificacoes": { "ativo": true, "desktop": true, "webhook": "..." }`).
+- `desfazer <T-012> [--sem-git] [--simular]`: reverte com segurança (`git revert`) uma task concluída, reabre o checkbox no plano e limpa vereditos/rodadas.
+- `limpar [--simular] [--worktrees] [--temp] [--logs] [--tudo]`: remove worktrees/branches órfãs, temporários antigos sem lock ativo e rotaciona logs (`melhorias.jsonl`, `custo.jsonl`, `atividade.jsonl`).
 - `pendencias [resolver T-012|todas]`: lista ou marca como resolvidas as decisões críticas registradas no modo autônomo
-- `conhecimento buscar "<termos>" [--todos]`, `listar`, `ler`, `converter`, `salvar`, `limpar`, `migrar`, `vault`: notas do kit no Obsidian
+- `conhecimento buscar "<termos>" [--todos]`, `listar`, `ler`, `converter`, `salvar`, `limpar`, `migrar`, `vault`, `local`: notas do kit no Obsidian (ou em `~/.kit-agentes/conhecimento/` sem Obsidian com `conhecimento local`; busca semântica híbrida opcional em `"conhecimento": { "buscaSemantica": true }`)
 - `melhorias [anotar "<texto>" | resolver <código|todas> [--normal]]`: falhas e sugestões sobre o próprio kit. `--normal` é para a trava que funcionou: pode acontecer de novo sem aviso
-- `custo [T-012] [--todos]`: tempo de cada agente e revisões reprovadas, por task e por agente. Não mede tokens
-- `publicar ["<título>"]`: PR, merge e pull dos commits locais. Pode repetir: continua o PR aberto
+- `custo [T-012] [--todos]`: tempo, tokens, custo estimado (USD) e revisões reprovadas, por task, agente e modelo local
+- `publicar ["<título>"]`: PR/MR, merge (`"publicacao": { "estrategia": "auto|merge|squash|rebase", "provedor": "auto|github|gitlab" }`) e pull dos commits locais. Pode repetir: continua o PR/MR aberto
 - `doutor`: prova que os hooks e a config estão ativos
 - `compilar`: faz o build e mostra só os erros; funciona também em pasta sem kit
 - `validar [T-012]`: confere as tasks sem usar IA

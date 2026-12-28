@@ -18,15 +18,34 @@ function listaDoApp() {
 }
 
 const ehPasta = (d) => { try { return fs.statSync(d).isDirectory(); } catch { return false; } };
+export const pastaConhecimentoLocal = () => path.join(INSTALADO(), 'conhecimento');
 
-// { raiz } ou { erro, ausente }. Com mais de um vault não adivinha: conhecimento espalhado é conhecimento perdido.
+// { raiz, local? } ou { erro, ausente }. Com mais de um vault não adivinha: conhecimento espalhado é conhecimento perdido.
 export function vault(cfg) {
   const escolhido = String(cfg.obsidian?.vault || '').trim();
-  const como = 'defina com: kit conhecimento vault "<pasta do vault>"';
+  const como = 'defina com: kit conhecimento vault "<pasta do vault>" (ou sem Obsidian: kit conhecimento local)';
   if (escolhido) return ehPasta(escolhido) ? { raiz: path.resolve(escolhido) } : { erro: `vault do Obsidian não encontrado em ${escolhido}; ${como}` };
   const lista = Object.values(lerJson(listaDoApp()).valor?.vaults || {}).map((v) => v?.path).filter((p) => p && ehPasta(p));
   if (lista.length === 1) return { raiz: path.resolve(lista[0]) };
+  if (!lista.length && cfg.obsidian?.fallbackLocal) {
+    const localDir = pastaConhecimentoLocal();
+    fs.mkdirSync(localDir, { recursive: true });
+    return { raiz: path.resolve(localDir), local: true };
+  }
   return { ausente: !lista.length, erro: lista.length ? `há ${lista.length} vaults do Obsidian (${lista.join(' · ')}); ${como}` : `nenhum vault do Obsidian encontrado; ${como}` };
+}
+
+export function ativarConhecimentoLocal() {
+  const localDir = pastaConhecimentoLocal();
+  fs.mkdirSync(localDir, { recursive: true });
+  const f = path.join(INSTALADO(), 'padrao.json');
+  const lido = lerJson(f);
+  if (lido.erro) throw new Error(lido.erro);
+  const valor = lido.valor || {};
+  valor.obsidian = { ...valor.obsidian, fallbackLocal: true };
+  fs.mkdirSync(path.dirname(f), { recursive: true });
+  fs.writeFileSync(f, `${JSON.stringify(valor, null, 2)}\n`);
+  return path.resolve(localDir);
 }
 
 export function definirVault(caminho) {

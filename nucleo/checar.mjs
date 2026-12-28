@@ -374,6 +374,17 @@ function checarGo(abs) {
   });
 }
 
+// Checagem de sintaxe Rust via rustfmt --emit stdout (faz parse da AST sem alterar o arquivo). Sem rustfmt -> null.
+function checarRust(abs) {
+  const r = spawnSync('rustfmt', ['--emit', 'stdout', abs], { encoding: 'utf8', timeout: 15000, windowsHide: true });
+  if (r.error) return null;
+  if (r.status === 0) return [];
+  const stderr = String(r.stderr || '').trim();
+  const linha = Number(stderr.match(/:(\d+):\d+/)?.[1] || 1);
+  const msg = stderr.split(/\r?\n/).find((l) => /^error\b/i.test(l.trim())) || stderr.split(/\r?\n/)[0] || 'erro de sintaxe Rust';
+  return [{ linha, codigo: '', texto: msg.slice(0, 260), sintaxe: true }];
+}
+
 // null = o kit não sabe conferir este tipo de arquivo. [] = sem erro.
 export function checar(raiz, abs) {
   const nome = path.basename(abs);
@@ -383,6 +394,7 @@ export function checar(raiz, abs) {
     }
     if (/\.py$/i.test(nome)) return checarPython(abs);
     if (/\.go$/i.test(nome)) return checarGo(abs);
+    if (/\.rs$/i.test(nome)) return checarRust(abs);
     if (!TS.test(nome) && !JS.test(nome)) return null;
     const ts = acharTs(path.dirname(abs));
     if (ts) return checarTs(ts, raiz, abs);

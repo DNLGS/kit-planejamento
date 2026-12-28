@@ -24,6 +24,7 @@ const branch = (id) => `kit/${id}`;
 // "git status" → caminhos relativos ao repositório, sem perder nome com espaço ou renomeado.
 const mudancas = (dir) => git(dir, 'status', '--porcelain', '-z', '--no-renames', '--untracked-files=all').split('\0').filter(Boolean).map((l) => l.slice(3));
 
+const TIPO_LINK = process.platform === 'win32' ? 'junction' : 'dir';
 const ehAtalho = (f) => Boolean(fs.lstatSync(f, { throwIfNoEntry: false })?.isSymbolicLink());
 const doModules = (f) => /^node_modules(\/|$)/.test(f);
 
@@ -46,9 +47,9 @@ function ligarModulos(principal, destino) {
   const escopo = (f) => path.basename(f).startsWith('@') && !ehAtalho(f);
   const topo = filhos(de);
   const pacotes = new Map(topo.flatMap((f) => (escopo(f) ? filhos(f) : [f])).flatMap((f) => { const rel = workspace(f); return rel ? [[f, rel]] : []; }));
-  if (!pacotes.size) { fs.symlinkSync(de, para, 'junction'); return; }
+  if (!pacotes.size) { fs.symlinkSync(de, para, TIPO_LINK); return; }
 
-  const ligar = (f) => fs.symlinkSync(pacotes.has(f) ? path.join(destino, pacotes.get(f)) : f, path.join(para, path.relative(de, f)), 'junction');
+  const ligar = (f) => fs.symlinkSync(pacotes.has(f) ? path.join(destino, pacotes.get(f)) : f, path.join(para, path.relative(de, f)), TIPO_LINK);
   fs.mkdirSync(para);
   for (const f of topo) {
     const dentro = escopo(f) ? filhos(f) : [];

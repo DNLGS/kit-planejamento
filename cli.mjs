@@ -6,7 +6,7 @@ import path from 'node:path';
 import { comandoCli, especialidades } from './adaptadores/gerar.mjs';
 import { IAS, instalar, remover, sincronizar } from './adaptadores/instalador.mjs';
 import { conferirModelo, doOpencode } from './adaptadores/modelos.mjs';
-import { concluir, resumo } from './nucleo/andamento.mjs';
+import { concluir, desfazer, resumo } from './nucleo/andamento.mjs';
 import { lerFaixa, trocar } from './nucleo/ansi.mjs';
 import { buscar, carregar, formatar, lerFila, lerPendentes, migrar as migrarAprendizados, resolverPendentes } from './nucleo/aprendizados.mjs';
 import { arquivar, candidatos } from './nucleo/arquivo.mjs';
@@ -17,29 +17,33 @@ import { gravarConfig, INSTALADO, lerConfig, lerJson, lerPadrao, normalizar, PAD
 import { acharMarkitdown, converter, limparConvertidos } from './nucleo/converter.mjs';
 import { custos } from './nucleo/custo.mjs';
 import { conferir, doKit } from './nucleo/despacho.mjs';
+import { buscarHibrido } from './nucleo/embeddings.mjs';
 import { atualizar, garantirPasta } from './nucleo/estado.mjs';
 import { depoisDeEditar, regrasDoLocal } from './nucleo/eventos.mjs';
-import { ajustarLocal, ambienteDoOllama, definirModeloLocal, executarLocal, ligarOllama, modeloDoPapel, modelosAusentes, montarPedidoLocal, statusOllama, usaLocal } from './nucleo/local.mjs';
+import { limpar } from './nucleo/limpar.mjs';
+import { ajustarLocal, ambienteDoOllama, definirModeloLocal, executarLocal, ligarOllama, modeloDoPapel, modelosAusentes, montarPedidoLocal, statusLocal, statusOllama, usaLocal } from './nucleo/local.mjs';
 import { CASOS_BENCHMARK, formatarBenchmark, rodarBenchmark } from './nucleo/benchmark.mjs';
 import { cheia, listarMelhorias, registrar, resolverMelhorias } from './nucleo/melhorias.mjs';
-import { definirVault, gravarNota, listarNotas, pastas, semFrente, vault } from './nucleo/obsidian.mjs';
+import { ativarConhecimentoLocal, definirVault, gravarNota, listarNotas, pastas, semFrente, vault } from './nucleo/obsidian.mjs';
 import { iniciarServidorPainel } from './nucleo/painel.mjs';
 import { avisoRunner, criar, descartar, integrar, ver } from './nucleo/paralelo.mjs';
 import { publicar } from './nucleo/publicar.mjs';
-import { detectarIa, executarSessaoCli, lerPendencias, registrarPendencia, removerPendencia, rodarFila, verificarIa } from './nucleo/rodar.mjs';
+import { detectarIa, executarSessaoCli, lerPendencias, pausarRodar, registrarPendencia, removerPendencia, rodarFila, verificarIa } from './nucleo/rodar.mjs';
 import { acharTask, impeditivos, listarTasks, prontas, validar } from './nucleo/tarefas.mjs';
 import { rodarSuite } from './nucleo/testes.mjs';
 
 const [cmd = 'ajuda', ...resto] = process.argv.slice(2);
-const COM_VALOR = new Set(['--forcar', '--ia', '--modelo', '--modelos', '--limite', '--minutos', '--fonte', '--projeto', '--task', '--pasta', '--ler', '--fallback', '--max-passos', '--porta', '--tentativas', '--rodadas', '--casos', '--opcoes', '--salvar', '--contexto']);
+const COM_VALOR = new Set(['--forcar', '--ia', '--modelo', '--modelos', '--limite', '--minutos', '--minutos-total', '--custo-max', '--fonte', '--projeto', '--task', '--pasta', '--ler', '--fallback', '--max-passos', '--porta', '--tentativas', '--rodadas', '--casos', '--opcoes', '--salvar', '--contexto']);
 const OPCOES = {
   concluir: ['--forcar'],
+  desfazer: ['--sem-git', '--simular'],
+  limpar: ['--simular', '--worktrees', '--temp', '--logs', '--tudo'],
   rodadas: ['--zerar'],
   worktree: ['--sim', '--forcar'],
   conhecimento: ['--todos', '--projeto', '--fonte', '--geral', '--atualizar'],
   melhorias: ['--normal'],
   custo: ['--todos'],
-  rodar: ['--ia', '--modelo', '--limite', '--minutos', '--sem-commits', '--simular', '--sem-autocorrigir'],
+  rodar: ['--ia', '--modelo', '--limite', '--minutos', '--minutos-total', '--custo-max', '--sem-commits', '--simular', '--sem-autocorrigir'],
   autocorrigir: ['--ia', '--modelo', '--projeto', '--fonte'],
   local: ['--task', '--pasta', '--ler', '--modelo', '--modelos', '--fallback', '--pensar', '--sem-pensar', '--sem-fallback', '--com-fallback', '--tentativas', '--max-passos', '--no-projeto', '--rodadas', '--casos', '--opcoes', '--salvar', '--listar', '--contexto'],
   painel: ['--porta', '--abrir'],
@@ -127,6 +131,14 @@ const COMANDOS = {
 
   concluir: () => dizer(concluir(projeto(), id(args[0]), { forcar: valorDe('forcar') })),
 
+  desfazer: () => dizer(desfazer(projeto(), id(args[0]), { semGit: op('sem-git'), simular: op('simular'), sessao })),
+
+  limpar() {
+    const c = lerConfig(process.cwd());
+    const r = limpar(c, { worktrees: op('worktrees') || op('tudo'), temp: op('temp') || op('tudo'), logs: op('logs') || op('tudo'), simular: op('simular') });
+    dizer(r.texto);
+  },
+
   rodadas() {
     const c = projeto();
     const t = id(args[0]);
@@ -164,7 +176,7 @@ const COMANDOS = {
   },
 
   // Vale também em pasta sem kit: o conhecimento pode vir antes do projeto.
-  conhecimento() {
+  async conhecimento() {
     const c = lerConfig(process.cwd());
     const [acao = 'listar', a, b] = args;
     if (acao === 'vault') {
@@ -172,6 +184,10 @@ const COMANDOS = {
       const v = vault(lerConfig(process.cwd()));
       if (v.erro) throw new Error(v.erro);
       return dizer(`vault: ${v.raiz}`);
+    }
+    if (acao === 'local') {
+      const pasta = ativarConhecimentoLocal();
+      return dizer(`conhecimento local ativo (sem Obsidian): ${pasta}`);
     }
     if (acao === 'converter') {
       if (!a) throw new Error('use: conhecimento converter "<arquivo ou pasta>" [outros...]');
@@ -196,7 +212,7 @@ const COMANDOS = {
     if (acao === 'buscar') {
       const consulta = args.slice(1).join(' ');
       if (!consulta) throw new Error('use: conhecimento buscar "<termos>" [--todos]');
-      const r = buscar(consulta, carregar(c, { todos: op('todos'), projeto: valorDe('projeto') }), 6, { amplo: true });
+      const r = await buscarHibrido(c, consulta, carregar(c, { todos: op('todos'), projeto: valorDe('projeto') }), 6, { amplo: true });
       return dizer(r.length ? formatar(r) : `Nada no Obsidian sobre isso${op('todos') ? '' : ' neste projeto nem em Geral (outros projetos: --todos)'}`);
     }
     if (acao === 'ler') {
@@ -283,31 +299,54 @@ const COMANDOS = {
     if (cheia()) dizer('AVISO: caixa cheia, bloqueios novos não são guardados até você resolver itens');
   },
 
-  // Tempo de cada agente e revisões reprovadas. Tokens não entram: o hook não recebe esse número.
+  // Tempo, tokens, custo estimado e revisões reprovadas por task e por agente.
   custo() {
     const c = op('todos') ? null : projeto();
-    const { tasks, agentes, locais } = custos({ projeto: c && path.basename(c.principal), task: args[0] ? id(args[0]) : '' });
+    const { total, tasks, agentes, locais } = custos({ projeto: c && path.basename(c.principal), task: args[0] ? id(args[0]) : '' });
     if (!agentes.length) return dizer('Nenhuma execução de agente registrada.');
     const min = (ms) => (ms < 60000 ? `${Math.round(ms / 1000)} s` : `${Math.round(ms / 60000)} min`);
-    if (tasks.length) dizer(`POR TASK (tempo somado dos agentes)\n${tasks.map((t) => `${c ? '' : `${t.projeto} `}${t.task} · ${t.reprovacoes} reprovação(ões) · ${min(t.ms)} · ${t.agentes.map((a) => `${a.agente} ${a.vezes}x ${min(a.ms)}`).join(' · ')}`).join('\n')}\n`);
-    dizer(`POR AGENTE (reprovações: revisão ou verificação que reprovou o que ele fez)\n${agentes.map((a) => `${a.agente} (${a.ia}) · ${a.vezes}x · média ${min(a.ms / a.vezes)} · ${a.reprovacoes} reprovação(ões)`).join('\n')}`);
+    const tok = (x) => {
+      const s = (x.tokensEntrada || 0) + (x.tokensSaida || 0);
+      if (!s && !x.custoUsd) return '';
+      const partes = [];
+      if (s) partes.push(`${(s / 1000).toFixed(1)}k tok`);
+      if (x.custoUsd > 0) partes.push(`~$${x.custoUsd.toFixed(4)}`);
+      return ` · ${partes.join(' ')}`;
+    };
+    if (tasks.length) dizer(`POR TASK (tempo somado dos agentes)\n${tasks.map((t) => `${c ? '' : `${t.projeto} `}${t.task} · ${t.reprovacoes} reprovação(ões) · ${min(t.ms)}${tok(t)} · ${t.agentes.map((a) => `${a.agente} ${a.vezes}x ${min(a.ms)}`).join(' · ')}`).join('\n')}\n`);
+    dizer(`POR AGENTE (reprovações: revisão ou verificação que reprovou o que ele fez)\n${agentes.map((a) => `${a.agente} (${a.ia}) · ${a.vezes}x · média ${min(a.ms / a.vezes)} · ${a.reprovacoes} reprovação(ões)${tok(a)}`).join('\n')}`);
     if (locais?.length) {
-      dizer(`\nPOR MODELO LOCAL\n${locais.map((m) => `${m.modelo} (${m.agente}) · ${m.vezes}x · média ${min(m.ms / m.vezes)} · ${(m.passos / m.vezes).toFixed(1)} passos/vez${m.fallbacks ? ` · ${m.fallbacks} fallback(s)` : ''}${m.picoContexto ? ` · pico ${(m.picoContexto / 1000).toFixed(1)}k tok` : ''}`).join('\n')}`);
+      dizer(`\nPOR MODELO LOCAL\n${locais.map((m) => `${m.modelo} (${m.agente}) · ${m.vezes}x · média ${min(m.ms / m.vezes)} · ${(m.passos / m.vezes).toFixed(1)} passos/vez${m.fallbacks ? ` · ${m.fallbacks} fallback(s)` : ''}${m.picoContexto ? ` · pico ${(m.picoContexto / 1000).toFixed(1)}k tok` : ''}${tok(m)}`).join('\n')}`);
+    }
+    if ((total.tokensEntrada + total.tokensSaida) > 0 || total.custoUsd > 0) {
+      dizer(`\nTOTAL: ${total.vezes} execuções · ${min(total.ms)}${tok(total)}`);
     }
   },
 
   rodar() {
     const c = projeto();
+    if (args[0] === 'pausar') {
+      pausarRodar(c.principal, true);
+      return dizer('Pausa limpa solicitada (.kit/pausar.flag): a fila vai parar antes do próximo lote.');
+    }
+    if (args[0] === 'retomar') {
+      pausarRodar(c.principal, false);
+      return dizer('Flag de pausa removida.');
+    }
     const ia = valorDe('ia');
     if (ia && !IAS[ia]) throw new Error(`--ia aceita: ${Object.keys(IAS).join(', ')}`);
     const lim = Number(valorDe('limite') || 20);
     if (!Number.isInteger(lim) || lim < 1) throw new Error('--limite precisa ser um inteiro positivo');
     const minutos = Number(valorDe('minutos') || c.limites.minutosPorSessao);
     if (!(minutos >= 0)) throw new Error('--minutos precisa ser um número (0 = sem limite)');
+    const minutosTotal = Number(valorDe('minutos-total') || c.limites.minutosTotaisRodar || 0);
+    if (!(minutosTotal >= 0)) throw new Error('--minutos-total precisa ser um número (0 = sem limite)');
+    const custoMax = Number(valorDe('custo-max') || c.limites.custoMaximoRodar || 0);
+    if (!(custoMax >= 0)) throw new Error('--custo-max precisa ser um número em USD (0 = sem limite)');
     const semCommits = op('sem-commits') || /\bsem\s+commits?\b/i.test(args.join(' '));
     const alvo = args.join(' ').replace(/\bsem\s+commits?\b/gi, '').trim();
     const r = rodarFila(c, {
-      ia, alvo, modelo: valorDe('modelo'), limite: lim, minutos, semCommits, simular: op('simular'), semAutocorrigir: op('sem-autocorrigir'), cli: comandoCli(),
+      ia, alvo, modelo: valorDe('modelo'), limite: lim, minutos, minutosTotal, custoMax, semCommits, simular: op('simular'), semAutocorrigir: op('sem-autocorrigir'), cli: comandoCli(),
       log: (m) => dizer(m),
     });
     dizer(r.texto);
@@ -338,8 +377,9 @@ const COMANDOS = {
     const c = lerConfig(process.cwd());
     const [sub, ...restoArgs] = args;
     if (!sub || sub === 'status') {
-      const st = await statusOllama(c.local?.url);
-      dizer(`Local: ${c.local?.ativo ? 'ativo' : 'desativado'} · Ollama: ${st.online ? `online (${st.url})` : `offline (${st.erro})`}`);
+      const st = await statusLocal(c);
+      const prov = c.local?.provedor || 'ollama';
+      dizer(`Local: ${c.local?.ativo ? 'ativo' : 'desativado'} · Provedor: ${prov} · ${st.online ? `online (${st.url})` : `offline (${st.erro})`}`);
       dizer(`Modelo principal: ${c.local?.modelo || '-'} · Fallback: ${c.local?.fallback || '-'} · Contexto: ${c.local?.contexto || 16384} · Pensar: ${Array.isArray(c.local?.pensar) ? c.local.pensar.join(', ') || 'não' : c.local?.pensar ? 'sim' : 'não'}`);
       dizer(`Papéis locais: ${(c.local?.papeis || []).join(', ') || 'nenhum'}`);
       if (st.modelos.length) {
@@ -597,8 +637,8 @@ const COMANDOS = {
     }
     const c = lerConfig(process.cwd());
     if (c.local?.ativo) {
-      const st = await statusOllama(c.local.url, { timeoutMs: 2500 });
-      ver(st.online, `Ollama local (${st.url})${st.online ? `: ${st.modelos.length} modelo(s), principal ${c.local.modelo}` : `: ${st.erro}`}`, 'inicie o Ollama');
+      const st = await statusLocal(c, { timeoutMs: 2500 });
+      ver(st.online, `Servidor local ${c.local.provedor || 'ollama'} (${st.url})${st.online ? `: ${st.modelos.length} modelo(s), principal ${c.local.modelo}` : `: ${st.erro}`}`, 'inicie o servidor local');
     }
     const v = vault(c);
     if (v.ausente) dizer(`--    ${v.erro}`);
@@ -658,16 +698,18 @@ const AJUDA_CMD = {
   testar: 'uso: testar',
   compilar: 'uso: compilar',
   concluir: 'uso: concluir T-012 [--forcar "<motivo>"]',
+  desfazer: 'uso: desfazer T-012 [--sem-git] [--simular]',
+  limpar: 'uso: limpar [--simular] [--worktrees] [--temp] [--logs] [--tudo]',
   rodadas: 'uso: rodadas T-012 --zerar',
   worktree: 'uso: worktree criar|ver|integrar|descartar T-012 [--sim] [--forcar "<motivo>"]',
   publicar: 'uso: publicar ["<título do PR>"]',
   aprendizados: 'uso: aprendizados [aprovar 1,3] [descartar 2]',
-  conhecimento: 'uso: conhecimento listar|buscar|ler|converter|salvar|limpar|migrar|vault [...]',
+  conhecimento: 'uso: conhecimento listar|buscar|ler|converter|salvar|limpar|migrar|vault|local [...]',
   arquivar: 'uso: arquivar [nome ...]',
   pendencias: 'uso: pendencias [registrar T-012 "<motivo>" ["<rec>"] | resolver T-012|todas | limpar]',
   melhorias: 'uso: melhorias [anotar "<texto>" | resolver <código,código|todas> [--normal]]',
   custo: 'uso: custo [T-012] [--todos]',
-  rodar: 'uso: rodar [alvo] [--ia antigravity|claude|opencode] [--modelo <m>] [--limite N] [--minutos N] [--sem-commits] [--simular] [--sem-autocorrigir]',
+  rodar: 'uso: rodar [alvo | pausar | retomar] [--ia antigravity|claude|opencode] [--modelo <m>] [--limite N] [--minutos N] [--minutos-total N] [--custo-max USD] [--sem-commits] [--simular] [--sem-autocorrigir]',
   autocorrigir: 'uso: autocorrigir [--ia antigravity|claude|opencode] [--modelo <m>] [--projeto <nome>] [--fonte <dir>]',
   local: 'uso: local status | local ligar | local regras | local modelo <m> [--fallback <m2>] [--no-projeto] | local benchmark [--listar] [--modelos m1,m2] [--rodadas N] [--casos id1,id2] [--tentativas N] [--com-fallback] [--pensar|--sem-pensar] [--opcoes \'{...}\'] [--salvar arq.json] | local <agente> [--task T-012] [--pasta <dir>] [--ler "<arqs>"] [--modelo <m>] [--pensar|--sem-pensar] [--tentativas N] [--sem-fallback] "<instrução>"',
   painel: 'uso: painel [--porta 4789] [--abrir]',
