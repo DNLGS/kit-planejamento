@@ -114,7 +114,12 @@ function ler(ctx, perfil) {
     ...(ehSaida ? [{ caminho: ctx.saida, faixa: null }] : []),
   ];
   const solto = rel === null && soltos.find((l) => path.isAbsolute(l.caminho) && mesmo(path.resolve(l.caminho), abs));
-  if (rel === null && !solto) return copia ? fora : `${fora}. ${FALTA}`;
+  if (rel === null && !solto) {
+    // Busca sem caminho cai no checkout principal. Se a pasta da worktree também seria recusada, já diz em quais arquivos buscar.
+    const la = copia && ctx.acao === 'buscar' ? ler({ ...ctx, caminho: copia }, perfil) : null;
+    if (la) return `${ctx.caminho || '.'}: fora de ${ctx.worktree}. Dentro dela, ${la}`;
+    return copia ? fora : `${fora}. ${FALTA}`;
+  }
   const regras = solto ? [solto] : permitidos(ctx).filter((p) => casa(p.caminho, rel));
   return conferirLeitura(ctx, perfil, rel ?? barras(abs), abs, regras, {
     diagnostico: ehSaida || ehLogBuild || (rel !== null && ehRelatorioTeste(rel)),

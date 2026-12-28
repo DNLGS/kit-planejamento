@@ -174,7 +174,7 @@ export function montar({ cfg, ia, agente, task, worktree, liberados = [], cli, n
     // O que não couber fica na fila para a próxima: item entregue é apagado quando ele termina.
     const linha = (x) => `- ${x.tipo}: ${x.texto} [${[x.task, x.agente, x.data].filter(Boolean).join(' · ')}]`;
     const { fila, resto } = pegarFila(cfg.principal || cfg.raiz, { teto: teto * 0.6, tamanho: (x) => linha(x).length + 1 });
-    fixos.push(`# FILA DE APRENDIZADOS (${fila.length}${resto ? `; mais ${resto} ficam para a próxima` : ''})\n${fila.map(linha).join('\n')}`);
+    fixos.push(`# FILA DE APRENDIZADOS (${fila.length}${resto ? `; mais ${resto} ficam para a próxima` : ''})\n${fila.map(linha).join('\n') || 'Vazia: não procure em arquivo. Devolva PENDENTES: 0 e VEREDITO: OK.'}`);
     const blocos = carregar(cfg);
     const ja = new Map(fila.flatMap((x) => buscar(x.texto, blocos, 2)).map((r) => [r.texto, r]));
     if (ja.size) partes.push(`# JÁ NO OBSIDIAN (não repita)\n${[...ja.values()].slice(0, 10).map((r) => r.texto.slice(0, 300)).join('\n\n')}`);

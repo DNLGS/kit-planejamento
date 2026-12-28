@@ -4,6 +4,7 @@ import http from 'node:http';
 import path from 'node:path';
 import test from 'node:test';
 import { mockOllama, projeto } from './apoio.mjs';
+import { enfileirar, lerFila } from '../nucleo/aprendizados.mjs';
 import { lerConfig } from '../nucleo/config.mjs';
 import { custos } from '../nucleo/custo.mjs';
 import { lerEstado } from '../nucleo/estado.mjs';
@@ -445,4 +446,39 @@ test('local: compacta resultados antigos em lote proativamente quando prompt_eva
   // Telemetria local gravada em custo.jsonl aparece agregada por modelo em custos().locais.
   const resumoCusto = custos({ projeto: path.basename(p.raiz) });
   assert.ok(resumoCusto.locais.some((m) => m.modelo === 'qwen3:8b' && m.agente === 'programador' && m.picoContexto === 8200));
+});
+
+test('escriba local: sem ferramenta de arquivo, recebe a fila no pedido; fila vazia nem chama o modelo', async (t) => {
+  const p = projeto({ config: { local: { ativo: true, modelo: 'm:1b' } } });
+  t.after(p.fim);
+  const rodar = (m) => executarLocal({ cfg: p.cfg, agente: 'escriba', pedido: 'organize', fetchFn: m.fetchFn });
+  const vazia = mockOllama([]);
+  assert.match((await rodar(vazia)).resposta, /^PENDENTES: 0[\s\S]*VEREDITO: OK/);
+  assert.equal(vazia.chamadas.length, 0);
+
+  enfileirar(p.raiz, [{ tipo: 'bug', texto: 'CFOP sem UF quebra a emissão' }], { task: 'T-012' });
+  const cheia = mockOllama([{ message: { role: 'assistant', content: 'PENDENTES: 0\nDESCARTADOS: 1 óbvio\nVEREDITO: OK' } }]);
+  await rodar(cheia);
+  const { tools, messages } = cheia.chamadas[0].body;
+  assert.ok(!tools?.length);
+  assert.match(messages[0].content, /não tem ferramentas/);
+  assert.doesNotMatch(messages[0].content, /escrever_arquivo/);
+  assert.match(messages[1].content, /# FILA DE APRENDIZADOS \(1\)\n- bug: CFOP sem UF quebra/);
+  assert.equal(lerFila(p.raiz).length, 0);
+});
+
+test('local: quem escreve e só lê perde a leitura no terço final dos passos, até gravar', async (t) => {
+  const p = projeto({ config: { local: { ativo: true, modelo: 'm:1b', fallbackAoFalhar: false } } });
+  t.after(p.fim);
+  const chamar = (name, args) => ({ message: { role: 'assistant', content: '', tool_calls: [{ function: { name, arguments: args } }] } });
+  const ler = chamar('ler_arquivo', { caminho: 'src/cte.mjs' });
+  const m = mockOllama([ler, ler, ler, ler,
+    chamar('escrever_arquivo', { caminho: 'tests/cfop.test.mjs', conteudo: "import test from 'node:test';\ntest('x', () => { throw new Error('falta'); });\n" }),
+    { message: { role: 'assistant', content: 'FEITO: teste escrito' } }]);
+  const r = await executarLocal({ cfg: p.cfg, agente: 'testador', pedido: montarPedidoLocal({ task: 'T-012', instrucao: 'Escreva o teste' }), maxPassos: 6, fetchFn: m.fetchFn });
+  const nomes = m.chamadas.map((c) => c.body.tools.map((x) => x.function.name));
+  assert.deepEqual(nomes.map((n) => n.includes('ler_arquivo')), [true, true, true, true, false, true]);
+  assert.ok(nomes[4].includes('escrever_arquivo'));
+  assert.equal(m.chamadas[5].body.messages.filter((x) => /Restam 2 passos e nada foi gravado/.test(x.content)).length, 1);
+  assert.ok(fs.existsSync(path.join(p.raiz, 'tests/cfop.test.mjs')), r.resposta);
 });
