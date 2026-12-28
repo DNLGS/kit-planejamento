@@ -11,7 +11,7 @@ import { painelAtivo, registrarAtividade } from './atividade.mjs';
 import { compilar } from './build.mjs';
 import { barras, ehTeste, lerTexto, relativo, textoDe } from './caminhos.mjs';
 import { acharTs, checar, consertarImports, textoDosErros } from './checar.mjs';
-import { INSTALADO, lerJson, PADRAO } from './config.mjs';
+import { INSTALADO, lerConfig, lerJson, lerPadrao, PADRAO } from './config.mjs';
 import { corrigirPeloTeste, FOLGA, trechoDaFalha } from './corrigir.mjs';
 import { encerrar, preparar, vincular } from './despacho.mjs';
 import { perfilDe } from './escopo.mjs';
@@ -663,6 +663,8 @@ export async function statusOllama(url = 'http://127.0.0.1:11434', { fetchFn = f
   }
 }
 
+export const modeloDoPapel = (local, papel, agente = PAPEL_AGENTE[papel]) => local.modelosPorPapel?.[papel] || local.modelosPorPapel?.[agente] || local.modelo || PADRAO.local.modelo;
+
 export const usaLocal = (cfg) => Boolean(cfg?.local?.ativo && cfg.local.papeis?.length);
 
 const nestaMaquina = (url) => { try { return ['127.0.0.1', 'localhost', '[::1]'].includes(new URL(url).hostname); } catch { return false; } };
@@ -1246,11 +1248,7 @@ export async function executarLocal({
   const contexto = Number(localCfg.contexto) || 16384;
   const limitePassos = Number(maxPassos || localCfg.maxPassos) || 18;
 
-  const modeloAtivo = modelo
-    || localCfg.modelosPorPapel?.[papel]
-    || localCfg.modelosPorPapel?.[nomeAgente]
-    || localCfg.modelo
-    || PADRAO.local.modelo;
+  const modeloAtivo = modelo || modeloDoPapel(localCfg, papel, nomeAgente);
   const fallback = localCfg.fallback && localCfg.fallback !== modeloAtivo ? localCfg.fallback : '';
 
   const perfil = perfilDe(nomeAgente);
@@ -1354,14 +1352,36 @@ export function definirModeloLocal({ raiz, projeto: noProjeto = false, modelo, f
   const lido = lerJson(destino);
   if (lido.erro) throw new Error(lido.erro);
   const dados = lido.valor || {};
-  dados.local = {
-    ...PADRAO.local,
-    ativo: true,
-    ...(dados.local || {}),
-  };
+  // Só o que foi escolhido: gravar o resto congelaria os padrões do kit neste arquivo.
+  dados.local = { ativo: true, ...dados.local };
   if (modelo) dados.local.modelo = modelo;
   if (fallback) dados.local.fallback = fallback;
   fs.mkdirSync(path.dirname(destino), { recursive: true });
   fs.writeFileSync(destino, `${JSON.stringify(dados, null, 2)}\n`);
-  return { destino, local: dados.local };
+  return { destino, local: (noProjeto ? lerConfig(raiz) : lerPadrao()).local };
+}
+
+// Muda uma chave de "local" em bruto (o conteúdo do arquivo). efetivo = o "local" que vale hoje, já com os padrões.
+// "-" tira o ajuste deste arquivo; "nuvem" tira o papel do agente local.
+export function ajustarLocal(bruto, efetivo, chave, valor) {
+  const local = (bruto.local ||= {});
+  if (valor.includes('#')) throw new Error('modelo local não tem esforço: use só o nome, por exemplo qwen3.5:9b');
+  if (chave === 'ativo') {
+    if (!['sim', 'nao', 'não', '-'].includes(valor)) throw new Error('use: configurar local ativo <sim|nao|->');
+    if (valor === '-') delete local.ativo;
+    else local.ativo = valor === 'sim';
+  } else if (['modelo', 'fallback'].includes(chave)) {
+    if (valor === 'nuvem') throw new Error(`"nuvem" vale para um papel. Para desligar tudo: configurar local ativo nao`);
+    if (valor === '-') delete local[chave];
+    else local[chave] = valor;
+  } else if (PADRAO.local.papeis.includes(chave)) {
+    const papeis = efetivo.papeis || [];
+    const fica = valor !== 'nuvem';
+    if (fica !== papeis.includes(chave)) local.papeis = fica ? [...papeis, chave] : papeis.filter((p) => p !== chave);
+    const { [chave]: _, [PAPEL_AGENTE[chave]]: __, ...outros } = local.modelosPorPapel || {};
+    local.modelosPorPapel = fica && valor !== '-' ? { ...outros, [chave]: valor } : outros;
+    if (!Object.keys(local.modelosPorPapel).length) delete local.modelosPorPapel;
+  } else {
+    throw new Error(`"${chave}" não roda no agente local. Use: ativo, modelo, fallback, ${PADRAO.local.papeis.join(', ')}`);
+  }
 }

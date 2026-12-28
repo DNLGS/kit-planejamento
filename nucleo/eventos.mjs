@@ -2,6 +2,7 @@
 import { execSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import { regrasLocais } from '../adaptadores/gerar.mjs';
 import { avisoDesatualizados } from '../adaptadores/instalador.mjs';
 import { resumo } from './andamento.mjs';
 import { TROCAS } from './ansi.mjs';
@@ -129,12 +130,18 @@ export function depoisDeEditar(caminho, sessao) {
   }
 }
 
+// Vazio para quem não usa o Ollama.
+export function regrasDoLocal({ local }) {
+  if (!local?.ativo || !local.papeis?.length) return '';
+  return `Local (Ollama ${local.modelo}${local.fallback ? ` · fallback ${local.fallback}` : ''}): delegue ${local.papeis.join(', ')} ao agente local; os outros papéis (planejar, revisar, programar.forte) continuam na nuvem.\n${regrasLocais()}`;
+}
+
 export const aoIniciar = (cfg) => {
   if (!cfg.ativo) return '';
-  const local = cfg.local?.ativo && cfg.local.papeis?.length
-    ? `Local (Ollama ${cfg.local.modelo}${cfg.local.fallback ? ` · fallback ${cfg.local.fallback}` : ''}): delegue ${cfg.local.papeis.join(', ')} via "cli.mjs local <agente> ..." (tarefas pesadas, planejar, revisar e programar-forte continuam na nuvem).`
-    : '';
-  return `# KIT (projeto ativo)\n${[resumo(cfg, { curto: true }), avisoDesatualizados(cfg), local].filter(Boolean).join('\n')}\nCódigo é delegado por task: /kit-planejar cria, /kit-executar roda. Você orquestra.`;
+  return [
+    `# KIT (projeto ativo)\n${[resumo(cfg, { curto: true }), avisoDesatualizados(cfg)].filter(Boolean).join('\n')}\nCódigo é delegado por task: /kit-planejar cria, /kit-executar roda. Você orquestra.`,
+    regrasDoLocal(cfg),
+  ].filter(Boolean).join('\n');
 };
 
 export function aoPedir(cfg, texto) {

@@ -37,6 +37,8 @@ const nomes = (pasta) => fs.readdirSync(path.join(TEXTOS, pasta)).filter((f) => 
 const COMANDOS_RE = new RegExp(`(?<![\\w/-])/(${nomes('comandos').join('|')})\\b`, 'g');
 const prefixarComandos = (s) => (PREFIXO_COMANDO ? s.replace(COMANDOS_RE, `/${PREFIXO_COMANDO}$1`) : s);
 const texto = (s) => prefixarComandos(s.replaceAll('{{KIT}}', comandoCli()));
+// Como delegar ao Ollama: vai no início da sessão de quem o usa, não no texto de todo comando.
+export const regrasLocais = () => texto(lerMd(path.join(TEXTOS, 'agentes', '_local', '_delegar.md')).corpo);
 const yaml = (o) => `---\n${Object.entries(o).filter(([, v]) => v !== undefined && v !== '').map(([k, v]) => (Array.isArray(v) ? `${k}:\n${v.map((x) => `  - ${x}`).join('\n')}` : `${k}: ${typeof v === 'string' && /[:#[\]{}"|]/.test(v) ? JSON.stringify(v) : v}`)).join('\n')}\n---\n`;
 
 // Texto do agente; a especialidade do projeto entra no fim do programador.

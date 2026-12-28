@@ -22,11 +22,14 @@ Voltou no dia seguinte e não lembra onde parou? `/andamento`.
 **`/iniciar`**: prepara um projeto existente. Acha os comandos de teste e build e cria a configuração.
 Pule se o projeto já tem a pasta `.kit`.
 
-**`/configurar`**: escolhe qual IA faz cada serviço. Sem nada, aplica uma sugestão e mostra a tabela; ajuste o que quiser depois.
+**`/configurar`**: escolhe qual modelo faz cada serviço, na nuvem ou no Ollama. Sem nada, aplica uma sugestão para a nuvem e mostra a tabela; ajuste o que quiser depois. Vale só neste projeto, a não ser que você peça para todos.
 
 ```
 /configurar
 /configurar programar sonnet#medium
+/configurar programar sonnet#medium em todos os projetos
+/configurar local ativo sim
+/configurar local programar qwen3.5:9b
 ```
 
 Depois, feche e reabra a IA.

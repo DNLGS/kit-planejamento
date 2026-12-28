@@ -13,13 +13,13 @@ import { arquivar, candidatos } from './nucleo/arquivo.mjs';
 import { autocorrigirKit } from './nucleo/autocorrigir.mjs';
 import { comandoBuild, compilar } from './nucleo/build.mjs';
 import { barras, mesmo } from './nucleo/caminhos.mjs';
-import { gravarConfig, INSTALADO, lerConfig, lerJson, normalizar, PADRAO, PAPEIS } from './nucleo/config.mjs';
+import { gravarConfig, INSTALADO, lerConfig, lerJson, lerPadrao, normalizar, PADRAO, PAPEIS } from './nucleo/config.mjs';
 import { acharMarkitdown, converter, limparConvertidos } from './nucleo/converter.mjs';
 import { custos } from './nucleo/custo.mjs';
 import { conferir, doKit } from './nucleo/despacho.mjs';
 import { atualizar, garantirPasta } from './nucleo/estado.mjs';
-import { depoisDeEditar } from './nucleo/eventos.mjs';
-import { ambienteDoOllama, definirModeloLocal, executarLocal, ligarOllama, modelosAusentes, montarPedidoLocal, statusOllama } from './nucleo/local.mjs';
+import { depoisDeEditar, regrasDoLocal } from './nucleo/eventos.mjs';
+import { ajustarLocal, ambienteDoOllama, definirModeloLocal, executarLocal, ligarOllama, modeloDoPapel, modelosAusentes, montarPedidoLocal, statusOllama, usaLocal } from './nucleo/local.mjs';
 import { cheia, listarMelhorias, registrar, resolverMelhorias } from './nucleo/melhorias.mjs';
 import { definirVault, gravarNota, listarNotas, pastas, semFrente, vault } from './nucleo/obsidian.mjs';
 import { iniciarServidorPainel } from './nucleo/painel.mjs';
@@ -42,6 +42,7 @@ const OPCOES = {
   autocorrigir: ['--ia', '--modelo', '--projeto', '--fonte'],
   local: ['--task', '--pasta', '--ler', '--modelo', '--fallback', '--pensar', '--max-passos', '--no-projeto'],
   painel: ['--porta', '--abrir'],
+  configurar: ['--maquina'],
   sincronizar: ['--simular'],
   migrar: ['--simular'],
   instalar: ['--remover', '--ia', '--simular'],
@@ -359,8 +360,10 @@ const COMANDOS = {
       const r = await ligarOllama(c);
       dizer(r.texto);
       if (!r.ok) process.exitCode = 1;
+      else if (usaLocal(c)) dizer('Regras para delegar a ele: as do início da sessão. Sem elas no contexto, rode "local regras".');
       return;
     }
+    if (sub === 'regras') return dizer(regrasDoLocal(c) || 'Agente local desativado: delegue tudo à nuvem.');
     if (sub === 'modelo') {
       const novo = restoArgs[0];
       const fb = valorDe('fallback');
@@ -413,30 +416,53 @@ const COMANDOS = {
     }
   },
 
-  configurar() {
-    const c = projeto();
+  // Nuvem e Ollama, no projeto ou (--maquina) em todos. Só a chave pedida é gravada.
+  async configurar() {
     const [ia, papel, valor] = args;
-    const arquivo = path.join(c.raiz, '.kit', 'config.json');
+    const maquina = op('maquina') || (!ia && !lerConfig(process.cwd()).ativo);
+    const c = maquina ? lerPadrao() : projeto();
     if (ia) {
-      if (!IAS[ia] || !PAPEIS.includes(papel) || !valor) throw new Error(`use: configurar <${Object.keys(IAS).join('|')}> <${PAPEIS.join('|')}> <modelo#esforço ou ->`);
+      if (!(ia === 'local' || (IAS[ia] && PAPEIS.includes(papel))) || !papel || !valor) throw new Error(`use: configurar [--maquina] <${Object.keys(IAS).join('|')}> <${PAPEIS.join('|')}> <modelo#esforço ou ->, ou configurar [--maquina] local <ativo|modelo|fallback|papel> <valor>`);
+      const arquivo = maquina ? path.join(INSTALADO(), 'padrao.json') : path.join(c.raiz, '.kit', 'config.json');
       const lido = lerJson(arquivo);
-      if (!lido.valor) throw new Error(lido.erro || 'projeto com config antiga: rode migrar antes');
-      const bruto = lido.valor;
-      const alvo = ((bruto.ias ||= {})[ia] ||= {});
-      if (valor === '-') delete alvo[papel];
-      else {
-        const r = conferirModelo(ia, papel, valor, alvo);
-        if (r.erro) throw new Error(r.erro);
-        alvo[papel] = valor;
-        for (const a of r.avisos) dizer(`AVISO: ${a}`);
+      if (lido.erro || (!lido.valor && !maquina)) throw new Error(lido.erro || 'projeto com config antiga: rode migrar antes');
+      const bruto = lido.valor || {};
+      if (ia === 'local') {
+        ajustarLocal(bruto, c.local, papel, valor);
+        if (papel !== 'ativo' && !['-', 'nuvem'].includes(valor)) {
+          const st = await statusOllama(c.local.url, { timeoutMs: 2500 });
+          if (!st.online) dizer('AVISO: Ollama fora do ar, não deu para conferir se o modelo está instalado');
+          else if (modelosAusentes({ local: { modelo: valor } }, st).length) throw new Error(`modelo "${valor}" não está instalado no Ollama. Instalados: ${st.modelos.map((m) => m.nome).join(', ') || 'nenhum'}. Para baixar: ollama pull ${valor}`);
+        }
+      } else {
+        const alvo = ((bruto.ias ||= {})[ia] ||= {});
+        if (valor === '-') delete alvo[papel];
+        else {
+          const r = conferirModelo(ia, papel, valor, alvo);
+          if (r.erro) throw new Error(r.erro);
+          alvo[papel] = valor;
+          for (const a of r.avisos) dizer(`AVISO: ${a}`);
+        }
       }
-      gravarConfig(c.raiz, bruto);
-      listar(sincronizar(c.raiz));
+      if (maquina) {
+        fs.mkdirSync(INSTALADO(), { recursive: true });
+        fs.writeFileSync(arquivo, `${JSON.stringify(bruto, null, 2)}\n`);
+      } else gravarConfig(c.raiz, bruto);
+      if (ia !== 'local' && !maquina) listar(sincronizar(c.raiz));
+      // O modelo da nuvem fica escrito no agente global: quem refaz é o kit instalado, para não instalar esta cópia por tabela.
+      if (ia !== 'local' && maquina) {
+        if (lerJson(path.join(INSTALADO(), 'instalado.json')).valor?.ias?.includes(ia)) dizer(execFileSync(process.execPath, [path.join(INSTALADO(), 'cli.mjs'), 'instalar', '--ia', ia], { encoding: 'utf8', windowsHide: true }).trim());
+        else dizer(`AVISO: o kit não está instalado em ${IAS[ia].nome}; vale quando instalar`);
+      }
     }
-    const atual = lerConfig(c.raiz).ias;
-    dizer(`\npapel · ${Object.keys(IAS).join(' · ')}`);
-    for (const p of PAPEIS) dizer(`${p} · ${Object.keys(IAS).map((x) => atual[x]?.[p] || (p === 'programar.forte' ? 'não usa' : 'modelo da sessão')).join(' · ')}`);
-    const e = especialidades(c);
+    const { ias, local } = maquina ? lerPadrao() : lerConfig(c.raiz);
+    const ligado = usaLocal({ local });
+    dizer(`\n${maquina ? 'MÁQUINA: vale em todo projeto que não define o próprio' : 'PROJETO'}\npapel · ${Object.keys(IAS).join(' · ')} · local`);
+    for (const p of PAPEIS) dizer(`${p} · ${Object.keys(IAS).map((x) => ias[x]?.[p] || (p === 'programar.forte' ? 'não usa' : 'modelo da sessão')).join(' · ')} · ${ligado && local.papeis.includes(p) ? modeloDoPapel(local, p) : '-'}`);
+    dizer(ligado
+      ? `Ollama ligado (fallback ${local.fallback || 'nenhum'}): papel com modelo em "local" vai para ele; a nuvem só entra se ele falhar.`
+      : 'Ollama desligado: tudo na nuvem. Para ligar: configurar local ativo sim');
+    const e = maquina ? [] : especialidades(c);
     if (e.length) dizer(`especialidades: ${e.map((x) => x.nome).join(', ')}`);
   },
 
@@ -594,10 +620,10 @@ const AJUDA_CMD = {
   custo: 'uso: custo [T-012] [--todos]',
   rodar: 'uso: rodar [alvo] [--ia antigravity|claude|opencode] [--modelo <m>] [--limite N] [--minutos N] [--sem-commits] [--simular] [--sem-autocorrigir]',
   autocorrigir: 'uso: autocorrigir [--ia antigravity|claude|opencode] [--modelo <m>] [--projeto <nome>] [--fonte <dir>]',
-  local: 'uso: local status | local ligar | local modelo <m> [--fallback <m2>] [--no-projeto] | local <agente> [--task T-012] [--pasta <dir>] [--ler "<arqs>"] [--modelo <m>] [--pensar] "<instrução>"',
+  local: 'uso: local status | local ligar | local regras | local modelo <m> [--fallback <m2>] [--no-projeto] | local <agente> [--task T-012] [--pasta <dir>] [--ler "<arqs>"] [--modelo <m>] [--pensar] "<instrução>"',
   painel: 'uso: painel [--porta 4789] [--abrir]',
   modelos: 'uso: modelos [filtro]',
-  configurar: 'uso: configurar [<ia> <papel> <modelo#esforço|->]',
+  configurar: 'uso: configurar [--maquina] [<ia> <papel> <modelo#esforço|->] | configurar [--maquina] local ativo <sim|nao> | local modelo|fallback <m|-> | local <papel> <m|-|nuvem>',
   especialidade: 'uso: especialidade <area> "<quando usar>"',
   sincronizar: 'uso: sincronizar [--simular]',
   iniciar: 'uso: iniciar [docsDir]',

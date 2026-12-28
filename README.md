@@ -8,7 +8,7 @@ Um núcleo de regras, um adaptador fino por IA. Cada agente faz um serviço, só
 |---|---|
 | `/kit-novo` | guia entrevista para projeto do zero, cria base do kit, docs e 1ª sprint |
 | `/kit-iniciar` | detecta stack e comandos, cria `.kit/config.json` e `AGENTS.md` |
-| `/kit-configurar` | IA e esforço por tipo de tarefa, neste projeto |
+| `/kit-configurar` | modelo por tipo de tarefa, na nuvem ou no Ollama, neste projeto ou em todos |
 | `/kit-conhecimento` | lê uma documentação e guarda no Obsidian o que é necessário |
 | `/kit-planejar` | escolhe o tamanho (direto, enxuto, completo), pesquisa e gera as tasks |
 | `/kit-executar` | teste → código → revisão → verificação → fechamento, commit e PR com merge (se houver GitHub), em paralelo quando dá |
@@ -125,6 +125,7 @@ Modelo pequeno erra mais com pedido grande e não percebe o próprio erro. Por i
 - **Confere a cada gravação**: sintaxe de JS, JSON, Python (se `python` instalado) e Go (se `gofmt` instalado), e tipos em TypeScript. Import que falta, extensão `.js` faltando (ESM/NodeNext) e `import type` (`verbatimModuleSyntax`) o próprio kit acerta, sem gastar tentativa do modelo. Outras linguagens não são conferidas, e o retorno diz isso.
 - **Aplica edição pronta sem modelo**: `TROCAR: <arquivo>` no pedido, com blocos `<<<<<<<`, `=======`, `>>>>>>>` em linhas inteiras.
 - **Não confia no relato**: o retorno termina com `CONFERIDO PELO KIT` (arquivos alterados, compilação e o teste da task). "FEITO" desmentido vira `FALTA`.
+- **Só pesa para quem usa**: as regras de como delegar ao Ollama (`textos/agentes/_local/_delegar.md`) entram no início da sessão só com `local.ativo` ligado. Ligou no meio da sessão: reabra, ou `local regras`.
 - **Fala curto com ele**: instruções próprias em `textos/agentes/_local/` e, no pedido de cada função, nada das outras. Do arquivo de exemplo que não cabe inteiro vão as funções parecidas com o pedido.
 - **Avisa quando o contexto estoura**: o Ollama cortaria o começo do pedido em silêncio. O kit compacta resultados antigos em lote quando o prompt passa de 78% do contexto, tira o mais antigo se estourar e, se ainda não couber, devolve `FALTA`.
 - **Amostragem segura para código**: envia `repeat_penalty: 1.02`, `min_p: 0.05` e `top_p: 0.9` por padrão (configurável em `"local": { "opcoes": { ... } }`), força `think: false` em chamadas com prefill ou JSON schema e aceita deslocamento uniforme de recuo no `editar_arquivo`. No servidor Ollama, definir `OLLAMA_FLASH_ATTENTION=1` e `OLLAMA_KV_CACHE_TYPE=q8_0` permite dobrar o contexto na mesma VRAM.
@@ -144,9 +145,13 @@ Modelo pequeno erra mais com pedido grande e não percebe o próprio erro. Por i
 - `compilar`: faz o build e mostra só os erros; funciona também em pasta sem kit
 - `validar [T-012]`: confere as tasks sem usar IA
 - `modelos [filtro]`: modelos reais, preço e esforços aceitos
-- `local status | local ligar | local modelo <m> [--fallback <m2>] | local <agente> [--task T-012] "<pedido>"`: delega subagente localmente no Ollama com as mesmas travas e estado do kit. Sem a instrução na linha, ela vem da entrada padrão
+- `local status | local ligar | local regras | local modelo <m> [--fallback <m2>] | local <agente> [--task T-012] "<pedido>"`: delega subagente localmente no Ollama com as mesmas travas e estado do kit. Sem a instrução na linha, ela vem da entrada padrão
 - `painel [--porta 4789] [--abrir]`: sobe um servidor local (`http://127.0.0.1:4789`) para acompanhar ao vivo todos os projetos e modelos (Claude, Antigravity, OpenCode e Ollama), incluindo streaming de texto/pensamento do modelo local enquanto o painel estiver aberto — sem interferir na execução e sem gastar tokens extras
-- `configurar opencode programar <modelo#esforço>`: troca um papel (`-` volta a herdar da sessão)
+- `configurar`: tabela de quem faz cada papel, na nuvem e no Ollama. Só a opção pedida é gravada; o resto continua seguindo o padrão do kit
+  - `configurar opencode programar <modelo#esforço>`: troca um papel na nuvem (`-` volta a herdar)
+  - `configurar local ativo sim|nao`, `configurar local modelo <m>`, `configurar local fallback <m>`: liga o Ollama e escolhe os modelos
+  - `configurar local programar <m>`: modelo próprio para o papel (`-` volta ao principal, `nuvem` tira o papel do Ollama)
+  - `configurar --maquina ...`: o mesmo, valendo em todo projeto que não define o próprio
 
 Padrão da máquina para todos os projetos: `~/.kit-agentes/padrao.json`, no mesmo formato de `.kit/config.json`.
 
