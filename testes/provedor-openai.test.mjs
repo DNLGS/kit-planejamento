@@ -213,3 +213,68 @@ test('multi-provedor por papel: leitor vai para Ollama e programador vai para De
   assert.equal(cfgSalvo.local.provedores.ds2.apiKeyEnv, 'DEEPSEEK_API_KEY');
   assert.equal(cfgSalvo.local.provedores.ds2.porPartes, false);
 });
+
+test('openrouter: URL com /v1 não duplica, modelo com duas barras funciona e múltiplos tool_calls casam IDs', async (t) => {
+  const recebidos = [];
+  let passo = 0;
+  const srv = http.createServer(async (req, res) => {
+    if (req.method === 'GET' && req.url === '/api/v1/models') {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      return res.end(JSON.stringify({ data: [{ id: 'deepseek/deepseek-flash-latest' }] }));
+    }
+    if (req.method === 'POST' && req.url === '/api/v1/chat/completions') {
+      const partes = [];
+      for await (const c of req) partes.push(c);
+      const body = JSON.parse(Buffer.concat(partes).toString('utf8'));
+      recebidos.push(body);
+      passo++;
+      res.writeHead(200, { 'content-type': 'application/json' });
+      if (passo === 1) {
+        return res.end(JSON.stringify({
+          choices: [{
+            finish_reason: 'tool_calls',
+            message: {
+              role: 'assistant',
+              content: '',
+              tool_calls: [
+                { id: 'call_a', type: 'function', function: { name: 'ler_arquivo', arguments: JSON.stringify({ caminho: 'src/cte.mjs', inicio: 1, fim: 5 }) } },
+                { id: 'call_b', type: 'function', function: { name: 'ler_arquivo', arguments: JSON.stringify({ caminho: 'src/cte.mjs', inicio: 1, fim: 5 }) } },
+              ],
+            },
+          }],
+          usage: { prompt_tokens: 100, completion_tokens: 20, cost: 0.0005 },
+        }));
+      }
+      return res.end(JSON.stringify({
+        choices: [{ finish_reason: 'stop', message: { role: 'assistant', content: 'ACHADO: src/cte.mjs:1' } }],
+        usage: { prompt_tokens: 180, completion_tokens: 12, cost: 0.0007 },
+      }));
+    }
+    res.writeHead(404);
+    res.end();
+  });
+  await new Promise((ok) => srv.listen(0, '127.0.0.1', ok));
+  t.after(() => new Promise((ok) => srv.close(ok)));
+
+  const local = {
+    ativo: true,
+    leitorPorMapa: false,
+    papeis: ['ler'],
+    provedores: {
+      openrouter: { provedor: 'openai', url: `http://127.0.0.1:${srv.address().port}/api/v1`, contexto: 65536, porPartes: false },
+    },
+    modelosPorPapel: { ler: 'openrouter/deepseek/deepseek-flash-latest' },
+  };
+  const p = projeto({ config: { local } });
+  t.after(p.fim);
+  const cfg = lerConfig(p.raiz);
+
+  const lig = await ligarOllama(cfg);
+  assert.equal(lig.ok, true, lig.texto);
+
+  const r = await executarLocal({ cfg, agente: 'leitor', pedido: montarPedidoLocal({ ler: 'src/cte.mjs', instrucao: 'Veja cte' }) });
+  assert.match(r.resposta, /ACHADO: src\/cte\.mjs:1/);
+  assert.equal(recebidos[0].model, 'deepseek/deepseek-flash-latest');
+  const toolMsgs = recebidos[1].messages.filter((m) => m.role === 'tool');
+  assert.deepEqual(toolMsgs.map((m) => m.tool_call_id), ['call_a', 'call_b']);
+});
