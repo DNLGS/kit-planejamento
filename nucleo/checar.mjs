@@ -269,7 +269,8 @@ function pacoteInventado(ts, raiz, abs, nome) {
   // Esquemas de outros runtimes ou inventados (std:errors, jsr:, npm:, deno:, bun:) não existem em projetos Node.
   if (/^(std|jsr|npm|deno):/i.test(nome)) return !temDeno;
   if (/^bun:/i.test(nome)) return !temBun;
-  if (/^[a-z][\w+-]*:/i.test(nome)) return !temBundler;
+  // Outros esquemas (https://, virtual:, data:) ficam livres; https:// de símbolo já global é barrado em checarJs.
+  if (/^[a-z][\w+-]*:/i.test(nome)) return false;
   if (temBundler || temDeno) return false;
   if (!temPacote || moduloDoProjeto(raiz, abs, projetoTs(ts, raiz, abs) || { options: {} }, nome)) return false;
   const pacote = nome.split('/').slice(0, nome.startsWith('@') ? 2 : 1).join('/');
