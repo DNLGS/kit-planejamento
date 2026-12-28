@@ -134,6 +134,9 @@ export function lerConfig(dir) {
   return { ...cfg, ativo: true, raiz, principal, legado, erro: lido.erro || maquina.erro };
 }
 
+// Só o padrão da máquina, sem olhar projeto.
+export const lerPadrao = () => mesclar(PADRAO, lerJson(path.join(INSTALADO(), 'padrao.json')).valor);
+
 export function gravarConfig(raiz, valor) {
   fs.mkdirSync(path.join(raiz, '.kit'), { recursive: true });
   fs.writeFileSync(novo(raiz), `${JSON.stringify(valor, null, 2)}\n`);
