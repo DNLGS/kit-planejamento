@@ -33,6 +33,7 @@ function cenario(t) {
   git(repo, 'commit', '-m', 'init');
   registrar(p.cfg, { tipo: 'erro', texto: 'PreToolUse A: boom 1' });
   registrar(p.cfg, { tipo: 'erro', texto: 'PreToolUse B: boom 2' });
+  registrar(p.cfg, { tipo: 'erro', texto: 'PreToolUse C: boom 3' });
   t.after(() => resolverMelhorias('todas', { normal: true }));
   assert.ok(disjuntor(p.cfg));
   return {
@@ -316,7 +317,7 @@ test('rodar: disjuntor só por reprocessos isola a task travada em pendências e
   });
   t.after(p.fim);
   const plano = path.join(p.raiz, 'docs', 'planos', 'cfop.md');
-  atualizar(p.raiz, (e) => { e.reprocessos['T-012'] = 8; });
+  atualizar(p.raiz, (e) => { e.reprocessos['T-012'] = 12; });
   assert.ok(disjuntor(p.cfg));
 
   const executadas = [];
@@ -332,6 +333,6 @@ test('rodar: disjuntor só por reprocessos isola a task travada em pendências e
   assert.equal(r.interrompidoPorDisjuntor, '');
   assert.deepEqual(executadas, ['T-013']);
   assert.deepEqual(r.concluidas.map((x) => x.id), ['T-013']);
-  assert.equal(lerPendencias(p.raiz).some((x) => x.id === 'T-012' && /8 reprocessos/.test(x.motivo)), true);
+  assert.equal(lerPendencias(p.raiz).some((x) => x.id === 'T-012' && /12 reprocessos/.test(x.motivo)), true);
   assert.equal(lerEstado(p.raiz).reprocessos['T-012'], undefined);
 });

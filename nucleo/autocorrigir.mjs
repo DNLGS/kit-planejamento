@@ -142,6 +142,7 @@ function aplicarCorrecao({ repo, branch, headAntes, cfg, alvoProj, abertosAntes,
       for (const tid of idsRep) {
         delete e.reprocessos[tid];
         delete e.rodadas[tid];
+        if (e.iniciados) for (const k of Object.keys(e.iniciados)) if (k.startsWith(`${tid}:`)) delete e.iniciados[k];
       }
     });
     log(`[autocorreção] reprocessos zerados após atualizar o kit: ${idsRep.join(', ')}`);

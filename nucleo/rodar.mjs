@@ -332,6 +332,7 @@ export function rodarFila(cfg, { ia = '', alvo = '', modelo = '', limite = 20, m
       for (const tid of ids) {
         delete e.reprocessos[tid];
         delete e.rodadas[tid];
+        if (e.iniciados) for (const k of Object.keys(e.iniciados)) if (k.startsWith(`${tid}:`)) delete e.iniciados[k];
       }
     });
     log(`[disjuntor] task(s) com reprocessos excessivos movida(s) para pendências (${ids.join(', ')}); retomando a fila.`);

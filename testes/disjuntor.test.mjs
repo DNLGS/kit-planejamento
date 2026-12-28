@@ -32,31 +32,32 @@ test('disjuntor: bloqueios de motivos variados são trava funcionando e não som
   assert.equal(disjuntor(p.cfg), null);
 });
 
-test('disjuntor: sugestão, falta de veredito e defeito que voltou continuam somando atrito', (t) => {
+test('disjuntor: sugestão não dispara o disjuntor; falta de veredito e defeito que voltou somam atrito', (t) => {
   const p = usar(t);
+  p.vezes(25, 'sugestao', (i) => `ideia ${LETRAS[i]}`);
+  assert.equal(disjuntor(p.cfg), null);
   p.vezes(1, 'bloqueio', 'trava errada');
   resolverMelhorias([p.chave('trava errada')]);
-  p.vezes(5, 'bloqueio', 'trava errada');
-  p.vezes(5, 'sem veredito', 'terminou sem VEREDITO');
-  p.vezes(4, 'sugestao', (i) => `ideia ${LETRAS[i]}`);
+  p.vezes(10, 'bloqueio', 'trava errada');
+  p.vezes(9, 'sem veredito', 'terminou sem VEREDITO');
   p.vezes(3, 'bloqueio', (i) => `trava boa ${LETRAS[i]}`);
   assert.equal(disjuntor(p.cfg), null);
-  p.vezes(1, 'sugestao', 'mais uma');
-  assert.match(disjuntor(p.cfg).motivos.join(), /^15 atritos/);
+  p.vezes(1, 'sem veredito', 'mais uma');
+  assert.match(disjuntor(p.cfg).motivos.join(), /^20 atritos/);
 });
 
 test('disjuntor: mesmo bloqueio só para o trabalho quando se repete em pouco tempo', (t) => {
   const p = usar(t);
   p.antigos(30, 'teto de linhas', 3);
-  p.vezes(7, 'bloqueio', 'teto de linhas');
+  p.vezes(9, 'bloqueio', 'teto de linhas');
   assert.equal(disjuntor(p.cfg), null);
   p.vezes(1, 'bloqueio', 'teto de linhas');
-  assert.match(disjuntor(p.cfg).motivos.join(), /bloqueio repetido 8x/);
+  assert.match(disjuntor(p.cfg).motivos.join(), /bloqueio repetido 10x/);
 });
 
 test('disjuntor: trava marcada como normal não conta mais, nem quando age de novo', (t) => {
   const p = usar(t);
-  p.vezes(8, 'bloqueio', 'arquivo de segredo');
+  p.vezes(10, 'bloqueio', 'arquivo de segredo');
   assert.ok(disjuntor(p.cfg));
   resolverMelhorias([p.chave('arquivo de segredo')], { normal: true });
   p.vezes(20, 'bloqueio', 'arquivo de segredo');
@@ -67,15 +68,17 @@ test('disjuntor: trava marcada como normal não conta mais, nem quando age de no
 
   // Reclassificada como defeito corrigido: volta a contar.
   resolverMelhorias([g.chave]);
-  p.vezes(8, 'bloqueio', 'arquivo de segredo');
+  p.vezes(10, 'bloqueio', 'arquivo de segredo');
   assert.ok(listarMelhorias()[0].voltou);
   assert.ok(disjuntor(p.cfg));
 });
 
-test('disjuntor: erro interno conta sempre, mesmo marcado como normal', (t) => {
+test('disjuntor: erro interno conta sempre nas últimas 24h, mesmo marcado como normal', (t) => {
   const p = usar(t);
   p.vezes(1, 'erro', 'boom');
   resolverMelhorias([p.chave('boom')], { normal: true });
   p.vezes(2, 'erro', 'boom');
-  assert.match(disjuntor(p.cfg).motivos.join(), /2 erro/);
+  assert.equal(disjuntor(p.cfg), null);
+  p.vezes(1, 'erro', 'boom');
+  assert.match(disjuntor(p.cfg).motivos.join(), /3 erro/);
 });

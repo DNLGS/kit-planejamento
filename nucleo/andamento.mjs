@@ -90,7 +90,7 @@ export function concluir(cfg, id, { forcar = '' } = {}) {
   const { md, marcadas } = marcarFeitas(fs.readFileSync(t.arquivo, 'utf8'), [id]);
   if (!marcadas.length) throw new Error(`${id}: falta a linha "- [ ] Concluída" na task`);
   fs.writeFileSync(t.arquivo, md);
-  atualizar(cfg.principal, (x) => { delete x.rodadas[id]; delete x.reprocessos[id]; delete x.vereditos[id]; });
+  atualizar(cfg.principal, (x) => { delete x.rodadas[id]; delete x.reprocessos[id]; delete x.vereditos[id]; if (x.iniciados) for (const k of Object.keys(x.iniciados)) if (k.startsWith(`${id}:`)) delete x.iniciados[k]; });
   return `${id} concluída${faltas.length ? ` (forçada: ${forcar}; pendências: ${faltas.join('; ')})` : ''}`;
 }
 
@@ -150,6 +150,6 @@ export function desfazer(cfg, id, { semGit = false, simular = false, sessao } = 
 
   const { md, reaberta } = reabrirTask(fs.readFileSync(t.arquivo, 'utf8'), id);
   if (reaberta) fs.writeFileSync(t.arquivo, md);
-  atualizar(cfg.principal, (x) => { delete x.rodadas[id]; delete x.reprocessos[id]; delete x.vereditos[id]; });
+  atualizar(cfg.principal, (x) => { delete x.rodadas[id]; delete x.reprocessos[id]; delete x.vereditos[id]; if (x.iniciados) for (const k of Object.keys(x.iniciados)) if (k.startsWith(`${id}:`)) delete x.iniciados[k]; });
   return `${id} desfeita e reaberta em ${barras(path.relative(cfg.raiz, t.arquivo))}${revertidos.length ? ` (revert: ${revertidos.join(', ')})` : ''}`;
 }
