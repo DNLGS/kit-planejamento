@@ -1141,10 +1141,14 @@ async function conversar(ex, pedidoFinal) {
   return limparPensamento((await enviarCabendo(ex, messages, false)).message?.content) || 'FALTA: limite de passos atingido sem resposta final.';
 }
 
-async function perguntarParte(ex, messages, { temperatura = 0.1, formato } = {}) {
+async function perguntarParte(ex, messages, { temperatura = 0.1, formato, pensar = false } = {}) {
   ex.passosDasPartes++;
+  const pensando = Boolean(pensar && ex.pensar && !formato && messages.at(-1)?.role !== 'assistant');
+  const opcoes = pensando
+    ? { num_predict: MAX_RESPOSTA_PENSANDO }
+    : { temperature: temperatura, num_predict: MAX_RESPOSTA_PARTE };
   // Sem stop em "\n```": quando o modelo ignora prefill e manda "Aqui está:\n```ts", esse stop corta antes do código.
-  const res = await enviar(ex, messages, { formato, opcoes: { temperature: temperatura, num_predict: MAX_RESPOSTA_PARTE } });
+  const res = await enviar(ex, messages, { formato, opcoes });
   return { texto: String(res.message?.content || '').replace(/<think>[\s\S]*?<\/think>\s*/gi, ''), cortada: res.done_reason === 'length' };
 }
 
@@ -1170,6 +1174,7 @@ async function corrigir(ex) {
     perguntar: (...a) => perguntarParte(ex, ...a),
     gravar: (...a) => gravarParte(ex, ...a),
     testar: () => rodarTestes(ctx, task),
+    pensar: ex.pensar,
     log,
     voltas,
   });

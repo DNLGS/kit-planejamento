@@ -143,7 +143,7 @@ export function simplificacaoSuspeita(antesTexto, depoisTexto) {
 const parou = (e) => ` (interrompida: ${e.message.slice(0, 200)})`;
 
 // testar() devolve { passou, saida }. original(rel) devolve o texto de antes do agente. Nunca termina pior do que começou.
-export async function corrigirPeloTeste({ dir, arquivos, original, baseDe, pedido, perguntar, gravar, testar, log = () => {}, voltas = VOLTAS }) {
+export async function corrigirPeloTeste({ dir, arquivos, original, baseDe, pedido, perguntar, gravar, testar, log = () => {}, voltas = VOLTAS, pensar = false }) {
   let atual = testar();
   if (atual.passou) return null;
   if (AMBIENTE.test(semCor(atual.saida))) return { passou: false, ambiente: true, resultado: atual, texto: 'CORREÇÃO PELO TESTE: não tentei, a falha é do ambiente ou da trava, não do código' };
@@ -183,7 +183,7 @@ export async function corrigirPeloTeste({ dir, arquivos, original, baseDe, pedid
     const abs = path.resolve(dir, f.rel);
     const bruto = lerTexto(abs);
     const comFim = (x) => (bruto.includes('\r\n') ? x.replace(/\r?\n/g, '\r\n') : x); // quebra de linha do Windows fica como estava
-    const { ts, linguagem, tentar } = escritor({ dir, rel: f.rel, perguntar, gravar: (rel, x) => gravar(rel, comFim(x)), log });
+    const { ts, linguagem, tentar } = escritor({ dir, rel: f.rel, perguntar, gravar: (rel, x) => gravar(rel, comFim(x)), semPrefill: Boolean(pensar), log });
     const nomes = todas.filter((x) => x.rel === f.rel).map((x) => x.nome);
     tentadas.add(chave(f));
     let novo = null;

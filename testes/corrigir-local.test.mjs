@@ -317,3 +317,23 @@ test('teste reprovado: sinaliza simplificação suspeita quando a correção apa
   ]);
   assert.match(r.resposta, /ATENÇÃO: src\/cfop\.mjs validarCfop perdeu validações\/throws — confira com o CONTRATO/);
 });
+
+test('teste reprovado: com pensar ligado, corrige a função sem prefill e com think=true e amostragem de pensamento', op, async (t) => {
+  const p = comTeste();
+  t.after(p.fim);
+  const r = await rodar(p, [
+    ESQUELETO, dizer('  return v;\n}'), dizer('  return 2027;\n}'),
+    dizer({ porque: 'faltou trim', funcao: 'src/cfop.mjs validarCfop' }),
+    dizer('<think>preciso remover espaços das pontas com trim()</think>\n```js\nexport function validarCfop(v) {\n  return v.trim();\n}\n```'),
+  ]);
+  // escolher() usa JSON schema: continua com think=false
+  assert.equal(r.pedidos[3].think, false);
+  // correção da função: sem assistant prefill, com think=true e temperature=0.6 (OPCOES_PENSANDO)
+  assert.equal(r.pedidos[4].messages.at(-1).role, 'user');
+  assert.equal(r.pedidos[4].think, true);
+  assert.equal(r.pedidos[4].options.temperature, 0.6);
+  assert.equal(r.pedidos[4].options.top_k, 20);
+  assert.equal(r.pedidos[4].options.num_predict, 7168);
+  assert.match(r.resposta, /CORREÇÃO PELO TESTE: 1 falha\(s\) → passou/);
+  assert.match(codigo(p), /return v\.trim\(\);/);
+});

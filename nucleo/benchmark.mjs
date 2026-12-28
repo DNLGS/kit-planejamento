@@ -133,10 +133,28 @@ export const CASOS_BENCHMARK = [
   },
 ];
 
-function resumoFalha(saida) {
+export function resumoFalha(saida) {
   const limpa = String(saida || '').replace(/\x1b\[[\d;]*[A-Za-z]/g, '');
-  const linha = limpa.split(/\r?\n/).find((l) => /AssertionError|SyntaxError|ReferenceError|TypeError|Error:|fail \d+/i.test(l));
-  return (linha || limpa.split(/\r?\n/).find((l) => l.trim()) || 'teste falhou').trim().slice(0, 140);
+  const linhas = limpa.split(/\r?\n/);
+  const teste = linhas.map((l) => l.match(/^\s*(?:not ok \d+ - |✖ )(.+?)(?:\s*\([\d.]+ms\))?$/)?.[1]?.trim()).find(Boolean) || '';
+  let erro = '';
+  for (let i = 0; i < linhas.length; i++) {
+    const l = linhas[i].trim();
+    if (/^error:\s*\|-?$/.test(l)) {
+      const prox = linhas.slice(i + 1).map((x) => x.trim()).find((x) => x && x !== '...' && !/^(code|name|operator|stack):/.test(x));
+      if (prox) { erro = prox; break; }
+    }
+    const inline = l.match(/^error:\s*['"]?(.+?)['"]?$/);
+    if (inline && !/subtestsFailed|testCodeFailure/.test(inline[1])) { erro = inline[1]; break; }
+    if (/AssertionError|SyntaxError|ReferenceError|TypeError|Missing expected exception|Expected values to be|ERR_ASSERTION/i.test(l)) {
+      erro = l;
+      break;
+    }
+  }
+  const fallback = linhas.map((l) => l.trim()).find((l) => l && !/^(TAP version|\d+\.\.\d+|# |ℹ |✔ |ok \d+|---|\.\.\.|duration_ms:|type:|location:|failureType:)/.test(l));
+  const msg = erro || fallback || 'teste falhou';
+  const junto = teste && !msg.includes(teste) ? `${teste}: ${msg}` : msg;
+  return junto.slice(0, 220);
 }
 
 function criarProjetoCaso(caso, { localCfg, tsPasta }) {
