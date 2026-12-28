@@ -338,7 +338,7 @@ const COMANDOS = {
     if (!sub || sub === 'status') {
       const st = await statusOllama(c.local?.url);
       dizer(`Local: ${c.local?.ativo ? 'ativo' : 'desativado'} · Ollama: ${st.online ? `online (${st.url})` : `offline (${st.erro})`}`);
-      dizer(`Modelo principal: ${c.local?.modelo || '-'} · Fallback: ${c.local?.fallback || '-'} · Contexto: ${c.local?.contexto || 16384} · Pensar: ${c.local?.pensar ? 'sim' : 'não'}`);
+      dizer(`Modelo principal: ${c.local?.modelo || '-'} · Fallback: ${c.local?.fallback || '-'} · Contexto: ${c.local?.contexto || 16384} · Pensar: ${Array.isArray(c.local?.pensar) ? c.local.pensar.join(', ') || 'não' : c.local?.pensar ? 'sim' : 'não'}`);
       dizer(`Papéis locais: ${(c.local?.papeis || []).join(', ') || 'nenhum'}`);
       if (st.modelos.length) {
         dizer(`Modelos instalados:\n${st.modelos.map((m) => `- ${m.nome}${m.tamanhoGb ? ` (${m.tamanhoGb} GB)` : ''}${m.quantizacao ? ` · ${m.quantizacao}` : ''}`).join('\n')}`);

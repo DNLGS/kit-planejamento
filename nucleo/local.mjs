@@ -17,7 +17,7 @@ import { encerrar, preparar, vincular } from './despacho.mjs';
 import { perfilDe } from './escopo.mjs';
 import { donoAtual } from './estado.mjs';
 import { antes, depoisDeEditar } from './eventos.mjs';
-import { arquivosPorPartes, casosDeTeste, encaixar, escreverPorPartes, escreverTestesPorPartes, funcoesDe, montarBase, restantes } from './partes.mjs';
+import { arquivosPorPartes, casosDeTeste, encaixar, escreverPorPartes, escreverTestesPorPartes, exportadosNoContrato, funcoesDe, montarBase, restantes } from './partes.mjs';
 import { procurar } from './procurar.mjs';
 import { ehSegredo } from './seguranca.mjs';
 import { acharTask, comandosDoPronto, ehFormatador, ehFormatadorEmMassa, soConfereFormato } from './tarefas.mjs';
@@ -33,6 +33,9 @@ const DESISTIU = /^\W*(FALTA|ESCALAR)\b/;
 const RETORNO_VALIDO = /^\W*(FEITO|FALTA|ESCALAR|ACHADO|NÃO ACHEI|VEREDITO|PENDENTES|OK)\b/i;
 const MAX_RESPOSTA_PARTE = 2048;
 const MAX_RESPOSTA_CONVERSA = 4096;
+// O pensamento conta no limite da resposta: sem folga, a edição sai cortada no meio.
+const MAX_RESPOSTA_PENSANDO = 7168;
+const MAX_CHAMADAS_CORTADAS = 2;
 const LIMIAR_COMPACTAR = 0.78;
 const BYTE_ANSI = new Map(Array.from({ length: 256 }, (_, i) => [new TextDecoder('windows-1252').decode(Uint8Array.of(i)), i]));
 
@@ -856,8 +859,11 @@ function aliviarLote(messages, manterUltimas = 4) {
   return tirados;
 }
 
+// O modelo escreveu a chamada pela metade: o Ollama responde 500, mas o servidor e o modelo estão bons.
+const chamadaCortada = (e) => e?.status === 500 && /invalid tool call arguments/i.test(String(e.message || ''));
+
 function podeTrocarParaFallback(erro) {
-  if (!erro) return false;
+  if (!erro || chamadaCortada(erro)) return false;
   if (erro.name === 'TimeoutError' || erro.name === 'AbortError') return true;
   if (erro.status === 404 || erro.status === 500 || erro.status === 503) return true;
   return /not found|out of memory|cuda|vulkan|vram|timeout|aborted/i.test(String(erro.message || ''));
@@ -948,7 +954,7 @@ async function enviarCabendo(ex, messages, comTools) {
   }
   for (;;) {
     try {
-      return await enviar(ex, messages, { comTools, opcoes: { num_predict: MAX_RESPOSTA_CONVERSA } });
+      return await enviar(ex, messages, { comTools, opcoes: { num_predict: ex.pensar && ex.perfil.escreve ? MAX_RESPOSTA_PENSANDO : MAX_RESPOSTA_CONVERSA } });
     } catch (e) {
       if (!estourouContexto(e) || !aliviar(messages)) throw e;
       ex.ultimoPromptTokens = 0;
@@ -1028,9 +1034,18 @@ async function conversar(ex, pedidoFinal) {
     { role: 'user', content: pedidoFinal },
   ];
   const conversa = { messages, cobrancas: 0, cutucado: false };
+  let cortadas = 0;
   while (ex.passos < ex.limitePassos) {
     ex.passos++;
-    const res = await enviarCabendo(ex, messages, true);
+    let res;
+    try {
+      res = await enviarCabendo(ex, messages, true);
+    } catch (e) {
+      if (!chamadaCortada(e) || ++cortadas > MAX_CHAMADAS_CORTADAS) throw e;
+      ex.log(`[local] chamada de ferramenta cortada; pedindo de novo (${cortadas}/${MAX_CHAMADAS_CORTADAS})`);
+      messages.push({ role: 'user', content: 'Sua última chamada de ferramenta veio cortada e não foi executada. Chame de novo com o JSON completo, uma ferramenta só e um trecho menor.' });
+      continue;
+    }
     const msg = res.message || {};
     const textoLimpo = limparPensamento(msg.content);
     const nativas = Array.isArray(msg.tool_calls) ? msg.tool_calls : [];
@@ -1091,10 +1106,11 @@ async function porPartes(ex) {
   const { cfg, task, dirTrabalho, instrucao, contexto, log } = ex;
   const novos = arquivosPorPartes({ task, dir: dirTrabalho, pedido: instrucao });
   if (!novos.length) return {};
+  const contrato = task.escrita.filter((a) => !a.teste).length === 1 ? exportadosNoContrato(task) : [];
   const feitos = [];
   for (const [i, rel] of novos.entries()) {
     const base = montarBase({ cfg, dir: dirTrabalho, task, instrucao, contexto, prontos: novos.slice(0, i) });
-    const r = await escreverPorPartes({ dir: dirTrabalho, rel, base, pedido: instrucao || task.titulo, perguntar: (...a) => perguntarParte(ex, ...a), gravar: (...a) => gravarParte(ex, ...a), aindaNaoExistem: novos.slice(i + 1), arquivos: task.escrita.map((a) => a.caminho), novos, log });
+    const r = await escreverPorPartes({ dir: dirTrabalho, rel, base, pedido: instrucao || task.titulo, perguntar: (...a) => perguntarParte(ex, ...a), gravar: (...a) => gravarParte(ex, ...a), aindaNaoExistem: novos.slice(i + 1), arquivos: task.escrita.map((a) => a.caminho), novos, contrato, log });
     if (!r.criado) return { resposta: `FALTA: ${rel} — o modelo local não conseguiu nem o esqueleto: ${r.erro}` };
     if (r.faltam.length) {
       const erros = r.faltam.map((x) => `${x.nome}: ${x.erro}`).join('\n');
@@ -1277,7 +1293,7 @@ export async function executarLocal({
     contexto,
     limitePassos,
     timeoutMs: Number(localCfg.timeoutMs) || 180000,
-    pensar: typeof pensar === 'boolean' ? pensar : Boolean(localCfg.pensar),
+    pensar: typeof pensar === 'boolean' ? pensar : Array.isArray(localCfg.pensar) ? localCfg.pensar.includes(papel) || localCfg.pensar.includes(nomeAgente) : Boolean(localCfg.pensar),
     fallback,
     fetchFn,
     log: registrarLog,
@@ -1313,7 +1329,7 @@ export async function executarLocal({
   const encerrado = cfg.ativo ? encerrar(cfg, agenteId, respostaFinal, { local: telemetria(ex) }) : null;
   if (['teste', 'codigo'].includes(perfil.escreve)) {
     const c = conferirTrabalho(ex.ctx, task, perfil.base, ex.ultimoTeste);
-    const desmentido = c.motivo && /^\W*FEITO\b/.test(respostaFinal) ? `FALTA: o relato diz FEITO, mas o kit conferiu: ${c.motivo}\n` : '';
+    const desmentido = c.motivo && /^\W*FEITO\b/m.test(respostaFinal) ? `FALTA: o relato diz FEITO, mas o kit conferiu: ${c.motivo}\n` : '';
     respostaFinal = `${desmentido}${respostaFinal}\n\n${c.texto}`;
   }
   return {

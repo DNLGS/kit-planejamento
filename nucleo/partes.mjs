@@ -416,6 +416,25 @@ export function funcoesPedidas(pedido, { rel = '', arquivos = [], novos = [] } =
   return achadas;
 }
 
+// Nomes que o bloco do CONTRATO exporta. Só vale quando a task tem um arquivo de código: com mais, não dá para saber de quem é cada um.
+export function exportadosNoContrato(task) {
+  const re = /^\s*export\s+(?:default\s+)?(?:declare\s+)?(?:abstract\s+)?(?:async\s+)?(?:function\s*\*?|class|const|let)\s+([A-Za-z_$][\w$]*)/gm;
+  return [...new Set([...String(task?.campos?.CONTRATO || '').matchAll(re)].map((m) => m[1]))];
+}
+
+const MODULO_DE_TESTE = /^(node:test|vitest|@jest\/globals|bun:test)$/;
+
+function exportados(ts, sf) {
+  const nomes = new Set();
+  for (const s of sf.statements) {
+    if (ts.isExportDeclaration(s) && s.exportClause && ts.isNamedExports(s.exportClause)) for (const e of s.exportClause.elements) nomes.add(e.name.text);
+    if (!(s.modifiers || []).some((m) => m.kind === ts.SyntaxKind.ExportKeyword)) continue;
+    if (ts.isVariableStatement(s)) for (const d of s.declarationList.declarations) nomes.add(d.name.getText(sf));
+    else if (s.name) nomes.add(s.name.text);
+  }
+  return nomes;
+}
+
 // Quando o arquivo cresce, colapsa corpos de funções já escritas sem relação com a atual para não estourar o contexto.
 export function arquivoCompacto(ts, rel, texto, alvo, assunto, max = MAX_ARQUIVO_PROMPT) {
   if (texto.length <= max) return texto;
@@ -436,7 +455,7 @@ export function arquivoCompacto(ts, rel, texto, alvo, assunto, max = MAX_ARQUIVO
   return melhor;
 }
 
-export async function escreverPorPartes({ dir, rel, base, pedido, perguntar, gravar, aindaNaoExistem = [], arquivos = [], novos = [], log = () => {} }) {
+export async function escreverPorPartes({ dir, rel, base, pedido, perguntar, gravar, aindaNaoExistem = [], arquivos = [], novos = [], contrato = [], log = () => {} }) {
   const { abs, ts, linguagem, erros, tentar } = escritor({ dir, rel, perguntar, gravar, aindaNaoExistem, log });
   const antes = fs.existsSync(abs) ? lerTexto(abs) : null;
 
@@ -449,6 +468,10 @@ export async function escreverPorPartes({ dir, rel, base, pedido, perguntar, gra
       (codigo) => {
         const sf = abrir(ts(), rel, codigo);
         if (!codigo || sf.parseDiagnostics?.length) return codigo ? problemaDeSintaxe(ts(), sf, codigo, 0) : { erro: 'Resposta vazia.' };
+        if (sf.statements.some((s) => ts().isImportDeclaration(s) && MODULO_DE_TESTE.test(s.moduleSpecifier.text))) return { erro: `Isso é um arquivo de teste. ${rel} é o código que o teste usa: escreva o que o CONTRATO pede.` };
+        const tem = exportados(ts(), sf);
+        const semExport = contrato.filter((n) => !tem.has(n));
+        if (semExport.length) return { erro: `Falta exportar no esqueleto o que o CONTRATO pede: ${semExport.join(', ')}.` };
         if (esperadas.length >= 2) {
           const presentes = new Set(funcoes(ts(), sf).map((x) => x.nome));
           const faltando = esperadas.filter((n) => !presentes.has(n));

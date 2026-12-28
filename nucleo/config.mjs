@@ -29,6 +29,7 @@ export const PADRAO = {
     contexto: 16384,
     maxPassos: 18,
     timeoutMs: 180000,
+    // true, false ou a lista de papéis que pensam antes de agir (ex.: ['programar']). Escrita por partes e respostas em JSON nunca pensam.
     pensar: false,
     // Tempo que o Ollama segura o modelo na memória depois da última resposta. Curto demais recarrega a cada delegação (minutos num modelo grande).
     manterCarregado: '30m',

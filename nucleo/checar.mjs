@@ -238,11 +238,38 @@ const deTs = (ts, sf, sintaxe) => (d) => ({
   sintaxe,
 });
 
+// Import relativo sem extensão, "./x.js" que é x.ts e "./x.svg?raw" são normais com bundler: só acusa o que não existe de jeito nenhum.
+const EXTENSOES = ['.js', '.mjs', '.cjs', '.jsx', '.ts', '.mts', '.cts', '.tsx', '.json', '.vue', '.svelte'];
+function existeModulo(abs, nome) {
+  const alvo = path.resolve(path.dirname(abs), nome.replace(/[?#].*$/, ''));
+  const semJs = alvo.replace(/\.[mc]?jsx?$/i, '');
+  return fs.existsSync(alvo) || [alvo, semJs, path.join(alvo, 'index')].some((base) => EXTENSOES.some((e) => fs.existsSync(base + e)));
+}
+
+// JS não tem tipos para conferir, mas modelo pequeno põe "import type" e importa arquivo que inventou: só apareceria ao rodar.
+function checarJs(ts, raiz, abs, sf) {
+  const host = {
+    getSourceFile: (f) => (chave(f) === chave(abs) ? sf : undefined),
+    getDefaultLibFileName: () => 'lib.d.ts', writeFile() {}, getCurrentDirectory: () => path.dirname(abs), getCanonicalFileName: (f) => f,
+    useCaseSensitiveFileNames: () => true, getNewLine: () => '\n', fileExists: (f) => chave(f) === chave(abs), readFile: () => undefined,
+  };
+  const p = ts.createProgram({ rootNames: [abs], options: { allowJs: true, noLib: true, noResolve: true, types: [] }, host });
+  // 8002 a 8017: sintaxe que só existe em TypeScript.
+  const soTs = p.getSyntacticDiagnostics(sf).filter((d) => d.code >= 8002 && d.code <= 8017).map(deTs(ts, sf, true))
+    .map((e) => ({ ...e, texto: `${e.texto.replace(/\.?$/, '.')} Este arquivo é JavaScript: não use sintaxe de TypeScript.` }));
+  // Teste nasce antes do código: o arquivo que ele importa ainda pode não existir.
+  if (ehTeste(relativo(raiz, abs) ?? abs)) return soTs;
+  const inventados = sf.statements.filter((s) => (ts.isImportDeclaration(s) || ts.isExportDeclaration(s)) && s.moduleSpecifier)
+    .filter((s) => /^\.{1,2}\//.test(s.moduleSpecifier.text) && !existeModulo(abs, s.moduleSpecifier.text))
+    .map((s) => ({ linha: sf.getLineAndCharacterOfPosition(s.getStart(sf)).line + 1, codigo: 2307, texto: `Cannot find module '${s.moduleSpecifier.text}'. Esse arquivo não existe no projeto: tire o import ou escreva aqui o que falta.`, sintaxe: false }));
+  return [...soTs, ...inventados];
+}
+
 function checarTs(ts, raiz, abs) {
   const texto = lerTexto(abs);
   const solto = ts.createSourceFile(abs, texto, ts.ScriptTarget.Latest, true);
   if (solto.parseDiagnostics?.length) return solto.parseDiagnostics.map(deTs(ts, solto, true));
-  if (!TS.test(abs)) return [];
+  if (!TS.test(abs)) return checarJs(ts, raiz, abs, solto);
   const proj = projetoTs(ts, raiz, abs);
   if (!proj) return [];
   // Arquivo recém-criado sem erro de import precisa entrar no LanguageService para os próximos arquivos acharem seus exports.

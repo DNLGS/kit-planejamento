@@ -120,6 +120,8 @@ Modelo pequeno erra mais com pedido grande e não percebe o próprio erro. Por i
 - **Barra nome inventado também em arquivo de teste** (TypeScript): pacote, exportação e método de biblioteca que não existem. O que ainda falta criar no próprio projeto continua permitido, porque o teste nasce antes.
 - **Mostra a declaração real no erro**: a assinatura do método parecido e os campos do tipo pedido, em vez de só "não existe".
 - **Segura o modelo na memória por 30 minutos** entre uma delegação e outra (`"manterCarregado": "30m"`; o padrão do Ollama é 5). Para liberar a memória antes: `ollama stop <modelo>`.
+- **Recusa esqueleto que nasce errado**: arquivo de teste no lugar do código, falta do que o CONTRATO exporta (task com um arquivo de código só) e, em JavaScript, sintaxe de TypeScript ou import relativo de arquivo que não existe (precisa de TypeScript no projeto).
+- **Pensa só quem você quiser**: `"pensar"` aceita `true`, `false` ou a lista de papéis, ex.: `["programar"]`. Quem escreve pensando ganha mais espaço de resposta. Chamada de ferramenta que chega cortada é pedida de novo ao mesmo modelo.
 - **Confere a cada gravação**: sintaxe de JS, JSON, Python (se `python` instalado) e Go (se `gofmt` instalado), e tipos em TypeScript. Import que falta, extensão `.js` faltando (ESM/NodeNext) e `import type` (`verbatimModuleSyntax`) o próprio kit acerta, sem gastar tentativa do modelo. Outras linguagens não são conferidas, e o retorno diz isso.
 - **Aplica edição pronta sem modelo**: `TROCAR: <arquivo>` no pedido, com blocos `<<<<<<<`, `=======`, `>>>>>>>` em linhas inteiras.
 - **Não confia no relato**: o retorno termina com `CONFERIDO PELO KIT` (arquivos alterados, compilação e o teste da task). "FEITO" desmentido vira `FALTA`.
