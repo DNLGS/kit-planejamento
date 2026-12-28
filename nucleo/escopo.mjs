@@ -354,6 +354,7 @@ function ehBuscaEscopadaSegura(ctx, perfil, cmd) {
   const raizBase = ctx.dir || ctx.worktree || ctx.cfg.raiz;
   for (const alvo of alvos) {
     if (!alvo || alvo.startsWith('-') || /[*?,`$]/.test(alvo) || /^\.\.(?:[\\/]|$)|[\\/]\.\.(?:[\\/]|$)/.test(alvo)) return false;
+    if (/^[a-zA-Z]:[\\/]/.test(alvo) && process.platform !== 'win32') return false;
     const abs = path.resolve(raizBase, alvo);
     try { if (fs.existsSync(abs) && fs.statSync(abs).isDirectory()) return false; } catch { return false; }
     if (ler({ ...ctx, acao: 'buscar', caminho: alvo }, perfil) !== null) return false;
