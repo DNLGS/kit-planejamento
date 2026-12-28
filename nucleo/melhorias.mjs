@@ -142,19 +142,27 @@ export function disjuntor(cfg, { taskId = null, estado = null } = {}) {
   const totalAtritos = atritos.reduce((s, g) => s + g.vezes, 0);
   if (lim.atritos > 0 && totalAtritos >= lim.atritos) motivos.push(`${totalAtritos} atritos abertos do kit (${atritos.length} tipos)`);
 
+  const temProblemasKit = motivos.length > 0;
+  const estourosReprocessos = [];
   if (lim.reprocessos > 0) {
     const repMapa = (estado || lerEstado(cfg.principal)).reprocessos || {};
     if (taskId) {
       const n = repMapa[taskId] || 0;
-      if (n >= lim.reprocessos) motivos.push(`${taskId} com ${n} reprocessos`);
+      if (n >= lim.reprocessos) {
+        estourosReprocessos.push({ id: taskId, n });
+        motivos.push(`${taskId} com ${n} reprocessos`);
+      }
     } else {
       const estouros = Object.entries(repMapa).filter(([, n]) => n >= lim.reprocessos);
-      if (estouros.length) motivos.push(estouros.map(([id, n]) => `${id} com ${n} reprocessos`).join(', '));
+      if (estouros.length) {
+        for (const [id, n] of estouros) estourosReprocessos.push({ id, n });
+        motivos.push(estouros.map(([id, n]) => `${id} com ${n} reprocessos`).join(', '));
+      }
     }
   }
   if (!motivos.length) return null;
-  const texto = `DISJUNTOR DO KIT ATIVO (${motivos.join('; ')}). Tente 1x "autocorrigir" no CLI do kit: a correção para numa branch e o usuário aprova (ou abra o repositório do kit e rode /kit-melhorias para corrigir e resolver os itens${taskId ? `, ou zere reprocessos com "rodadas ${taskId} --zerar"` : ''}). Correção esperando aprovação ou disjuntor ainda ativo: pare e avise o usuário.`;
-  return { motivos, texto };
+  const texto = `DISJUNTOR DO KIT ATIVO (${motivos.join('; ')}). Tente 1x "autocorrigir" no CLI do kit (ou abra o repositório do kit e rode /kit-melhorias para corrigir e resolver os itens${taskId ? `, ou zere reprocessos com "rodadas ${taskId} --zerar"` : ''}). Se continuar ativo ou esperar aprovação: pare e avise o usuário.`;
+  return { motivos, texto, temProblemasKit, estourosReprocessos };
 }
 
 // Tira da caixa o que já foi tratado e lembra a data, para avisar se voltar. normal = trava que funcionou: pode voltar sem aviso, e não conta no disjuntor.

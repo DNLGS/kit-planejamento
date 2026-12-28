@@ -106,8 +106,9 @@ O kit anota sozinho, sem gastar tokens, o que deu errado nele em qualquer projet
 - Cada registro traz a versão do kit e quando ela foi instalada. Problema dado como corrigido que acontece de novo aparece como VOLTOU, aqui e no `/kit-andamento`.
 - O tempo e as reprovações de cada agente ficam em `~/.kit-agentes/custo.jsonl`.
 - **Disjuntor**: para o trabalho com 2 erros internos, 15 atritos abertos (sugestão, agente sem veredito, defeito que voltou), 8 reprocessos na mesma task ou o mesmo bloqueio 8 vezes em 2 horas. Trava que só fez o trabalho dela não soma, e a marcada com `--normal` não conta nem repetida. Limites em `"disjuntor"` no `.kit/config.json`.
-- **Autocorreção**: é a tentativa de resolver quando o disjuntor dispara. No `/kit-rodar`, ou com `cli.mjs autocorrigir`, uma sessão de IA tenta corrigir o kit numa cópia temporária do repositório dele e roda os testes.
-  - A correção para na branch `kit/autocorrecao-...`: não entra na sua branch nem é instalada sem você. O kit lista os arquivos mudados, avisa se algum é trava ou teste e dá os comandos para ver, aprovar ou descartar. Enquanto houver uma esperando, ele não abre outra.
+- **Autocorreção**: é a tentativa de resolver quando o disjuntor dispara. No `/kit-rodar`, ou com `cli.mjs autocorrigir`, uma sessão de IA tenta corrigir o kit numa cópia temporária do repositório dele e roda `npm test`.
+  - Com `"autoAplicar": "tudo"` (padrão), passando em todos os testes, o próprio kit faz `merge --ff-only`, reinstala, sincroniza o projeto, resolve os itens corrigidos, libera o disjuntor e **retoma a fila automaticamente**.
+  - Para exigir aprovação quando mexer em travas/testes: `"autocorrigir": { "autoAplicar": "seguro" }`. Para sempre parar na branch `kit/autocorrecao-...` esperando aprovação: `"autocorrigir": { "autoAplicar": "nunca" }`.
   - Para desligar no `/kit-rodar`: `"autocorrigir": { "ativo": false }` no `.kit/config.json` do projeto ou em `~/.kit-agentes/padrao.json` (todos).
 - `/kit-melhorias`, no repositório do kit, junta os casos repetidos, separa defeito de trava que funcionou e propõe a correção.
 

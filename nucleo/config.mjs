@@ -64,8 +64,9 @@ export const PADRAO = {
   // Interrompe a execução quando o kit acumula erros, bloqueios repetidos, atritos ou reprocessos: pede para corrigir o kit antes de continuar.
   // Bloqueio só entra em atritos se já foi dado como corrigido e voltou; bloqueiosRepetidos vale para o mesmo motivo nas últimas 2 horas.
   disjuntor: { ativo: true, erros: 2, bloqueiosRepetidos: 8, atritos: 15, reprocessos: 8 },
-  // Quando o disjuntor dispara, tenta corrigir o próprio kit numa branch do repositório fonte (se git limpo e npm test verde) e espera a aprovação do usuário.
-  autocorrigir: { ativo: true, maxTentativas: 1 },
+  // Quando o disjuntor dispara, tenta corrigir o próprio kit numa branch do repositório fonte (se git limpo e npm test verde).
+  // autoAplicar: 'tudo' (faz merge, instala, resolve melhorias e retoma a fila) | 'seguro' (só se não mexer em travas/testes) | 'nunca' (para na branch esperando aprovação).
+  autocorrigir: { ativo: true, maxTentativas: 1, autoAplicar: 'tudo' },
   // Segredos: bloqueados para o orquestrador no Claude e Antigravity; no OpenCode ficam a critério do usuário. Subagente nunca lê segredo.
   segredos: { claude: true, opencode: false, antigravity: true },
   // vault vazio = o único que o Obsidian conhece nesta máquina. fallbackLocal: true usa ~/.kit-agentes/conhecimento sem exigir Obsidian.

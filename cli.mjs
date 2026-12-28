@@ -35,7 +35,7 @@ import { acharTask, impeditivos, listarTasks, prontas, validar } from './nucleo/
 import { rodarSuite } from './nucleo/testes.mjs';
 
 const [cmd = 'ajuda', ...resto] = process.argv.slice(2);
-const COM_VALOR = new Set(['--forcar', '--ia', '--modelo', '--modelos', '--limite', '--minutos', '--minutos-total', '--custo-max', '--fonte', '--projeto', '--task', '--pasta', '--ler', '--fallback', '--max-passos', '--porta', '--tentativas', '--rodadas', '--casos', '--opcoes', '--salvar', '--contexto', '--chave-env']);
+const COM_VALOR = new Set(['--forcar', '--ia', '--modelo', '--modelos', '--limite', '--minutos', '--minutos-total', '--custo-max', '--fonte', '--projeto', '--auto-aplicar', '--task', '--pasta', '--ler', '--fallback', '--max-passos', '--porta', '--tentativas', '--rodadas', '--casos', '--opcoes', '--salvar', '--contexto', '--chave-env']);
 const OPCOES = {
   concluir: ['--forcar'],
   desfazer: ['--sem-git', '--simular'],
@@ -46,7 +46,7 @@ const OPCOES = {
   melhorias: ['--normal'],
   custo: ['--todos'],
   rodar: ['--ia', '--modelo', '--limite', '--minutos', '--minutos-total', '--custo-max', '--sem-commits', '--simular', '--sem-autocorrigir'],
-  autocorrigir: ['--ia', '--modelo', '--projeto', '--fonte'],
+  autocorrigir: ['--ia', '--modelo', '--projeto', '--fonte', '--auto-aplicar'],
   local: ['--task', '--pasta', '--ler', '--modelo', '--modelos', '--fallback', '--pensar', '--sem-pensar', '--sem-fallback', '--com-fallback', '--tentativas', '--max-passos', '--no-projeto', '--rodadas', '--casos', '--opcoes', '--salvar', '--listar', '--contexto'],
   painel: ['--porta', '--abrir'],
   configurar: ['--maquina', '--chave-env', '--contexto', '--sem-partes', '--com-partes'],
@@ -358,6 +358,8 @@ const COMANDOS = {
   autocorrigir() {
     const iaArg = valorDe('ia');
     if (iaArg && !IAS[iaArg]) throw new Error(`--ia aceita: ${Object.keys(IAS).join(', ')}`);
+    const autoArg = valorDe('auto-aplicar');
+    if (autoArg && !['tudo', 'seguro', 'nunca'].includes(autoArg)) throw new Error('--auto-aplicar aceita: tudo, seguro ou nunca');
     const ia = detectarIa(iaArg);
     verificarIa(ia);
     const c = lerConfig(process.cwd());
@@ -368,6 +370,7 @@ const COMANDOS = {
       cli: comandoCli(),
       fonte: valorDe('fonte'),
       projeto: valorDe('projeto'),
+      ...(autoArg ? { autoAplicar: autoArg } : {}),
       executarSessao: (o) => executarSessaoCli({ ...o, minutos: c.limites.minutosPorSessao }),
       log: (m) => dizer(m),
     });
@@ -778,7 +781,7 @@ const AJUDA_CMD = {
   melhorias: 'uso: melhorias [anotar "<texto>" | resolver <código,código|todas> [--normal]]',
   custo: 'uso: custo [T-012] [--todos]',
   rodar: 'uso: rodar [alvo | pausar | retomar] [--ia antigravity|claude|opencode] [--modelo <m>] [--limite N] [--minutos N] [--minutos-total N] [--custo-max USD] [--sem-commits] [--simular] [--sem-autocorrigir]',
-  autocorrigir: 'uso: autocorrigir [--ia antigravity|claude|opencode] [--modelo <m>] [--projeto <nome>] [--fonte <dir>]',
+  autocorrigir: 'uso: autocorrigir [--ia antigravity|claude|opencode] [--modelo <m>] [--projeto <nome>] [--fonte <dir>] [--auto-aplicar tudo|seguro|nunca]',
   local: 'uso: local status | local ligar | local regras | local guia [arquivo|linguagem] | local modelo <m> [--fallback <m2>] [--no-projeto] | local benchmark [--listar] [--modelos m1,m2] [--rodadas N] [--casos id1,id2] [--tentativas N] [--com-fallback] [--pensar|--sem-pensar] [--opcoes \'{...}\'] [--salvar arq.json] | local <agente> [--task T-012] [--pasta <dir>] [--ler "<arqs>"] [--modelo <m>] [--pensar|--sem-pensar] [--tentativas N] [--sem-fallback] "<instrução>"',
   painel: 'uso: painel [--porta 4789] [--abrir]',
   modelos: 'uso: modelos [filtro]',
