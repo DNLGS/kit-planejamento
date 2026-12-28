@@ -333,7 +333,28 @@ test('teste reprovado: com pensar ligado, corrige a função sem prefill e com t
   assert.equal(r.pedidos[4].think, true);
   assert.equal(r.pedidos[4].options.temperature, 0.6);
   assert.equal(r.pedidos[4].options.top_k, 20);
-  assert.equal(r.pedidos[4].options.num_predict, 7168);
+  assert.equal(r.pedidos[4].options.num_predict, 3072);
   assert.match(r.resposta, /CORREÇÃO PELO TESTE: 1 falha\(s\) → passou/);
   assert.match(codigo(p), /return v\.trim\(\);/);
+});
+
+test('teste reprovado: corrigirPeloTeste enxerga e corrige constructor de classe que falhou no teste', op, async (t) => {
+  const testeCache = "import assert from 'node:assert/strict';\nimport test from 'node:test';\nimport { Cache } from '../src/cfop.mjs';\n\ntest('valida limite inteiro positivo', () => {\n  assert.throws(() => new Cache(1.5));\n  assert.equal(new Cache(2).limiteAtual(), 2);\n});\n";
+  const taskClasse = PRONTO.replace('export function validarCfop(cfop, ufOrig, ufDest) // string', 'export class Cache {}');
+  const p = projeto({
+    config: { local: { ativo: true, modelo: 'm', fallback: '' } },
+    arquivos: { ...arquivosDoTs(ts), 'tests/cfop.test.mjs': testeCache, 'docs/planos/cfop.md': `# Plano\n\n## Sprint 1\n\n${taskClasse}` },
+  });
+  t.after(p.fim);
+  const r = await rodar(p, [
+    // Esqueleto nasce com constructor incompleto (não rejeita float 1.5)
+    dizer('```js\nexport class Cache {\n  constructor(limite) {\n    if (limite < 1) throw new Error("invalido");\n    this.limite = limite;\n  }\n\n  limiteAtual() {}\n}\n```'),
+    dizer('    return this.limite;\n  }'),
+    // escolher() recebe Cache.constructor na lista de candidatas
+    dizer({ porque: 'constructor aceitou 1.5', funcao: 'src/cfop.mjs Cache.constructor' }),
+    dizer('```js\n  constructor(limite) {\n    if (!Number.isInteger(limite) || limite < 1) throw new Error("invalido");\n    this.limite = limite;\n  }\n```'),
+  ]);
+  assert.ok(r.pedidos[2].format.properties.funcao.enum.includes('src/cfop.mjs Cache.constructor'));
+  assert.match(r.resposta, /CORREÇÃO PELO TESTE: 1 falha\(s\) → passou.*Cache\.constructor/);
+  assert.match(codigo(p), /Number\.isInteger\(limite\)/);
 });

@@ -28,13 +28,18 @@ const SISTEMA = [
 const abrir = (ts, nome, texto) => ts.createSourceFile(path.basename(nome), texto, ts.ScriptTarget.Latest, true);
 
 // Funções do arquivo e métodos de classe com corpo. "alvo" é o trecho a trocar inteiro; função dentro de função não conta.
-function funcoes(ts, sf) {
+// comConstrutor=true inclui constructor(...) para edição pontual (editar_funcao) e correção pelo teste;
+// fora daí (esvaziar o esqueleto no porPartes), o construtor fica intacto para não sumirem os campos da classe.
+function funcoes(ts, sf, { comConstrutor = false } = {}) {
   const r = [];
   const por = (no, nome, dono, alvo = no) => { if (no.body && ts.isBlock(no.body)) r.push({ no, nome, dono, alvo }); };
   for (const s of sf.statements) {
     if (ts.isFunctionDeclaration(s)) por(s, s.name?.text || 'default', '');
     else if (ts.isClassDeclaration(s)) {
-      for (const m of s.members) if (ts.isMethodDeclaration(m)) por(m, m.name.getText(sf), s.name?.text || '');
+      for (const m of s.members) {
+        if (ts.isMethodDeclaration(m)) por(m, m.name.getText(sf), s.name?.text || '');
+        else if (comConstrutor && ts.isConstructorDeclaration(m)) por(m, 'constructor', s.name?.text || '');
+      }
     } else if (ts.isVariableStatement(s) && s.declarationList.declarations.length === 1) {
       const d = s.declarationList.declarations[0];
       if (d.initializer && ts.isIdentifier(d.name) && (ts.isArrowFunction(d.initializer) || ts.isFunctionExpression(d.initializer))) por(d.initializer, d.name.text, '', s);
@@ -71,7 +76,7 @@ const trocarTrecho = (texto, ini, fim, novo) => texto.slice(0, ini) + novo + tex
 // O kit esvazia os corpos: pedir ao modelo não basta, ele adianta o código e erra tudo de uma vez.
 export function esvaziar(ts, nome, texto, so = null) {
   const sf = abrir(ts, nome, texto);
-  const lista = funcoes(ts, sf).filter((f) => !so || (f.nome === so.nome && f.dono === so.dono));
+  const lista = funcoes(ts, sf, { comConstrutor: Boolean(so) }).filter((f) => !so || (f.nome === so.nome && f.dono === so.dono));
   let novo = texto;
   for (const { no, alvo } of [...lista].reverse()) {
     const r = recuo(texto, alvo.getStart(sf));
@@ -85,7 +90,7 @@ export function esvaziar(ts, nome, texto, so = null) {
 export function funcoesDe(ts, nome, texto) {
   const sf = abrir(ts, nome, texto);
   const linha = (pos) => sf.getLineAndCharacterOfPosition(pos).line + 1;
-  return funcoes(ts, sf).map((f) => ({ nome: f.nome, dono: f.dono, texto: f.alvo.getText(sf), linha: linha(f.alvo.getStart(sf)), fim: linha(f.alvo.end), margem: recuo(texto, f.alvo.getStart(sf)), assinatura: texto.slice(f.alvo.getStart(sf), f.no.body.pos).trim() }));
+  return funcoes(ts, sf, { comConstrutor: true }).map((f) => ({ nome: f.nome, dono: f.dono, texto: f.alvo.getText(sf), linha: linha(f.alvo.getStart(sf)), fim: linha(f.alvo.end), margem: recuo(texto, f.alvo.getStart(sf)), assinatura: texto.slice(f.alvo.getStart(sf), f.no.body.pos).trim() }));
 }
 
 const interna = (ts, f) => (f.alvo.modifiers || []).some((m) => m.kind === ts.SyntaxKind.PrivateKeyword) || /^#/.test(f.nome)
@@ -168,7 +173,7 @@ export function encaixar(ts, nome, texto, { nome: alvo, dono }, resposta) {
       problema ||= problemaDeSintaxe(ts, sf, corpo, tentativa === corpo ? 0 : 1);
       continue;
     }
-    const f = funcoes(ts, sf).find((x) => x.nome === alvo);
+    const f = funcoes(ts, sf, { comConstrutor: alvo === 'constructor' }).find((x) => x.nome === alvo);
     if (f) { achada = { f, sf, texto: tentativa }; break; }
     problema = { erro: `não veio ${alvo} com corpo entre chaves` };
   }
@@ -176,7 +181,7 @@ export function encaixar(ts, nome, texto, { nome: alvo, dono }, resposta) {
   if (achada.f.no.body.getText(achada.sf).includes(MARCA)) return { erro: `Resposta recusada: ${alvo} veio sem o código.` };
 
   const sf = abrir(ts, nome, texto);
-  const velha = funcoes(ts, sf).find((x) => x.nome === alvo && x.dono === dono);
+  const velha = funcoes(ts, sf, { comConstrutor: alvo === 'constructor' }).find((x) => x.nome === alvo && x.dono === dono);
   if (!velha) return { erro: `${alvo} não está mais no arquivo` };
   const { f } = achada;
   const trazidas = marcas(f, achada.sf);
@@ -330,7 +335,7 @@ export function escritor({ dir, rel, perguntar, gravar, aindaNaoExistem = [], se
     const bruto = lerTexto(abs);
     const linhas = bruto.split(/\r?\n/);
     for (const e of lista) if (linhas[e.linha - 1] !== undefined) linhas[e.linha - 1] += ` // ← ERRO: ${e.texto}`;
-    const f = alvo && funcoes(ts(), abrir(ts(), rel, bruto)).find((x) => x.nome === alvo.nome && x.dono === alvo.dono);
+    const f = alvo && funcoes(ts(), abrir(ts(), rel, bruto), { comConstrutor: alvo.nome === 'constructor' }).find((x) => x.nome === alvo.nome && x.dono === alvo.dono);
     if (!f) return linhas.join('\n').trim();
     const linhaDe = (pos) => bruto.slice(0, pos).split('\n').length;
     const ini = linhaDe(f.alvo.getStart());

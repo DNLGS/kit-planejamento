@@ -35,6 +35,8 @@ const MAX_COBRANCAS = 2;
 const DESISTIU = /^\W*(FALTA|ESCALAR)\b/;
 const RETORNO_VALIDO = /^\W*(FEITO|FALTA|ESCALAR|ACHADO|NÃO ACHEI|VEREDITO|PENDENTES|OK)\b/i;
 const MAX_RESPOSTA_PARTE = 2048;
+// Correção de função única com <think>: teto mais curto evita loops longos de overthinking no qwen3.5.
+const MAX_RESPOSTA_CORRIGIR_PENSANDO = 3072;
 const MAX_RESPOSTA_CONVERSA = 4096;
 // O pensamento conta no limite da resposta: sem folga, a edição sai cortada no meio.
 const MAX_RESPOSTA_PENSANDO = 7168;
@@ -1223,7 +1225,7 @@ async function perguntarParte(ex, messages, { temperatura = 0.1, formato, pensar
   ex.passosDasPartes++;
   const pensando = Boolean(pensar && ex.pensar && !formato && messages.at(-1)?.role !== 'assistant');
   const opcoes = pensando
-    ? { num_predict: MAX_RESPOSTA_PENSANDO }
+    ? { num_predict: MAX_RESPOSTA_CORRIGIR_PENSANDO }
     : { temperature: temperatura, num_predict: MAX_RESPOSTA_PARTE };
   // Sem stop em "\n```": quando o modelo ignora prefill e manda "Aqui está:\n```ts", esse stop corta antes do código.
   const res = await enviar(ex, messages, { formato, opcoes });

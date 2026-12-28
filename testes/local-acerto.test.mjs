@@ -492,7 +492,7 @@ test('editar_funcao: troca função/método inteiro pelo nome sem copiar antigo 
     chamar(['editar_funcao', { caminho: 'src/cfop.service.ts', funcao: 'ver', classe: 'CfopService', codigo: 'async ver(id: string): Promise<string> {\n  return this.banco.ler(id);\n}' }]),
     dizer('FEITO: ajustado ver'),
   ], { instrucao: 'Ajuste ver em cfop.service.ts' });
-  assert.match(ultima(r.chamadas[1]), /Funções existentes: CfopService\.ver/);
+  assert.match(ultima(r.chamadas[1]), /Funções existentes: .*CfopService\.ver/);
   assert.match(ultima(r.chamadas[2]), /^OK: src\/cfop\.service\.ts \(CfopService\.ver\) atualizado\./);
   const final = fs.readFileSync(path.join(p.raiz, 'src/cfop.service.ts'), 'utf8');
   assert.ok(final.includes('\r\n'), 'preserva CRLF');
