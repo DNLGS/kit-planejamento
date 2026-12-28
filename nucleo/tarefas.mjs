@@ -179,6 +179,10 @@ export const ehFormatadorEmMassa = (cmd, cfg) => {
   return /^(npm|pnpm|yarn|bun)\s+(run\s+)?format(?::[\w-]+)?$/i.test(c) || /\b(prettier|biome)\b.*\s\.(\s|$)/i.test(c);
 };
 
+// Formatador, mesmo citando arquivo de teste, não é teste. Só a versão que confere, sem gravar, o kit roda sozinho.
+export const ehFormatador = (cmd) => /(^|\s)(prettier|dprint|biome\s+format|dotnet\s+format|ruff\s+format|black|gofmt|rustfmt)(\s|$)/i.test(String(cmd || ''));
+export const soConfereFormato = (cmd) => ehFormatador(cmd) && /\s(--check|-c|--list-different|-l|--verify-no-changes)(\s|$)|\bdprint\s+check\b/.test(cmd) && !/\s(--write|-w)(\s|$)/.test(cmd);
+
 // Confere sem IA se a task está pronta para executar. Devolve a lista de problemas; os que começam com "aviso:" não impedem.
 export function validar(cfg, t) {
   const p = [];

@@ -122,6 +122,41 @@ test('teste reprovado: falha de ambiente não vira pedido de correção', op, as
   assert.match(r.resposta, /não tentei, a falha é do ambiente/);
 });
 
+// Prettier de mentira: reprova o arquivo que tiver "feio"; arquivo ausente é erro de verdade (saída 2).
+const PRETTIER = "const fs = require('node:fs');\nconst alvos = process.argv.slice(3);\nif (alvos.some((f) => !fs.existsSync(f))) { console.error('[error] sem arquivo'); process.exit(2); }\nconst ruins = alvos.filter((f) => fs.readFileSync(f, 'utf8').includes('feio'));\nfor (const f of ruins) console.error('[warn] ' + f);\nprocess.exit(ruins.length ? 1 : 0);\n";
+const comPrettier = (arquivos) => {
+  const pronto = PRONTO.replace('· `npm test`', `· \`npx prettier --check ${arquivos}\` · \`npm test\``);
+  const p = projeto({ config: { local: { ativo: true, modelo: 'm', fallback: '' } }, arquivos: { ...arquivosDoTs(ts), 'package.json': '{"name":"loja"}', 'tests/cfop.test.mjs': TESTE, 'node_modules/prettier/bin.cjs': PRETTIER, 'node_modules/.bin/prettier.cmd': '@node node_modules/prettier/bin.cjs %*\r\n', 'node_modules/.bin/prettier': '#!/bin/sh\nexec node node_modules/prettier/bin.cjs "$@"\n', 'docs/planos/cfop.md': `# Plano CFOP\n\n## Sprint 1\n\n${pronto}` } });
+  fs.chmodSync(path.join(p.raiz, 'node_modules/.bin/prettier'), 0o755);
+  return p;
+};
+
+test('formatação reprovada no PRONTO volta como FORMATAR, sem correção pelo modelo nem FALTA', op, async (t) => {
+  const p = comPrettier('src/cfop.mjs tests/cfop.test.mjs');
+  t.after(p.fim);
+  const r = await rodar(p, [ESQUELETO, dizer("  const feio = v.trim();\n  return feio;\n}"), dizer('  return 2027;\n}')]);
+  assert.equal(r.pedidos.length, 3);
+  assert.match(r.resposta, /^FEITO: escrito por partes/);
+  assert.match(r.resposta, /`node --test tests\/cfop\.test\.mjs`: passou/);
+  assert.match(r.resposta, /\nFORMATAR: src\/cfop\.mjs$/m);
+  assert.doesNotMatch(r.resposta, /CORREÇÃO PELO TESTE/);
+});
+
+test('formatador que nem rodou mostra o erro em vez de pedir FORMATAR; o que passou não vira ruído', op, async (t) => {
+  const quebrado = comPrettier('src/cfop.mjs src/sumiu.mjs');
+  t.after(quebrado.fim);
+  const respostas = [ESQUELETO, dizer('  return v.trim();\n}'), dizer('  return 2027;\n}')];
+  const r = await rodar(quebrado, respostas);
+  assert.match(r.resposta, /prettier --check[^\n]*: não conferiu a formatação\n[\s\S]*sem arquivo/);
+  assert.doesNotMatch(r.resposta, /FORMATAR:/);
+
+  const certo = comPrettier('src/cfop.mjs');
+  t.after(certo.fim);
+  const ok = await rodar(certo, respostas);
+  assert.match(ok.resposta, /^FEITO:/);
+  assert.match(ok.resposta, /prettier --check src\/cfop\.mjs`: passou/);
+});
+
 test('teste reprovado: lê a contagem de cada ferramenta e corta a pilha das bibliotecas', () => {
   assert.equal(quantasFalhas(' Test Files  1 failed (1)\n      Tests  2 failed | 20 passed (22)\n'), 2);
   assert.equal(quantasFalhas('Tests:       3 failed, 20 passed, 23 total'), 3);

@@ -20,7 +20,7 @@ import { antes, depoisDeEditar } from './eventos.mjs';
 import { arquivosPorPartes, casosDeTeste, encaixar, escreverPorPartes, escreverTestesPorPartes, funcoesDe, montarBase, restantes } from './partes.mjs';
 import { procurar } from './procurar.mjs';
 import { ehSegredo } from './seguranca.mjs';
-import { acharTask, comandosDoPronto, ehFormatadorEmMassa } from './tarefas.mjs';
+import { acharTask, comandosDoPronto, ehFormatador, ehFormatadorEmMassa, soConfereFormato } from './tarefas.mjs';
 
 const TEXTOS = path.join(import.meta.dirname, '..', 'textos');
 const IGNORAR = new Set(['.git', 'node_modules', '.worktrees', 'dist', 'build', '.next', 'coverage']);
@@ -443,7 +443,7 @@ function aplicarProntas(ctx, prontas) {
 // Teste só desta task, tirado do PRONTO: a suíte inteira é do verificador.
 function comandosDeTeste({ cfg }, task) {
   const suite = [cfg.comandos.test, cfg.comandos.testReport].map((c) => c?.trim());
-  return comandosDoPronto(task).livres.filter((c) => !suite.includes(c) && !ehFormatadorEmMassa(c, cfg) && /test|jest|spec/i.test(c)).slice(0, 2);
+  return comandosDoPronto(task).livres.filter((c) => !suite.includes(c) && !ehFormatador(c) && !ehFormatadorEmMassa(c, cfg) && /test|jest|spec/i.test(c)).slice(0, 2);
 }
 
 function rodarTestes(ctx, task) {
@@ -452,6 +452,23 @@ function rodarTestes(ctx, task) {
     return { comando, saida, passou: saida.startsWith('exit=0\n') };
   });
   return { feitos, passou: feitos.every((f) => f.passou), saida: feitos.filter((f) => !f.passou).map((f) => f.saida).join('\n') };
+}
+
+// Formatação reprovada é do orquestrador (FORMATAR), não defeito do código: não entra na correção pelo teste.
+function conferirFormato(ctx, task, arquivos) {
+  const linhas = [];
+  const formatar = new Set();
+  for (const comando of comandosDoPronto(task).livres.filter((c) => soConfereFormato(c) && !ehFormatadorEmMassa(c, ctx.cfg))) {
+    const saida = barras(executarFerramenta(ctx, 'executar_comando', { comando }));
+    const ruins = arquivos.filter((a) => saida.split(/[\s'"]+/).includes(a));
+    if (saida.startsWith('exit=0\n')) linhas.push(`- \`${comando}\`: passou`);
+    else if (saida.startsWith('exit=1\n') && ruins.length) {
+      linhas.push(`- \`${comando}\`: só a formatação reprovou`);
+      for (const a of ruins) formatar.add(a);
+    } else linhas.push(`- \`${comando}\`: não conferiu a formatação\n${saida.slice(-600)}`);
+  }
+  if (formatar.size) linhas.push(`FORMATAR: ${[...formatar].join(' · ')}`);
+  return linhas;
 }
 
 function conferirTrabalho(ctx, task, base, testePronto = null) {
@@ -473,6 +490,7 @@ function conferirTrabalho(ctx, task, base, testePronto = null) {
       if (!passou && base !== 'testador') motivo = `\`${comando}\` falhou`;
     }
     if (!feitos.length) linhas.push('- testes: PRONTO não tem comando de teste só desta task; rode a suíte');
+    linhas.push(...conferirFormato(ctx, task, [...new Set([...arquivos.map(rel), ...(task?.escrita || []).map((a) => a.caminho)].map(barras))]));
   }
   return { motivo, texto: `CONFERIDO PELO KIT (vale mais que o relato)\n${linhas.join('\n')}` };
 }
@@ -1076,7 +1094,7 @@ async function porPartes(ex) {
   const feitos = [];
   for (const [i, rel] of novos.entries()) {
     const base = montarBase({ cfg, dir: dirTrabalho, task, instrucao, contexto, prontos: novos.slice(0, i) });
-    const r = await escreverPorPartes({ dir: dirTrabalho, rel, base, pedido: instrucao || task.titulo, perguntar: (...a) => perguntarParte(ex, ...a), gravar: (...a) => gravarParte(ex, ...a), aindaNaoExistem: novos.slice(i + 1), log });
+    const r = await escreverPorPartes({ dir: dirTrabalho, rel, base, pedido: instrucao || task.titulo, perguntar: (...a) => perguntarParte(ex, ...a), gravar: (...a) => gravarParte(ex, ...a), aindaNaoExistem: novos.slice(i + 1), arquivos: task.escrita.map((a) => a.caminho), novos, log });
     if (!r.criado) return { resposta: `FALTA: ${rel} — o modelo local não conseguiu nem o esqueleto: ${r.erro}` };
     if (r.faltam.length) {
       const erros = r.faltam.map((x) => `${x.nome}: ${x.erro}`).join('\n');

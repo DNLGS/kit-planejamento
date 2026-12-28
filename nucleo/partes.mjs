@@ -390,13 +390,28 @@ export function escritor({ dir, rel, perguntar, gravar, aindaNaoExistem = [], lo
   return { abs, ts, linguagem, erros, tentar };
 }
 
-// Funções nomeadas explicitamente em itens do pedido ("- nome(...):"): o esqueleto precisa trazer todas.
-export function funcoesPedidas(pedido) {
+// Funções nomeadas em itens do pedido ("- nome(...):"): o esqueleto precisa trazer todas.
+// Espaço antes do parêntese é prosa: "9. Participantes (emit e dest)" não pede função nenhuma.
+const ITEM_FUNCAO = /^\s*(?:[-*•]|\d+[.)])\s*[`*]*(?:(?:export|default|public|private|protected|static|async|function|const)\s+)*([A-Za-z_$#][\w$]*)[`*]*\(/;
+
+// Título que nomeia arquivo ("Arquivo novo src/ids.ts:") diz de quem são os itens abaixo dele, até o próximo título.
+// Com mais de um arquivo novo, item fora de título não é cobrado: o kit não sabe de quem é.
+export function funcoesPedidas(pedido, { rel = '', arquivos = [], novos = [] } = {}) {
+  const citados = (l) => {
+    const inteiros = arquivos.filter((a) => l.includes(a));
+    return inteiros.length ? inteiros : arquivos.filter((a) => l.split(/[^\w.$-]+/).includes(path.basename(a)));
+  };
+  const solto = novos.length <= 1;
   const achadas = [];
-  const re = /^\s*(?:[-*•]|\d+[.)])\s*`?(?:(?:export|default|public|private|protected|static|async|function|const)\s+)*([A-Za-z_$#][\w$]*)\s*`?\s*\(/gm;
-  for (const m of String(pedido || '').matchAll(re)) {
-    const nome = m[1];
-    if (!PALAVRAS_CHAVE.has(nome) && !achadas.includes(nome)) achadas.push(nome);
+  let vale = solto;
+  for (const l of String(pedido || '').split('\n')) {
+    const nome = l.match(ITEM_FUNCAO)?.[1];
+    if (!nome && rel && (/:[\s*`]*$/.test(l) || /^\s*#/.test(l))) {
+      const donos = citados(l);
+      if (donos.length) vale = donos.includes(rel) && (solto || donos.length === 1);
+      else if (/^[^\s\-•\d]/.test(l)) vale = solto;
+    }
+    if (nome && vale && !PALAVRAS_CHAVE.has(nome) && !achadas.includes(nome)) achadas.push(nome);
   }
   return achadas;
 }
@@ -421,13 +436,13 @@ export function arquivoCompacto(ts, rel, texto, alvo, assunto, max = MAX_ARQUIVO
   return melhor;
 }
 
-export async function escreverPorPartes({ dir, rel, base, pedido, perguntar, gravar, aindaNaoExistem = [], log = () => {} }) {
+export async function escreverPorPartes({ dir, rel, base, pedido, perguntar, gravar, aindaNaoExistem = [], arquivos = [], novos = [], log = () => {} }) {
   const { abs, ts, linguagem, erros, tentar } = escritor({ dir, rel, perguntar, gravar, aindaNaoExistem, log });
   const antes = fs.existsSync(abs) ? lerTexto(abs) : null;
 
   let texto = antes;
   if (!antes?.includes(MARCA)) {
-    const esperadas = funcoesPedidas(pedido);
+    const esperadas = funcoesPedidas(pedido, { rel, arquivos, novos });
     const r = await tentar(
       null,
       `${base}\n\nPEDIDO\n${pedido}\n\nESCREVA AGORA só o ESQUELETO de ${rel}: imports, tipos, classe, construtor e a assinatura completa de cada função, com o tipo de retorno. Corpo de toda função: {} vazio. O kit pede o código de cada uma depois.`,
