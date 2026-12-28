@@ -139,6 +139,7 @@ Modelo pequeno erra mais com pedido grande e não percebe o próprio erro. Por i
 - **Segunda tentativa limpa quando o teste falha**: se o `programador` termina com erro de compilação ou teste do `PRONTO` reprovado, o kit restaura os arquivos e tenta limpo no modelo `fallback` (`"fallbackAoFalhar": true`) e/ou em novas tentativas do mesmo modelo (`"tentativas": 2` para Best-of-N), ficando sempre com a versão que falha menos.
 - **Benchmark de prova integrado**: `local benchmark` roda 5 casos reais isolados (validação com exceções, edição cirúrgica, classe LRU+TTL, parser com edge cases e localização pelo leitor), conferidos por testes determinísticos, comparando taxa de acerto, tempo, `tok/s` e passos entre modelos, quantizações (ex.: `qwen3.5:9b` vs Unsloth `UD-Q4_K_XL`) e presets de amostragem.
 - **Confere o modelo ao ligar**: `local ligar` lê as variáveis `OLLAMA_*` do Windows e falha se o modelo configurado não estiver instalado (com fallback instalado, só avisa).
+- **Guia compacto da linguagem/runtime**: injeta automaticamente no `programador` e `testador` locais (~220 tokens) os globais/built-ins que nunca se importam (evitando alucinações como `import { Error } from 'std:errors'`), stdlib real, config do compilador e lista fechada de pacotes do manifesto (suporta JS, TS, Python, C#, Go, Rust, Java e Delphi; extensível com notas em `Kit/Geral/Linguagens/<linguagem>.md`). Inspecione com `local guia [arquivo|linguagem]`; para desligar: `"local": { "guiaLinguagem": false }`.
 
 ## Uso fora do chat
 

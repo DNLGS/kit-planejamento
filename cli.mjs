@@ -20,6 +20,7 @@ import { conferir, doKit } from './nucleo/despacho.mjs';
 import { buscarHibrido } from './nucleo/embeddings.mjs';
 import { atualizar, garantirPasta } from './nucleo/estado.mjs';
 import { depoisDeEditar, regrasDoLocal } from './nucleo/eventos.mjs';
+import { LINGUAGENS, montarGuiaLinguagem, normalizarLinguagem } from './nucleo/guia-linguagem.mjs';
 import { limpar } from './nucleo/limpar.mjs';
 import { ajustarLocal, ambienteDoOllama, definirModeloLocal, executarLocal, ligarOllama, modeloDoPapel, modelosAusentes, montarPedidoLocal, statusLocal, statusOllama, usaLocal } from './nucleo/local.mjs';
 import { CASOS_BENCHMARK, formatarBenchmark, rodarBenchmark } from './nucleo/benchmark.mjs';
@@ -405,6 +406,15 @@ const COMANDOS = {
       return;
     }
     if (sub === 'regras') return dizer(regrasDoLocal(c) || 'Agente local desativado: delegue tudo à nuvem.');
+    if (sub === 'guia') {
+      const alvo = restoArgs[0] || '';
+      const lang = normalizarLinguagem(alvo);
+      const guia = lang
+        ? montarGuiaLinguagem(c, { raiz: c.raiz, linguagem: lang })
+        : montarGuiaLinguagem(c, { raiz: c.raiz, arquivos: alvo ? [alvo] : [] });
+      if (!guia) return dizer(`Nenhuma linguagem detectada em ${c.raiz}. Suportadas: ${LINGUAGENS.join(', ')}`);
+      return dizer(`${guia}\n\n(${guia.length} caracteres · ~${Math.ceil(guia.length / 4)} tokens)`);
+    }
     if (sub === 'modelo') {
       const novo = restoArgs[0];
       const fb = valorDe('fallback');
@@ -711,7 +721,7 @@ const AJUDA_CMD = {
   custo: 'uso: custo [T-012] [--todos]',
   rodar: 'uso: rodar [alvo | pausar | retomar] [--ia antigravity|claude|opencode] [--modelo <m>] [--limite N] [--minutos N] [--minutos-total N] [--custo-max USD] [--sem-commits] [--simular] [--sem-autocorrigir]',
   autocorrigir: 'uso: autocorrigir [--ia antigravity|claude|opencode] [--modelo <m>] [--projeto <nome>] [--fonte <dir>]',
-  local: 'uso: local status | local ligar | local regras | local modelo <m> [--fallback <m2>] [--no-projeto] | local benchmark [--listar] [--modelos m1,m2] [--rodadas N] [--casos id1,id2] [--tentativas N] [--com-fallback] [--pensar|--sem-pensar] [--opcoes \'{...}\'] [--salvar arq.json] | local <agente> [--task T-012] [--pasta <dir>] [--ler "<arqs>"] [--modelo <m>] [--pensar|--sem-pensar] [--tentativas N] [--sem-fallback] "<instrução>"',
+  local: 'uso: local status | local ligar | local regras | local guia [arquivo|linguagem] | local modelo <m> [--fallback <m2>] [--no-projeto] | local benchmark [--listar] [--modelos m1,m2] [--rodadas N] [--casos id1,id2] [--tentativas N] [--com-fallback] [--pensar|--sem-pensar] [--opcoes \'{...}\'] [--salvar arq.json] | local <agente> [--task T-012] [--pasta <dir>] [--ler "<arqs>"] [--modelo <m>] [--pensar|--sem-pensar] [--tentativas N] [--sem-fallback] "<instrução>"',
   painel: 'uso: painel [--porta 4789] [--abrir]',
   modelos: 'uso: modelos [filtro]',
   configurar: 'uso: configurar [--maquina] [<ia> <papel> <modelo#esforço|->] | configurar [--maquina] local ativo <sim|nao> | local modelo|fallback <m|-> | local <papel> <m|-|nuvem>',

@@ -249,14 +249,28 @@ function existeModulo(abs, nome) {
 // Pacote que ninguém instalou nem declarou. Com bundler, o nome pode ser apelido da configuração dele: não dá para acusar.
 const BUNDLER = /^(vite|webpack|rollup|next|nuxt|metro|babel|esbuild|craco|vue|svelte|astro|rspack)\.config\.[mc]?[jt]s$/i;
 function pacoteInventado(ts, raiz, abs, nome) {
-  // jsr: e npm: só funcionam no Deno; os outros com dois-pontos (node:, virtual:, bun:) são de quem os declara.
-  if (/^(@\/|~|\/|(?!(?:jsr|npm):)\w+:)/.test(nome)) return false;
+  // node:* só é válido se for módulo nativo real do Node (barra node:errors e afins).
+  if (nome.startsWith('node:')) return !isBuiltin(nome);
+  if (/^(@\/|~|\/)/.test(nome)) return false;
   let temPacote = false;
+  let temBundler = false;
+  let temDeno = false;
+  let temBun = false;
   for (let d = path.dirname(abs); relativo(raiz, d) !== null; d = path.dirname(d)) {
     if (fs.existsSync(path.join(d, 'package.json'))) temPacote = true;
-    if (fs.existsSync(d) && fs.readdirSync(d).some((f) => BUNDLER.test(f) || /^(jsconfig\.json|deno\.jsonc?)$/i.test(f))) return false;
+    if (fs.existsSync(d)) {
+      const arqs = fs.readdirSync(d);
+      if (arqs.some((f) => BUNDLER.test(f) || /^jsconfig\.json$/i.test(f))) temBundler = true;
+      if (arqs.some((f) => /^deno\.jsonc?$/i.test(f))) temDeno = true;
+      if (arqs.some((f) => /^(bun\.lockb?|bunfig\.toml)$/i.test(f))) temBun = true;
+    }
     if (path.dirname(d) === d) break;
   }
+  // Esquemas de outros runtimes ou inventados (std:errors, jsr:, npm:, deno:, bun:) não existem em projetos Node.
+  if (/^(std|jsr|npm|deno):/i.test(nome)) return !temDeno;
+  if (/^bun:/i.test(nome)) return !temBun;
+  if (/^[a-z][\w+-]*:/i.test(nome)) return !temBundler;
+  if (temBundler || temDeno) return false;
   if (!temPacote || moduloDoProjeto(raiz, abs, projetoTs(ts, raiz, abs) || { options: {} }, nome)) return false;
   const pacote = nome.split('/').slice(0, nome.startsWith('@') ? 2 : 1).join('/');
   for (let d = path.dirname(abs); ; d = path.dirname(d)) {
@@ -323,7 +337,14 @@ function checarTs(ts, raiz, abs) {
     const e = deTs(ts, sf, false)(d);
     try {
       const c = p.getTypeChecker();
-      if (d.code === 2307 && !moduloDoProjeto(raiz, abs, proj, sf.text.slice(d.start + 1, d.start + d.length - 1))) return { ...e, texto: `${e.texto.split(' or its ')[0]}. Esse pacote não existe neste projeto: use só o que está no package.json ou o que o Node já tem.` };
+      if (d.code === 2307 && !moduloDoProjeto(raiz, abs, proj, sf.text.slice(d.start + 1, d.start + d.length - 1))) {
+        const imp = sf.statements.find((st) => ts.isImportDeclaration(st) && d.start >= st.getStart(sf) && d.start < st.end);
+        const globais = imp ? jaSaoGlobais(ts, imp) : '';
+        const motivo = globais
+          ? `${globais} já existe como global: tire o import e use direto.`
+          : 'Esse pacote não existe neste projeto: use só o que está no package.json ou o que o Node já tem.';
+        return { ...e, texto: `${e.texto.split(' or its ')[0]}. ${motivo}` };
+      }
       const dica = (variavelDoBloco(ts, c, sf, d) || assinaturaDaChamada(ts, c, sf, d)) + membrosDoTipo(ts, c, sf, d);
       return dica ? { ...e, texto: `${e.texto.split(/\s{2,}/)[0].replace(/\.?$/, '.')}${dica}` } : e; // com dica, o detalhe do compilador só atrapalha
     } catch { return e; }
@@ -485,13 +506,36 @@ function ajustarExtensaoETipo(ts, s, sf, diagnosticos, formato) {
   return aplicarMudancas(sf.text, seguras);
 }
 
+// Em arquivos JS/MJS, remove automaticamente imports de módulo inventado que só trazem símbolos já globais (ex.: import { Error } from 'std:errors').
+function removerGlobaisInventadosJs(ts, raiz, abs, original) {
+  const sf = ts.createSourceFile(abs, original, ts.ScriptTarget.Latest, true);
+  const cortes = [];
+  for (const s of sf.statements) {
+    if (!ts.isImportDeclaration(s) || !s.moduleSpecifier) continue;
+    const nome = s.moduleSpecifier.text;
+    if (/^\.{1,2}\//.test(nome)) continue;
+    if (jaSaoGlobais(ts, s) && (pacoteInventado(ts, raiz, abs, nome) || /^https?:/.test(nome))) {
+      let fim = s.end;
+      if (original[fim] === '\r' && original[fim + 1] === '\n') fim += 2;
+      else if (original[fim] === '\n') fim += 1;
+      cortes.push({ span: { start: s.getStart(sf), length: fim - s.getStart(sf) }, newText: '' });
+    }
+  }
+  return cortes.length ? aplicarMudancas(original, cortes) : null;
+}
+
 // Conserto mecânico de imports, pelo próprio TypeScript: acerta os que faltam ou vieram do módulo errado (só com o que o projeto já usa) ou tira os que sobraram.
 // Fazer o modelo reescrever tudo por causa de um import custa minutos e às vezes estraga o resto. Devolve o texto novo ou null.
 function ajustarImports(raiz, abs, sobrando, erros) {
   let guardado;
   try {
     const ts = acharTs(path.dirname(abs));
-    const proj = ts && TS.test(abs) && projetoTs(ts, raiz, abs);
+    if (!ts) return null;
+    if (!TS.test(abs)) {
+      if (!JS.test(abs) || sobrando) return null;
+      return removerGlobaisInventadosJs(ts, raiz, abs, fs.readFileSync(abs, 'utf8'));
+    }
+    const proj = projetoTs(ts, raiz, abs);
     if (!proj) return null;
     guardado = servico(ts, proj, abs);
     const { s } = guardado;

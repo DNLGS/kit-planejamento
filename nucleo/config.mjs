@@ -54,6 +54,8 @@ export const PADRAO = {
     pesquisarNaInternet: false,
     // Opções extras de amostragem do Ollama (ex.: { temperature: 0.6, top_p: 0.95, top_k: 20 }). Sobrescrevem o padrão de código/pensamento.
     opcoes: {},
+    // Injeta cartão compacto da linguagem/runtime (globais, stdlib real e pacotes do manifesto) no programador e testador locais.
+    guiaLinguagem: true,
   },
   // minutosPorSessao: cada sessão do rodar e da autocorreção é encerrada ao passar disso (0 = sem limite).
   limites: { linhasPorLeitura: 300, linhasPorTask: 1500, linhasLeitor: 6000, pacote: 8000, rodadas: 3, paralelo: 4, fila: 10, minutosPorSessao: 180, minutosTotaisRodar: 0, custoMaximoRodar: 0 },
