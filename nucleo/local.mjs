@@ -21,7 +21,7 @@ import { montarGuiaLinguagem } from './guia-linguagem.mjs';
 import { arquivosPorPartes, casosDeTeste, encaixar, escreverPorPartes, escreverTestesPorPartes, exportadosNoContrato, funcoesDe, montarBase, restantes } from './partes.mjs';
 import { criarPesquisador } from './pesquisa.mjs';
 import { procurar } from './procurar.mjs';
-import { chamarOpenAI, ehProvedorOpenAI, statusOpenAI } from './provedor-local.mjs';
+import { chamarOpenAI, ehProvedorOpenAI, resolverDestinoLocal, statusOpenAI } from './provedor-local.mjs';
 import { ehSegredo } from './seguranca.mjs';
 import { acharTask, comandosDoPronto, ehFormatador, ehFormatadorEmMassa, soConfereFormato } from './tarefas.mjs';
 
@@ -726,10 +726,23 @@ function abrirOllama(url) {
 const comTag = (m) => (String(m).includes(':') ? String(m) : `${m}:latest`);
 const temModelo = (st, modelo) => st.modelos.some((m) => comTag(m.nome) === comTag(modelo));
 
-// Modelos da config que o servidor não tem. Sem a lista (servidor fora do ar) não há como dizer.
+// Modelos da config que rodam no Ollama e que o servidor não tem. Modelos roteados a provedor OpenAI ficam fora desta checagem.
 export function modelosAusentes(cfg, st) {
   if (!Array.isArray(st.modelos)) return [];
-  return [...new Set([cfg.local?.modelo, ...Object.values(cfg.local?.modelosPorPapel || {})].filter(Boolean))].filter((m) => !temModelo(st, m));
+  const local = cfg?.local || {};
+  const papeisAtivos = Array.isArray(local.papeis) ? local.papeis : null;
+  const candidatos = [];
+  if (papeisAtivos) {
+    for (const p of papeisAtivos) candidatos.push(modeloDoPapel(local, p));
+  } else {
+    if (local.modelo) candidatos.push(local.modelo);
+    for (const v of Object.values(local.modelosPorPapel || {})) if (v) candidatos.push(v);
+  }
+  const doOllama = [...new Set(candidatos)]
+    .map((m) => resolverDestinoLocal(local, m))
+    .filter((d) => d.provedor === 'ollama' && d.modelo)
+    .map((d) => d.modelo);
+  return [...new Set(doOllama)].filter((m) => !temModelo(st, m));
 }
 
 // No ar não basta: sem o modelo configurado, todo agente local falha ou cai no fallback sem ninguém notar.
@@ -745,6 +758,21 @@ function noAr(cfg, st, texto) {
   return { ok: false, texto: `${texto}\nFalta o modelo ${nome}. ${resto}.` };
 }
 
+// Agrupa os destinos realmente usados pelos papéis ativos em local.papeis.
+export function destinosAtivos(cfg) {
+  const local = cfg?.local || {};
+  const mapa = new Map();
+  for (const p of local.papeis || []) {
+    const d = resolverDestinoLocal(local, modeloDoPapel(local, p));
+    const k = `${d.nomeProvedor}|${d.provedor}|${d.url}`;
+    if (!mapa.has(k)) mapa.set(k, { ...d, papeis: [], modelos: [] });
+    const g = mapa.get(k);
+    g.papeis.push(p);
+    if (d.modelo && !g.modelos.includes(d.modelo)) g.modelos.push(d.modelo);
+  }
+  return [...mapa.values()];
+}
+
 export async function statusLocal(cfg, op = {}) {
   const url = cfg?.local?.url || 'http://127.0.0.1:11434';
   return ehProvedorOpenAI(cfg?.local) ? statusOpenAI(url, { ...op, localCfg: cfg.local }) : statusOllama(url, op);
@@ -753,16 +781,31 @@ export async function statusLocal(cfg, op = {}) {
 // Ollama parado com local.ativo mandaria tudo para a nuvem sem aviso: liga e espera responder. Não ligou → quem chamou não deve seguir.
 export async function ligarOllama(cfg, { status = null, abrir = abrirOllama, esperaMs = 45000, intervaloMs = 1000 } = {}) {
   if (!usaLocal(cfg)) return { ok: true, texto: 'Agente local desativado: nada a ligar.' };
-  const url = String(cfg.local.url || 'http://127.0.0.1:11434');
-  if (ehProvedorOpenAI(cfg.local)) {
-    const st = await (status ? status(url, { timeoutMs: 3000 }) : statusOpenAI(url, { timeoutMs: 3000, localCfg: cfg.local }));
-    if (!st.online) return { ok: false, texto: `Servidor OpenAI-compatible não responde em ${url}: ${st.erro}. Inicie o servidor e rode de novo.` };
-    if (!st.modelos.length) return { ok: true, texto: `Servidor OpenAI-compatible no ar (${url}).` };
-    return noAr(cfg, st, `Servidor OpenAI-compatible no ar (${url}).`);
+  const destinos = destinosAtivos(cfg);
+  const avisos = [];
+  let precisaOllama = false;
+
+  for (const d of destinos) {
+    if (d.provedor === 'ollama') { precisaOllama = true; continue; }
+    if (d.apiKeyEnv && !process.env[d.apiKeyEnv]) {
+      return { ok: false, texto: `Provedor "${d.nomeProvedor || 'openai'}" (${d.url}) exige a variável de ambiente ${d.apiKeyEnv}, que não está definida.` };
+    }
+    const st = await (status ? status(d.url, { timeoutMs: 4000 }) : statusOpenAI(d.url, { timeoutMs: 4000, localCfg: d }));
+    if (!st.online) {
+      return { ok: false, texto: `Provedor "${d.nomeProvedor || 'openai'}" (${d.url}) não respondeu: ${st.erro}. Verifique a conexão/servidor e rode de novo.` };
+    }
+    avisos.push(`${d.nomeProvedor ? `Provedor ${d.nomeProvedor}` : 'Servidor OpenAI-compatible'} no ar (${d.url}; ${d.papeis.join(', ')}).`);
   }
+
+  if (!precisaOllama) return { ok: true, texto: avisos.join('\n') || 'Provedor local pronto.' };
+
+  const url = String(cfg.local.url || 'http://127.0.0.1:11434');
   const consultar = status || statusOllama;
   const no = await consultar(url, { timeoutMs: 3000 });
-  if (no.online) return noAr(cfg, no, `Ollama no ar (${url}).`);
+  if (no.online) {
+    const r = noAr(cfg, no, `Ollama no ar (${url}).`);
+    return { ...r, texto: [...avisos, r.texto].join('\n') };
+  }
   const falhou = (motivo) => ({ ok: false, texto: `Ollama não responde em ${url} e local.ativo está ligado: ${motivo}. Inicie o Ollama e rode de novo, ou desligue local.ativo para usar só a nuvem.` });
   if (!nestaMaquina(url)) return falhou('o endereço é de outra máquina, o kit não liga');
   let erroAoAbrir;
@@ -771,7 +814,10 @@ export async function ligarOllama(cfg, { status = null, abrir = abrirOllama, esp
   do {
     await new Promise((r) => { setTimeout(r, intervaloMs); });
     const agora = await consultar(url, { timeoutMs: 3000 });
-    if (agora.online) return { ligou: true, ...noAr(cfg, agora, `Ollama estava parado: ligado pelo kit (${url}).`) };
+    if (agora.online) {
+      const r = noAr(cfg, agora, `Ollama estava parado: ligado pelo kit (${url}).`);
+      return { ligou: true, ...r, texto: [...avisos, r.texto].join('\n') };
+    }
     const erro = erroAoAbrir?.();
     if (erro) return falhou(erro);
   } while (Date.now() < fim);
@@ -955,28 +1001,38 @@ function emissorStream(ex) {
 }
 
 async function enviar(ex, messages, { comTools = false, opcoes, formato } = {}) {
-  const { url, localCfg, contexto, fallback, log } = ex;
-  const opcoesConfig = localCfg.opcoes && typeof localCfg.opcoes === 'object' ? localCfg.opcoes : {};
-  const extraTentativa = ex.opcoesTentativa && typeof ex.opcoesTentativa === 'object' ? ex.opcoesTentativa : {};
-  const mescladas = { ...extraTentativa, ...opcoesConfig, ...opcoes };
+  const { fallback, log } = ex;
+  const ativar = (dest) => {
+    ex.destinoAtivo = dest;
+    ex.modeloAtivo = dest.especOriginal || dest.modelo;
+    ex.contexto = dest.contexto;
+    ex.timeoutMs = dest.timeoutMs;
+  };
   const ativo = painelAtivo();
   const stream = ativo ? emissorStream(ex) : null;
-  const chamar = () => (ehProvedorOpenAI(localCfg)
-    ? chamarOpenAI({ url, modelo: ex.modeloAtivo, messages, tools: comTools ? ex.tools : undefined, contexto, timeoutMs: ex.timeoutMs, fetchFn: ex.fetchFn, opcoes: mescladas, formato, localCfg, onStream: stream?.onStream })
-    : chamarOllama({ url, modelo: ex.modeloAtivo, messages, tools: comTools ? ex.tools : undefined, contexto, pensar: ex.pensar, timeoutMs: ex.timeoutMs, fetchFn: ex.fetchFn, opcoes: mescladas, formato, manter: localCfg.manterCarregado, onStream: stream?.onStream }));
+  const chamar = () => {
+    const dest = ex.destinoAtivo;
+    const opcoesConfig = dest.opcoes && typeof dest.opcoes === 'object' ? dest.opcoes : {};
+    const extraTentativa = ex.opcoesTentativa && typeof ex.opcoesTentativa === 'object' ? ex.opcoesTentativa : {};
+    const mescladas = { ...extraTentativa, ...opcoesConfig, ...opcoes };
+    return ehProvedorOpenAI(dest)
+      ? chamarOpenAI({ url: dest.url, modelo: dest.modelo, messages, tools: comTools ? ex.tools : undefined, contexto: dest.contexto, timeoutMs: dest.timeoutMs, fetchFn: ex.fetchFn, opcoes: mescladas, formato, localCfg: dest, onStream: stream?.onStream })
+      : chamarOllama({ url: dest.url, modelo: dest.modelo, messages, tools: comTools ? ex.tools : undefined, contexto: dest.contexto, pensar: ex.pensar, timeoutMs: dest.timeoutMs, fetchFn: ex.fetchFn, opcoes: mescladas, formato, manter: dest.manterCarregado, onStream: stream?.onStream });
+  };
   let res;
   try {
     res = await chamar();
   } catch (e) {
     stream?.fim();
-    if (ex.usouFallback || !fallback || !podeTrocarParaFallback(e)) throw e;
+    if (ex.usouFallback || !fallback || !ex.destinoFallback || !podeTrocarParaFallback(e)) throw e;
     log(`[local] ${ex.modeloAtivo} falhou (${e.message}); trocando para fallback ${fallback}...`);
-    ex.modeloAtivo = fallback;
+    ativar(ex.destinoFallback);
     ex.usouFallback = true;
     res = await chamar();
   } finally {
     stream?.fim();
   }
+  const contexto = ex.contexto;
   ex.promptTokens += Number(res.prompt_eval_count || 0);
   ex.evalTokens += Number(res.eval_count || 0);
   ex.evalNs += Number(res.eval_duration || 0);
@@ -1332,13 +1388,13 @@ async function responder(ex, prontas, promptUsuario) {
       resposta = `FALTA: edição pronta não aplicada, nada foi alterado — ${e.message}`;
     }
   }
-  if (!resposta && task && perfil.base === 'programador' && localCfg.porPartes !== false) {
+  if (!resposta && task && perfil.base === 'programador' && ex.destinoAtivo?.porPartes !== false) {
     const r = await porPartes(ex);
     if (r.resposta || r.recado) ex.modo = 'partes';
     resposta = r.resposta || '';
     recado += r.recado || '';
   }
-  if (!resposta && task && perfil.base === 'testador' && localCfg.porPartes !== false) {
+  if (!resposta && task && perfil.base === 'testador' && ex.destinoAtivo?.porPartes !== false) {
     const r = await testesPorPartes(ex);
     if (r.resposta) { ex.modo = 'testes-partes'; resposta = r.resposta; }
   }
@@ -1353,12 +1409,17 @@ async function responder(ex, prontas, promptUsuario) {
 
 const telemetria = (ex) => ({
   modelo: ex.modeloAtivo,
+  ...(ex.destinoAtivo?.nomeProvedor ? { provedor: ex.destinoAtivo.nomeProvedor } : {}),
   usouFallback: ex.usouFallback,
   passos: ex.passosAcumulados + ex.passos + ex.passosDasPartes,
   picoContexto: ex.picoContexto,
   modo: ex.modo,
   ...(ex.promptTokens || ex.evalTokens ? { tokens: { entrada: ex.promptTokens, saida: ex.evalTokens } } : {}),
 });
+
+const usoRemoto = (ex) => (ex.destinoAtivo?.remoto && (ex.promptTokens || ex.evalTokens)
+  ? { modelo: ex.destinoAtivo.modelo, provedor: ex.destinoAtivo.nomeProvedor || 'openai', entrada: ex.promptTokens, saida: ex.evalTokens }
+  : undefined);
 
 const capturarArquivos = (ctx) => new Map([...ctx.originais.keys()].map((abs) => [abs, lerSeHouver(abs)]));
 
@@ -1407,14 +1468,17 @@ export async function executarLocal({
   if (!nomeAgente) throw new Error('informe o agente (ex.: leitor, programador, testador, verificador, construtor, escriba)');
 
   const papel = papelDoAgenteLocal(nomeAgente);
-  const url = localCfg.url || 'http://127.0.0.1:11434';
-  const contexto = Number(localCfg.contexto) || 16384;
   const limitePassos = Number(maxPassos || localCfg.maxPassos) || 18;
   const totalTentativas = Math.max(1, Number(tentativas ?? localCfg.tentativas) || 1);
   const tentarFallback = typeof fallbackAoFalhar === 'boolean' ? fallbackAoFalhar : localCfg.fallbackAoFalhar !== false;
 
-  const modeloAtivo = modelo || modeloDoPapel(localCfg, papel, nomeAgente);
-  const fallback = localCfg.fallback && localCfg.fallback !== modeloAtivo ? localCfg.fallback : '';
+  const modeloEscolhido = modelo || modeloDoPapel(localCfg, papel, nomeAgente);
+  const destinoPrincipal = resolverDestinoLocal(localCfg, modeloEscolhido);
+  const fallback = localCfg.fallback && localCfg.fallback !== modeloEscolhido ? localCfg.fallback : '';
+  const destinoFallback = fallback ? resolverDestinoLocal(localCfg, fallback) : null;
+  const modeloAtivo = destinoPrincipal.especOriginal || destinoPrincipal.modelo;
+  const url = destinoPrincipal.url;
+  const contexto = destinoPrincipal.contexto;
 
   const perfil = perfilDe(nomeAgente);
   const agenteId = `ollama-${randomBytes(4).toString('hex')}`;
@@ -1459,9 +1523,11 @@ export async function executarLocal({
     url,
     contexto,
     limitePassos,
-    timeoutMs: Number(localCfg.timeoutMs) || PADRAO.local.timeoutMs,
-    pensar: typeof pensar === 'boolean' ? pensar : Array.isArray(localCfg.pensar) ? localCfg.pensar.includes(papel) || localCfg.pensar.includes(nomeAgente) : Boolean(localCfg.pensar),
+    timeoutMs: destinoPrincipal.timeoutMs || PADRAO.local.timeoutMs,
+    pensar: typeof pensar === 'boolean' ? pensar : Array.isArray(destinoPrincipal.pensar) ? destinoPrincipal.pensar.includes(papel) || destinoPrincipal.pensar.includes(nomeAgente) : Boolean(destinoPrincipal.pensar),
     fallback,
+    destinoAtivo: destinoPrincipal,
+    destinoFallback,
     fetchFn,
     log: registrarLog,
     internet: criarPesquisador(cfg, {
@@ -1537,7 +1603,11 @@ export async function executarLocal({
           ex.ultimoTeste = null;
           ex.ultimoPromptTokens = 0;
           ex.modo = 'conversa';
-          ex.modeloAtivo = extra.modelo;
+          const novoDest = extra.fallback && ex.destinoFallback ? ex.destinoFallback : resolverDestinoLocal(localCfg, extra.modelo);
+          ex.destinoAtivo = novoDest;
+          ex.modeloAtivo = novoDest.especOriginal || novoDest.modelo;
+          ex.contexto = novoDest.contexto;
+          ex.timeoutMs = novoDest.timeoutMs;
           if (extra.fallback) ex.usouFallback = true;
           ex.opcoesTentativa = !ex.pensar && extra.temperatura != null ? { temperature: extra.temperatura } : null;
           restaurarArquivos(ex.ctx.originais);
@@ -1578,7 +1648,7 @@ export async function executarLocal({
     }
   }
 
-  const encerrado = cfg.ativo ? encerrar(cfg, agenteId, respostaFinal, { local: telemetria(ex) }) : null;
+  const encerrado = cfg.ativo ? encerrar(cfg, agenteId, respostaFinal, { local: telemetria(ex), uso: usoRemoto(ex) }) : null;
   if (verificacao) {
     const desmentido = verificacao.motivo && /^\W*FEITO\b/m.test(respostaFinal) ? `FALTA: o relato diz FEITO, mas o kit conferiu: ${verificacao.motivo}\n` : '';
     const { usadas } = ex.internet;

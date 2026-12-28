@@ -19,6 +19,9 @@ const PRECOS = [
   [/flash/i, [0.3, 2.5, 0.075]],
   [/gpt-5|o3/i, [2, 8, 0.5]],
   [/gpt-4o/i, [2.5, 10, 1.25]],
+  [/deepseek[-_]?flash/i, [0.22, 0.90, 0.005]],
+  [/deepseek[-_]?reasoner/i, [0.55, 2.19, 0.14]],
+  [/deepseek/i, [0.27, 1.10, 0.07]],
 ];
 
 export function estimarCustoUsd(modelo, tokens = {}, ia = '') {
@@ -79,7 +82,8 @@ export function registrarExecucao(cfg, v, { veredito, ambiente, local, uso } = {
     if (fs.existsSync(arquivo()) && fs.statSync(arquivo()).size > MAX_BYTES) rotacionarCusto();
     const tokens = normalizarTokens(local, uso);
     const modelo = uso?.modelo || local?.modelo || '';
-    const custoUsd = uso?.custoUsd !== undefined ? Number(uso.custoUsd) : (tokens ? estimarCustoUsd(modelo, tokens, v.ia) : 0);
+    const iaCusto = uso?.provedor || v.ia;
+    const custoUsd = uso?.custoUsd !== undefined ? Number(uso.custoUsd) : (tokens ? estimarCustoUsd(modelo, tokens, iaCusto) : 0);
     const reg = {
       id: v.id, quando: new Date().toISOString(), projeto: path.basename(cfg.principal),
       task: v.task, agente: v.agente, ia: v.ia, ms: Date.now() - v.inicio, veredito, ambiente,

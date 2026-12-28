@@ -162,7 +162,8 @@ Modelo pequeno erra mais com pedido grande e não percebe o próprio erro. Por i
 - `configurar`: tabela de quem faz cada papel, na nuvem e no Ollama. Só a opção pedida é gravada; o resto continua seguindo o padrão do kit
   - `configurar opencode programar <modelo#esforço>`: troca um papel na nuvem (`-` volta a herdar)
   - `configurar local ativo sim|nao`, `configurar local modelo <m>`, `configurar local fallback <m>`: liga o Ollama e escolhe os modelos
-  - `configurar local programar <m>`: modelo próprio para o papel (`-` volta ao principal, `nuvem` tira o papel do Ollama)
+  - `configurar local provedor <nome> <url|-> [--chave-env VAR] [--contexto N] [--sem-partes]`: cadastra um provedor OpenAI-compatible extra (ex.: `deepseek` em `https://api.deepseek.com` com `--chave-env DEEPSEEK_API_KEY --sem-partes`)
+  - `configurar local programar <m>`: modelo próprio para o papel (ex.: `deepseek/deepseek-flash`, `-` volta ao principal, `nuvem` tira o papel do agente local)
   - `configurar --maquina ...`: o mesmo, valendo em todo projeto que não define o próprio
 
 Padrão da máquina para todos os projetos: `~/.kit-agentes/padrao.json`, no mesmo formato de `.kit/config.json`.

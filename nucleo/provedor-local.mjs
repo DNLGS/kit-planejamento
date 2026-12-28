@@ -5,6 +5,45 @@ import https from 'node:https';
 
 export const ehProvedorOpenAI = (localCfg) => String(localCfg?.provedor || 'ollama').toLowerCase() === 'openai';
 
+export const ehUrlLocal = (url) => {
+  try { return ['127.0.0.1', 'localhost', '[::1]'].includes(new URL(url).hostname); } catch { return false; }
+};
+
+// Resolve "provedor/modelo" quando "provedor" existe em local.provedores; caso contrário usa o provedor padrão de local.
+// Assim tags do Ollama com "/" (ex.: hf.co/unsloth/...) nunca são confundidas com provedor nomeado.
+export function resolverDestinoLocal(localCfg = {}, espec = '') {
+  const texto = String(espec || localCfg.modelo || '').trim();
+  const provedores = localCfg.provedores && typeof localCfg.provedores === 'object' ? localCfg.provedores : {};
+  const barra = texto.indexOf('/');
+  const pref = barra > 0 ? texto.slice(0, barra) : '';
+  const extra = pref && Object.hasOwn(provedores, pref) && provedores[pref] && typeof provedores[pref] === 'object' ? provedores[pref] : null;
+  const modelo = extra ? texto.slice(barra + 1).trim() : texto;
+  const provedor = String(extra?.provedor || (extra ? 'openai' : localCfg.provedor) || 'ollama').toLowerCase();
+  const url = String(extra?.url || localCfg.url || (provedor === 'openai' ? 'http://127.0.0.1:8080' : 'http://127.0.0.1:11434'));
+  const apiKeyEnv = String(extra?.apiKeyEnv ?? (extra ? '' : localCfg.apiKeyEnv) ?? '').trim();
+  const contexto = Number(extra?.contexto || localCfg.contexto) || 16384;
+  const timeoutMs = Number(extra?.timeoutMs || localCfg.timeoutMs) || 600000;
+  const porPartes = extra?.porPartes !== undefined ? Boolean(extra.porPartes) : localCfg.porPartes !== false;
+  const pensar = extra?.pensar !== undefined ? extra.pensar : localCfg.pensar;
+  const opcoes = { ...(localCfg.opcoes || {}), ...(extra?.opcoes || {}) };
+  const manterCarregado = extra?.manterCarregado ?? localCfg.manterCarregado;
+  return {
+    nomeProvedor: extra ? pref : '',
+    provedor,
+    url,
+    apiKeyEnv,
+    modelo,
+    especOriginal: texto,
+    remoto: !ehUrlLocal(url),
+    contexto,
+    timeoutMs,
+    porPartes,
+    pensar,
+    opcoes,
+    manterCarregado,
+  };
+}
+
 export function cabecalhosOpenAI(localCfg = {}) {
   const h = { 'content-type': 'application/json' };
   const nomeEnv = String(localCfg.apiKeyEnv || '').trim();
