@@ -95,7 +95,7 @@ test('benchmark: roda comparação entre dois modelos offline, calcula resumo e 
 });
 
 test('benchmark: CLI lista os casos de prova com --listar', () => {
-  const saida = execFileSync(process.execPath, [path.resolve('cli.mjs'), 'local', 'benchmark', '--listar'], { encoding: 'utf8' });
+  const saida = execFileSync(process.execPath, [path.resolve('cli.mjs'), 'local', 'benchmark', '--listar'], { encoding: 'utf8', windowsHide: true });
   assert.match(saida, /validacao-cfop/);
   assert.match(saida, /edicao-cirurgica/);
   assert.match(saida, /cache-lru/);
