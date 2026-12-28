@@ -186,7 +186,8 @@ test('local: ligarOllama só abre se estiver parado e nesta máquina, espera res
   assert.equal((await ligarOllama(cfg, { ...op, status: responde(true) })).ok, true);
   assert.equal(abriu, 0);
 
-  const ligou = await ligarOllama(cfg, { ...op, status: responde(false, false, true) });
+  // Responde na 2ª espera: com 30 ms, máquina ocupada estourava o prazo antes. A folga não demora, porque volta assim que responde.
+  const ligou = await ligarOllama(cfg, { ...op, esperaMs: 10_000, status: responde(false, false, true) });
   assert.deepEqual([ligou.ok, ligou.ligou, abriu], [true, true, 1]);
 
   const mudo = await ligarOllama(cfg, { ...op, status: responde(false) });
