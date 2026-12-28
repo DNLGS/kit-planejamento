@@ -38,8 +38,8 @@ test('disjuntor: sugestão não dispara o disjuntor; falta de veredito e defeito
   assert.equal(disjuntor(p.cfg), null);
   p.vezes(1, 'bloqueio', 'trava errada');
   resolverMelhorias([p.chave('trava errada')]);
-  p.vezes(10, 'bloqueio', 'trava errada');
-  p.vezes(9, 'sem veredito', 'terminou sem VEREDITO');
+  p.vezes(9, 'bloqueio', 'trava errada');
+  p.vezes(10, 'sem veredito', 'terminou sem VEREDITO');
   p.vezes(3, 'bloqueio', (i) => `trava boa ${LETRAS[i]}`);
   assert.equal(disjuntor(p.cfg), null);
   p.vezes(1, 'sem veredito', 'mais uma');
