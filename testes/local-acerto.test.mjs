@@ -288,6 +288,15 @@ test('por partes: a função que não saiu volta uma vez no fim, com as vizinhas
   assert.match(r.resposta, /^FEITO: escrito por partes/);
 });
 
+test('por partes: na volta do fim, o mesmo erro de antes encerra a função em vez de gastar as 4 tentativas', { skip: semTs }, async (t) => {
+  const p = projetoTs();
+  t.after(p.fim);
+  const ruim = dizer('  return 1;\n}');
+  const r = await rodar(p, [dizer(ESQUELETO), ruim, ruim, ruim, ruim, dizer('  return this.limpar(await this.banco.ler(id));\n}'), ...Array(8).fill(ruim)], { instrucao: PEDIDO_TS });
+  assert.equal(r.chamadas.length, 8); // esqueleto, 4 de limpar, ver e só 2 na volta
+  assert.match(r.resposta, /FALTA: [^\n]*limpar/);
+});
+
 test('imports: o kit põe o que falta e tira o que sobra, sem gastar tentativa do modelo', { skip: semTs }, async (t) => {
   const p = projetoTs({ 'src/tipos.ts': 'export type Uf = string;\n' });
   t.after(p.fim);

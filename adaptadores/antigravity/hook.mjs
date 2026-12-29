@@ -3,9 +3,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { lerConfig } from '../../nucleo/config.mjs';
 import { encerrar, preparar, vincular } from '../../nucleo/despacho.mjs';
-import { atualizar, emAndamento, lerEstado } from '../../nucleo/estado.mjs';
+import { emAndamento, lerEstado } from '../../nucleo/estado.mjs';
 import { antes, aoIniciar, aoPedir, depoisDeEditar, motivoFalha, pedirBuild, precisaTestar } from '../../nucleo/eventos.mjs';
-import { registrar, registrarErro } from '../../nucleo/melhorias.mjs';
+import { registrarErro } from '../../nucleo/melhorias.mjs';
 import { rodarSuite } from '../../nucleo/testes.mjs';
 import { comandoCli, papelDe } from '../gerar.mjs';
 
@@ -206,13 +206,8 @@ export function tratar(e) {
   if (evento === 'Stop') {
     const v = acharSub(cfg, e);
     if (v) {
-      const r = encerrar(cfg, e.conversationId, ultimaRespostaDe(e.transcriptPath), { uso: usoDe(e.transcriptPath) });
-      if (r?.semVeredito && !r.cobrouVeredito) {
-        atualizar(cfg.principal, (st) => { if (st.agentes[e.conversationId]) st.agentes[e.conversationId].cobrouVeredito = true; });
-        registrar(cfg, { tipo: 'sem veredito', texto: 'terminou sem VEREDITO e foi cobrado', ia: 'antigravity', agente: v.agente });
-        return { decision: 'continue', reason: '[kit] faltou o veredito. Repita o retorno terminando com "VEREDITO: APROVADO" ou "VEREDITO: REPROVADO"' };
-      }
-      return { decision: 'allow' };
+      const r = encerrar(cfg, e.conversationId, ultimaRespostaDe(e.transcriptPath), { uso: usoDe(e.transcriptPath), cobrar: true });
+      return r?.cobrar ? { decision: 'continue', reason: `[kit] ${r.cobrar.texto}` } : { decision: 'allow' };
     }
     if (e.continuationActive || e.fullyIdle === false) return { decision: 'allow' };
     if (e.terminationReason && e.terminationReason !== 'NO_TOOL_CALL') return { decision: 'allow' };

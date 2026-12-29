@@ -6,7 +6,7 @@ import { lerConfig } from '../../nucleo/config.mjs';
 import { encerrar, preparar, vincular } from '../../nucleo/despacho.mjs';
 import { lerEstado } from '../../nucleo/estado.mjs';
 import { antes, aoIniciar, aoPedir, depoisDeEditar, motivoFalha, pedirBuild, precisaTestar } from '../../nucleo/eventos.mjs';
-import { registrar, registrarErro } from '../../nucleo/melhorias.mjs';
+import { registrarErro } from '../../nucleo/melhorias.mjs';
 import { rodarSuite } from '../../nucleo/testes.mjs';
 import { comandoCli } from '../gerar.mjs';
 
@@ -136,7 +136,11 @@ export function tratar(e) {
   }
 
   if (evento === 'PostToolUse') {
-    if (['Agent', 'Task'].includes(e.tool_name) && cfg.ativo && e.tool_response?.agentId) vincular(cfg, e.tool_response.agentId, t.subagent_type, t.prompt);
+    if (['Agent', 'Task'].includes(e.tool_name) && cfg.ativo && e.tool_response?.agentId) {
+      const a = vincular(cfg, e.tool_response.agentId, t.subagent_type, t.prompt);
+      // O retorno que o orquestrador lê ainda diz APROVADO: sem este aviso ele só descobre no "concluir".
+      if (a?.semProva) return saida({ additionalContext: `[kit] o APROVADO do ${a.agente} não foi gravado: a prova não existe (suíte ou build não rodou, ou não passou). Não conte com ele: resolva o que impediu e delegue de novo` });
+    }
     const f = t.file_path || t.notebook_path;
     const aviso = ehEdicao(e.tool_name) && f ? depoisDeEditar(path.resolve(e.cwd || '.', f), e.session_id) : null;
     return aviso ? saida({ additionalContext: `[kit] ${aviso}` }) : null;
@@ -145,10 +149,8 @@ export function tratar(e) {
   if (!cfg.ativo) return null;
   if (evento === 'SubagentStop') {
     achar(cfg, e);
-    const r = encerrar(cfg, e.agent_id, respostaDe(e), { uso: usoDaTranscricao(e) });
-    if (!r?.semVeredito || e.stop_hook_active) return null;
-    registrar(cfg, { tipo: 'sem veredito', texto: 'terminou sem VEREDITO e foi cobrado', ia: 'claude', agente: e.agent_type });
-    return { decision: 'block', reason: '[kit] faltou o veredito. Repita o retorno terminando com "VEREDITO: APROVADO" ou "VEREDITO: REPROVADO"' };
+    const r = encerrar(cfg, e.agent_id, respostaDe(e), { uso: usoDaTranscricao(e), cobrar: true });
+    return r?.cobrar ? { decision: 'block', reason: `[kit] ${r.cobrar.texto}` } : null;
   }
   if (evento === 'SessionStart') return saida({ additionalContext: aoIniciar(cfg) });
   if (evento === 'UserPromptSubmit') {

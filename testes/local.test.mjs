@@ -117,19 +117,16 @@ test('local: troca automaticamente para o modelo fallback quando o principal fal
 });
 
 test('local: verificador grava veredito no estado e aoIniciar anuncia papéis locais', async (t) => {
-  const p = projeto({ config: { local: { ativo: true, modelo: 'qwen3:8b', fallback: 'qwen2.5-coder:7b', papeis: ['ler', 'verificar'] } } });
+  const p = projeto({
+    arquivos: { 'package.json': JSON.stringify({ scripts: { test: 'node -e ""' } }) },
+    config: { comandos: { test: 'npm test' }, local: { ativo: true, modelo: 'qwen3:8b', fallback: 'qwen2.5-coder:7b', papeis: ['ler', 'verificar'] } },
+  });
   t.after(p.fim);
   const cfg = lerConfig(p.raiz);
 
   assert.match(aoIniciar(cfg), /Local \(Ollama qwen3:8b · fallback qwen2\.5-coder:7b\): delegue ler, verificar/);
 
-  const { fetchFn } = mockOllama([
-    {
-      eval_count: 15,
-      eval_duration: 300_000_000,
-      message: { role: 'assistant', content: 'VEREDITO: APROVADO\nTESTES: npm test → passou' },
-    },
-  ]);
+  const { fetchFn, chamadas } = mockOllama([]);
 
   const r = await executarLocal({
     cfg,
@@ -138,6 +135,8 @@ test('local: verificador grava veredito no estado e aoIniciar anuncia papéis lo
     fetchFn,
   });
 
+  assert.equal(chamadas.length, 0);
+  assert.equal(lerEstado(cfg.principal).testes.status, 'PASSOU');
   assert.equal(r.encerrado?.veredito, 'APROVADO');
   assert.equal(lerEstado(cfg.principal).vereditos['T-012']?.verificador?.veredito, 'APROVADO');
 });

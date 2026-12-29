@@ -19,8 +19,8 @@ export default Plugin.define({
     const { lerConfig } = await modulo("nucleo/config.mjs")
     const { preparar, vincular, encerrar } = await modulo("nucleo/despacho.mjs")
     const ev = await modulo("nucleo/eventos.mjs")
-    const { atualizar, emAndamento, lerEstado } = await modulo("nucleo/estado.mjs")
-    const { registrar: registrarMelhoria, registrarErro } = await modulo("nucleo/melhorias.mjs")
+    const { emAndamento, lerEstado } = await modulo("nucleo/estado.mjs")
+    const { registrarErro } = await modulo("nucleo/melhorias.mjs")
     const { comandoCli } = await modulo("adaptadores/gerar.mjs")
     const { doKit } = await modulo("nucleo/despacho.mjs")
 
@@ -114,7 +114,6 @@ export default Plugin.define({
       if (!cfg.ativo) return
       const estado = lerEstado(cfg.principal)
       if (estado.agentes[sessionID]) {
-        const agenteAtual = estado.agentes[sessionID]
         const r: any = await ctx.session.context({ sessionID })
         const msgs: any[] = Array.isArray(r) ? r : r?.data || r?.messages || []
         const assistentes = msgs.filter((m) => m.type === "assistant" || m.role === "assistant")
@@ -132,12 +131,8 @@ export default Plugin.define({
           cache += Number(u.cache?.read ?? u.cache_read_input_tokens ?? 0)
         }
         const uso = entrada || saida || cache ? { modelo, entrada, saida, cache } : null
-        const res = encerrar(cfg, sessionID, (ultima?.content || []).filter((c: any) => c.type === "text").map((c: any) => c.text).join("\n"), { uso })
-        if (res?.semVeredito && !res.cobrouVeredito) {
-          atualizar(cfg.principal, (st: any) => { if (st.agentes[sessionID]) st.agentes[sessionID].cobrouVeredito = true })
-          registrarMelhoria(cfg, { tipo: "sem veredito", texto: "terminou sem VEREDITO e foi cobrado", ia: "opencode", agente: agenteAtual.agente })
-          await ctx.session.prompt({ sessionID, text: '[kit] faltou o veredito. Repita o retorno terminando com "VEREDITO: APROVADO" ou "VEREDITO: REPROVADO"', delivery: "queue" })
-        }
+        const res = encerrar(cfg, sessionID, (ultima?.content || []).filter((c: any) => c.type === "text").map((c: any) => c.text).join("\n"), { uso, cobrar: true })
+        if (res?.cobrar) await ctx.session.prompt({ sessionID, text: `[kit] ${res.cobrar.texto}`, delivery: "queue" })
         return
       }
       if ((await paiDe(sessionID)) || ocupadas.has(sessionID)) return

@@ -111,15 +111,19 @@ function paraMensagensOpenAI(messages) {
   return out;
 }
 
-function normalizarToolCalls(calls) {
-  if (!Array.isArray(calls) || !calls.length) return undefined;
-  return calls.map((tc) => {
+// JSON pela metade não vira argumento vazio: executada assim, a chamada gravaria arquivo em branco ou só devolveria "informe caminho".
+function normalizarToolCalls(calls, { noLimite = false } = {}) {
+  if (!Array.isArray(calls) || !calls.length) return { calls: undefined, cortada: false };
+  let cortada = false;
+  const prontas = calls.map((tc) => {
     let args = tc.function?.arguments;
     if (typeof args === 'string') {
-      try { args = JSON.parse(args || '{}'); } catch { args = {}; }
+      if (noLimite && !args.trim()) cortada = true;
+      try { args = JSON.parse(args || '{}'); } catch { args = {}; cortada = true; }
     }
     return { id: tc.id, function: { name: tc.function?.name || '', arguments: args || {} } };
   });
+  return { calls: prontas, cortada };
 }
 
 function postarSseOpenAI(url, { headers = {}, body = '', signal, onEvento }) {
@@ -178,9 +182,10 @@ function postarSseOpenAI(url, { headers = {}, body = '', signal, onEvento }) {
       });
       res.on('end', () => {
         if (buf.trim()) processar(buf);
-        const toolCalls = normalizarToolCalls([...callsPorIdx.entries()].sort((a, b) => a[0] - b[0]).map(([, v]) => v));
+        // Os argumentos seguem em texto: quem interpreta, e percebe o corte, é chamarOpenAI.
+        const toolCalls = [...callsPorIdx.entries()].sort((a, b) => a[0] - b[0]).map(([, v]) => v);
         const final = {
-          choices: [{ finish_reason: doneReason || 'stop', message: { role: 'assistant', content, reasoning_content: thinking, ...(toolCalls ? { tool_calls: toolCalls } : {}) } }],
+          choices: [{ finish_reason: doneReason || 'stop', message: { role: 'assistant', content, reasoning_content: thinking, ...(toolCalls.length ? { tool_calls: toolCalls } : {}) } }],
           usage: usage || {},
         };
         ok({ ok: true, status: res.statusCode, json: async () => final, text: async () => JSON.stringify(final) });
@@ -236,7 +241,7 @@ export async function chamarOpenAI({ url, modelo, messages, tools, timeoutMs, fe
   const dados = await res.json();
   const choice = dados?.choices?.[0] || {};
   const msg = choice.message || {};
-  const toolCalls = normalizarToolCalls(msg.tool_calls);
+  const { calls: toolCalls, cortada } = normalizarToolCalls(msg.tool_calls, { noLimite: choice.finish_reason === 'length' });
   const usage = dados?.usage || {};
   const durNs = Math.max(1, (Date.now() - inicio) * 1e6);
   return {
@@ -247,6 +252,7 @@ export async function chamarOpenAI({ url, modelo, messages, tools, timeoutMs, fe
       ...(toolCalls ? { tool_calls: toolCalls } : {}),
     },
     done_reason: choice.finish_reason || 'stop',
+    ...(cortada ? { chamadaCortada: true } : {}),
     prompt_eval_count: Number(usage.prompt_tokens || 0),
     eval_count: Number(usage.completion_tokens || 0),
     ...(Number(usage.cost) > 0 ? { custoUsd: Number(usage.cost) } : {}),

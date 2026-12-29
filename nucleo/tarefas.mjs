@@ -2,7 +2,7 @@
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { casa, contarLinhas, ehManifesto, lerLista, relativo } from './caminhos.mjs';
+import { barras, casa, contarLinhas, ehConfigDeLint, ehConfigDeTeste, ehDocumento, ehManifesto, ehTeste, lerLista, relativo } from './caminhos.mjs';
 import { perigo } from './seguranca.mjs';
 
 const APELIDOS = {
@@ -158,16 +158,39 @@ export function prontas(cfg) {
   return lote;
 }
 
-// Texto dos manifestos de dependência do projeto, para conferir se a lib da task existe mesmo.
-function manifestos(raiz) {
+// Validar o plano inteiro pergunta isto uma vez por task: a resposta vale por alguns segundos.
+let lista = { raiz: '', quando: 0, arquivos: [] };
+function arquivosDoProjeto(raiz) {
+  if (lista.raiz === raiz && Date.now() - lista.quando < 3000) return lista.arquivos;
   let arquivos;
   try {
     arquivos = execFileSync('git', ['-C', raiz, 'ls-files', '--cached', '--others', '--exclude-standard'], { encoding: 'utf8', maxBuffer: 50e6, stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true }).split('\n');
   } catch {
     arquivos = fs.readdirSync(raiz, { recursive: true }).map(String).filter((f) => !/(^|[\\/])(node_modules|\.git|\.worktrees)[\\/]/.test(f));
   }
-  return arquivos.filter((f) => ehManifesto(f) && !/\.dproj$/i.test(f))
-    .map((f) => { try { return fs.readFileSync(path.join(raiz, f), 'utf8'); } catch { return ''; } }).join('\n').toLowerCase();
+  lista = { raiz, quando: Date.now(), arquivos: arquivos.filter(Boolean).map(barras) };
+  return lista.arquivos;
+}
+
+// Texto dos manifestos de dependência do projeto, para conferir se a lib da task existe mesmo.
+const manifestos = (raiz) => arquivosDoProjeto(raiz).filter((f) => ehManifesto(f) && !/\.dproj$/i.test(f))
+  .map((f) => { try { return fs.readFileSync(path.join(raiz, f), 'utf8'); } catch { return ''; } }).join('\n').toLowerCase();
+
+// "Copiar de publica.ts" sem publica.ts em LER: o agente é mandado abrir um arquivo que a trava recusa.
+function citadosForaDoEscopo(cfg, t) {
+  const texto = ['OBJ', 'CONTRATO', 'FAZER', 'TESTES', 'NOTAS'].map((c) => t.campos[c] || '').join('\n');
+  const citados = [...new Set(lerLista(texto).map((a) => a.caminho))].filter((c) => /\.\w+$/.test(c) && !/[*?]/.test(c));
+  if (!citados.length) return [];
+  const doEscopo = [...t.escrita, ...t.leitura];
+  const temNome = (c) => doEscopo.some((a) => casa(a.caminho, c) || path.posix.basename(a.caminho) === c);
+  const soltos = citados.filter((c) => !temNome(c));
+  if (!soltos.length) return [];
+  const todos = arquivosDoProjeto(cfg.raiz).filter((f) => !ehManifesto(f) && !ehConfigDeTeste(f) && !ehConfigDeLint(f) && !ehTeste(f) && !ehDocumento(f, cfg.docsDir));
+  return soltos.flatMap((c) => {
+    const achados = todos.filter((f) => f === c || f.endsWith(`/${c}`));
+    // Nome comum demais (index.ts) não diz qual é: melhor calar que acusar o arquivo errado.
+    return achados.length === 1 ? [achados[0]] : [];
+  }).filter((c, i, l) => l.indexOf(c) === i && !doEscopo.some((a) => casa(a.caminho, c))).slice(0, 5);
 }
 
 // Caractere que encadeia, redireciona ou expande algo no shell.
@@ -203,6 +226,7 @@ export function validar(cfg, t) {
   for (const c of ['CONTRATO', 'LIB', 'PRONTO']) if (lacuna(t.campos[c] || '')) p.push(`${c} ainda com lacuna (<preencher>, TODO ou "a definir")`);
   if (t.campos.ARQ && !t.escrita.length) p.push('ARQ sem caminho de arquivo');
 
+  const todas = listarTasks(cfg, { arquivadas: true });
   const criadoAntes = (caminho) => t.dep.some((d) => acharTask(cfg, d)?.escrita.some((e) => casa(e.caminho, caminho)));
   const fora = (caminho) => relativo(cfg.raiz, caminho) === null;
   const motivoFora = `fora de ${cfg.raiz}, e o agente só mexe dentro dela. Monorepo: planeje e execute com o kit na raiz do repositório`;
@@ -219,13 +243,17 @@ export function validar(cfg, t) {
     if (!fs.existsSync(abs)) { if (!criadoAntes(l.caminho)) p.push(`LER ${l.caminho}: não existe`); continue; }
     if (fs.statSync(abs).isDirectory()) { p.push(`LER ${l.caminho}: é pasta; liste os arquivos`); continue; }
     const n = contarLinhas(abs);
-    if (l.faixa && l.faixa[1] > n) p.push(`LER ${l.caminho}:${l.faixa.join('-')}: arquivo tem ${n} linhas`);
-    if (!l.faixa && n > cfg.limites.linhasPorLeitura) p.push(`LER ${l.caminho}: ${n} linhas; informe a faixa (arquivo:ini-fim)`);
+    // Arquivo que nasceu em outra task do plano: quando esta foi escrita, ninguém sabia o tamanho. O MAPA do pacote mostra as linhas.
+    const nasceuNoPlano = () => todas.some((x) => x.id !== t.id && x.escrita.some((e) => e.novo && casa(e.caminho, l.caminho)));
+    const nota = (l.faixa ? l.faixa[1] > n : n > cfg.limites.linhasPorLeitura) && nasceuNoPlano() ? 'aviso: ' : '';
+    if (l.faixa && l.faixa[1] > n) p.push(`${nota}LER ${l.caminho}:${l.faixa.join('-')}: arquivo tem ${n} linhas`);
+    if (!l.faixa && n > cfg.limites.linhasPorLeitura) p.push(`${nota}LER ${l.caminho}: ${n} linhas; informe a faixa (arquivo:ini-fim)`);
   }
+  for (const c of citadosForaDoEscopo(cfg, t)) p.push(`aviso: a task cita ${c}, que não está em ARQ, LER nem PADRÃO: o agente não vai poder abrir. Precisa dele → ponha em LER`);
 
   if (t.escrita.length && t.escrita.every((a) => a.teste) && !/teste/i.test(t.campos.TIPO || '')) p.push('ARQ só tem teste: junte com a task do código (ou TIPO: teste, se é só cobertura)');
 
-  const ids = new Set(listarTasks(cfg, { arquivadas: true }).map((x) => x.id));
+  const ids = new Set(todas.map((x) => x.id));
   for (const d of t.dep) if (!ids.has(d)) p.push(`DEP ${d}: não existe`);
 
   const testes = (t.campos.TESTES || '').split(/\s+·\s+|\n/).filter((x) => /\w/.test(x)).length;

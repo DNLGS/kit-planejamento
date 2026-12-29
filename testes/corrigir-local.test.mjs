@@ -142,6 +142,17 @@ test('formatação reprovada no PRONTO volta como FORMATAR, sem correção pelo 
   assert.doesNotMatch(r.resposta, /CORREÇÃO PELO TESTE/);
 });
 
+test('verificador local: só a formatação reprovou → pede FORMATAR sem reprovar a task', async (t) => {
+  const p = comPrettier('src/cfop.mjs tests/cfop.test.mjs');
+  t.after(p.fim);
+  fs.writeFileSync(path.join(p.raiz, 'src/cfop.mjs'), 'export function validarCfop(v) {\n  const feio = v.trim();\n  return feio;\n}\n\nexport function ano() {\n  return 2027;\n}\n');
+  const m = mockOllama([]);
+  const r = await executarLocal({ cfg: p.cfg, agente: 'verificador', pedido: montarPedidoLocal({ task: 'T-012', instrucao: 'Verifique' }), fetchFn: m.fetchFn });
+  assert.equal(m.chamadas.length, 0);
+  assert.match(r.resposta, /\nFORMATAR: src\/cfop\.mjs$/m);
+  assert.doesNotMatch(r.resposta, /prettier[^\n]*: falhou/);
+});
+
 test('formatador que nem rodou mostra o erro em vez de pedir FORMATAR; o que passou não vira ruído', op, async (t) => {
   const quebrado = comPrettier('src/cfop.mjs src/sumiu.mjs');
   t.after(quebrado.fim);

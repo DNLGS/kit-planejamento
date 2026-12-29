@@ -220,7 +220,12 @@ test('hook do Antigravity: delega com pacote, fecha o escopo, colhe anotação e
 
   const tr = c.p('sub1.jsonl');
   fs.writeFileSync(tr, `${JSON.stringify({ text: 'FEITO: x\nANOTAR: bug: emitir aceita CFOP vazio' })}\n`);
-  assert.deepEqual(c.hookAgy({ ...base, conversationId: 'conv-sub-1', transcriptPath: tr, hookEventName: 'Stop', terminationReason: 'NO_TOOL_CALL' }), { decision: 'allow' });
+  const pararSub = () => c.hookAgy({ ...base, conversationId: 'conv-sub-1', transcriptPath: tr, hookEventName: 'Stop', terminationReason: 'NO_TOOL_CALL' });
+  // Disse FEITO sem gravar nada: o vigia cobra uma vez e não prende o agente na segunda.
+  const cobranca = pararSub();
+  assert.equal(cobranca.decision, 'continue');
+  assert.match(cobranca.reason, /não gravou nenhum arquivo/);
+  assert.deepEqual(pararSub(), { decision: 'allow' });
   assert.match(ler(path.join(p.raiz, '.kit/fila/aprendizados.jsonl')), /CFOP vazio/);
 
   // Revisor assíncrono: reporta VEREDITO via send_message (PostToolUse grava antes do Stop; Stop com resumo não apaga).
@@ -425,6 +430,20 @@ test('hook do Claude: falha não segura outra sessão, veredito ausente é cobra
   assert.equal(fim('Tudo certo.', { stop_hook_active: true }), null);
   assert.equal(fim('VEREDITO: APROVADO'), null);
   assert.equal(JSON.parse(ler(path.join(p.raiz, '.kit/estado.json'))).vereditos['T-012'].revisor.veredito, 'APROVADO');
+
+  // Verificador que aprova sem rodar a suíte: não grava, é cobrado, e o orquestrador é avisado se ele insistir.
+  const ve = h('A', 'PreToolUse', { tool_name: 'Agent', tool_input: { subagent_type: 'verificador', prompt: 'TASK: T-012' } }).hookSpecificOutput.updatedInput.prompt;
+  const tv = c.p('v1.jsonl');
+  fs.writeFileSync(tv, JSON.stringify({ message: { content: ve } }));
+  const fimV = (texto, extra) => h('A', 'SubagentStop', { agent_id: 'v1', agent_type: 'verificador', agent_transcript_path: tv, last_assistant_message: texto, ...extra });
+  const semProva = fimV('SUITE: tudo certo\nVEREDITO: APROVADO');
+  assert.equal(semProva.decision, 'block');
+  assert.match(semProva.reason, /não foi gravado: suíte não rodou/);
+  assert.equal(fimV('VEREDITO: APROVADO', { stop_hook_active: true }), null);
+  assert.equal(JSON.parse(ler(path.join(p.raiz, '.kit/estado.json'))).vereditos['T-012'].verificador, undefined);
+  const volta = h('A', 'PostToolUse', { tool_name: 'Agent', tool_input: { subagent_type: 'verificador', prompt: ve }, tool_response: { agentId: 'v1' } });
+  assert.match(volta.hookSpecificOutput.additionalContext, /APROVADO do verificador não foi gravado/);
+  assert.match(c.rodar(p.raiz, 'melhorias').stdout, /vigia · 1x[^\n]*verificador[^\n]*\n {2}aprovou sem prova: suíte não rodou/);
 
   // CLAUDE_PROJECT_DIR no checkout principal, sessão numa worktree: o planejador lê e escreve na worktree.
   const wt = path.join(p.raiz, '.claude/worktrees/x');

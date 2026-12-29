@@ -10,6 +10,7 @@ import { noCheckout } from './caminhos.mjs';
 import { edicoesDe } from './despacho.mjs';
 import { atualizar, garantirPasta, textoDaTrava, travar } from './estado.mjs';
 import { mascarar } from './seguranca.mjs';
+import { guardarProva } from './vigia.mjs';
 
 const ENTIDADES = { lt: '<', gt: '>', quot: '"', apos: "'", amp: '&' };
 const decodificar = (s) => s.replace(/<!\[CDATA\[([\s\S]*?)\]\]>|&(?:#x([\da-f]+)|#(\d+)|(lt|gt|quot|apos|amp));/gi, (_, c, h, d, n) =>
@@ -104,6 +105,7 @@ export function rodarSuite(cfg, { sessao, espera = 9 * 60e3 } = {}) {
     // Guarda quando começou: edição feita durante a suíte não conta como testada.
     atualizar(principal, (e) => {
       e.testes = { status: rel.status, inicio, raiz, sessao: sessao || null };
+      guardarProva(e, 'suite', { status: rel.status, inicio, raiz, resumo: rel.texto.match(/^Total .+$/m)?.[0] || '' });
       for (const arqs of edicoesDe(e, sessao)) for (const [f, q] of Object.entries(arqs)) if (q < inicio && noCheckout(raiz, f)) delete arqs[f];
       if (rel.status !== 'FALHOU') for (const [f, q] of Object.entries(e.sujo)) if (q < inicio && (noCheckout(raiz, f) || !fs.existsSync(f))) delete e.sujo[f];
     });

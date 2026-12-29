@@ -358,7 +358,7 @@ const HTML_PAINEL = `<!doctype html>
   .ia-claude { background: #3b2a1e; color: #f0a868; }
   .ia-antigravity { background: #2d2347; color: var(--roxo); }
   .ia-opencode { background: #1e3147; color: var(--azul); }
-  .t-bloqueio, .t-erro, .st-FALHOU { background: #3d1c1e; color: #ff8078; }
+  .t-bloqueio, .t-erro, .t-vigia, .st-FALHOU { background: #3d1c1e; color: #ff8078; }
   .st-PASSOU, .t-edicao { background: #173624; color: var(--ok); }
   .t-passo, .t-etapa { background: #1d3540; color: var(--ciano); }
   .t-delegar, .t-inicio, .t-fim { background: #262c36; color: #c9d1d9; }
@@ -367,7 +367,7 @@ const HTML_PAINEL = `<!doctype html>
   .barra > div { height: 100%; background: linear-gradient(90deg, var(--ciano), var(--azul)); transition: width .25s; }
   .feed { max-height: 560px; overflow-y: auto; display: grid; gap: 4px; font-size: 12.5px; }
   .ev { display: grid; grid-template-columns: 64px 72px 86px 1fr; gap: 8px; align-items: baseline; padding: 5px 8px; border-radius: 6px; background: rgba(255,255,255,.02); border-left: 2px solid transparent; }
-  .ev.bloqueio, .ev.erro { border-left-color: var(--erro); background: rgba(248,81,73,.07); }
+  .ev.bloqueio, .ev.erro, .ev.vigia { border-left-color: var(--erro); background: rgba(248,81,73,.07); }
   .ev.edicao { border-left-color: var(--ok); }
   .ev.etapa, .ev.passo { border-left-color: var(--ciano); }
   .ev.teste, .ev.build { border-left-color: var(--aviso); }
@@ -522,7 +522,7 @@ function passaFiltro(ev) {
   if (ia && ev.ia !== ia) return false;
   const f = st.tipoFiltro;
   if (f === 'acoes' && !['acao', 'edicao', 'delegar', 'inicio', 'fim'].includes(ev.tipo)) return false;
-  if (f === 'bloqueios' && !['bloqueio', 'erro'].includes(ev.tipo)) return false;
+  if (f === 'bloqueios' && !['bloqueio', 'erro', 'vigia'].includes(ev.tipo)) return false;
   if (f === 'local' && !(ev.ia === 'ollama' || ['passo', 'etapa'].includes(ev.tipo))) return false;
   if (f === 'validacao' && !['teste', 'build'].includes(ev.tipo)) return false;
   const q = $('busca').value.trim().toLowerCase();

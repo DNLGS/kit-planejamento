@@ -7,12 +7,14 @@ import path from 'node:path';
 import { ehAnsi, TROCAS } from './ansi.mjs';
 import { buscar, carregar, formatar, pegarFila } from './aprendizados.mjs';
 import { comandoBuild } from './build.mjs';
-import { comandosDe, emPedacos, jaExistem, juntarFaixas, perfilDe, tetoLeitura, SAIDA_LONGA } from './escopo.mjs';
-import { barras, contarLinhas, ehTeste, lerTexto, MAX_LINHAS_MD, relativo } from './caminhos.mjs';
+import { comandosDe, dicaSaidaLonga, emPedacos, jaExistem, juntarFaixas, perfilDe, tetoLeitura } from './escopo.mjs';
+import { barras, contarLinhas, ehTeste, lerTexto, MAX_LINHAS_MD } from './caminhos.mjs';
 import { mapa, textoDoMapa } from './mapa.mjs';
 import { comandosDoPronto, direta, ehFormatadorEmMassa, proximoId, semTestador } from './tarefas.mjs';
 
 const MODELOS = path.join(import.meta.dirname, '..', 'textos', 'modelos');
+// Do teto, o mínimo que sobra para regras, aprendizados, mapa e teste vizinho quando a task é longa.
+const PARTE_DO_RESTO = 1 / 4;
 
 const ler = (f) => (fs.existsSync(f) ? fs.readFileSync(f, 'utf8') : '');
 
@@ -62,16 +64,6 @@ function diff(raiz, arquivos) {
   }
 }
 
-// Se a task não couber no teto por causa de CONTRATO longo, move CONTRATO para o fim para preservar FAZER, TESTES e PRONTO.
-function priorizarTask(texto, limite) {
-  if (texto.length <= limite) return texto;
-  const m = texto.match(/^(- (?:\*\*)?CONTRATO\b[\s\S]*?)(?=\n- [^\s]|(?![\s\S]))/m);
-  if (!m) return texto;
-  const antes = texto.slice(0, m.index).trimEnd();
-  const depois = texto.slice(m.index + m[1].length).trimStart();
-  return depois ? `${antes}\n${depois}\n${m[1]}` : texto;
-}
-
 // Arquivos do escopo que não cabem numa leitura, com as faixas da task: sem isto o agente abre inteiro e é barrado.
 function grandes(raiz, itens, max) {
   const porArquivo = new Map();
@@ -99,17 +91,17 @@ export function montar({ cfg, ia, agente, task, worktree, liberados = [], cli, n
   const perfil = perfilDe(agente);
   const raiz = worktree || cfg.raiz;
   const teto = cfg.limites.pacote;
-  // partes encolhem no teto; fixos nunca são cortados: sem eles o agente adivinha comando e formato.
+  // partes encolhem no teto; inteiras e fixos nunca são cortados: sem eles o agente adivinha a task, o comando e o formato.
+  const inteiras = [];
   const partes = [];
   const fixos = [];
   // PowerShell 5.1 (Antigravity no Windows) não aceita "&&": usa Set-Location com ";".
   const mudarPasta = (p) => (ia === 'antigravity' ? `Set-Location "${p}"; <comando>` : `cd "${p}" && <comando>`);
-  if (worktree) partes.push(`PASTA: ${worktree}\nTrabalhe só nela, com caminhos absolutos. Comandos: ${mudarPasta(worktree)}`);
+  if (worktree) inteiras.push(`PASTA: ${worktree}\nTrabalhe só nela, com caminhos absolutos. Comandos: ${mudarPasta(worktree)}`);
 
-  let idxTask = -1;
   if (task && perfil.base !== 'escriba') {
-    idxTask = partes.length;
-    partes.push(`# TASK\n${task.texto}`);
+    // Cortada, o agente ia buscar o resto no documento, que na worktree pode estar velho, ou adivinhava os casos de TESTES.
+    inteiras.push(`# TASK\n${task.texto}`);
     const c = citados(cfg, task.texto);
     if (c) partes.push(`# REGRAS CITADAS\n${c}`);
     if (perfil.base !== 'verificador') {
@@ -191,7 +183,7 @@ export function montar({ cfg, ia, agente, task, worktree, liberados = [], cli, n
   const build = perfil.build && cli ? comandoBuild(cfg) : null;
   if (build && !build.preservar) comandos.push(`"build" já roda ${build.comando}: não rode à parte, mesmo que o pedido ou PRONTO cite.`);
   // Sem isto o agente filtra a saída com grep, é barrado e perde uma rodada.
-  if (comandosDaTask && perfil.shell.length) comandos.push(SAIDA_LONGA);
+  if (comandosDaTask && perfil.shell.length) comandos.push(dicaSaidaLonga(ia));
   // PRONTO de task antiga pode citar o formatador do projeto inteiro: sem este aviso, o agente tenta ou reclama que falta o comando.
   if (perfil.shell.length) {
     for (const c of comandosDoPronto(task).livres.filter((x) => ehFormatadorEmMassa(x, cfg))) comandos.push(`"${c}" em PRONTO formata o projeto inteiro: não rode nem devolva FALTA; é do orquestrador.`);
@@ -210,16 +202,15 @@ export function montar({ cfg, ia, agente, task, worktree, liberados = [], cli, n
   if (perfil.suite && cfg.comandos.coverage) fixos.push(`COBERTURA MÍNIMA: ${cfg.coberturaMinima}%`);
 
   const fixo = fixos.join('\n\n');
-  const cabe = Math.max(0, teto - fixo.length);
-  if (idxTask >= 0 && task) partes[idxTask] = `# TASK\n${priorizarTask(task.texto, cabe)}`;
-  let corpo = partes.join('\n\n');
-  if (corpo.length > cabe) {
-    const taskRel = task?.arquivo ? relativo(cfg.raiz, task.arquivo) : null;
-    const ondeTask = taskRel && task?.linha && task?.linhaFim ? `${taskRel}:${task.linha}-${task.linhaFim}` : taskRel;
-    const aviso = `\n… pacote cortado em ${teto} caracteres${ondeTask ? ` (resto da task: ${ondeTask})` : ''}`;
-    corpo = `${corpo.slice(0, Math.max(0, cabe - aviso.length))}${aviso}`;
+  const inteiro = inteiras.join('\n\n');
+  // Task longa não pode zerar o resto: regra citada e mapa sempre têm um pedaço.
+  const cabe = Math.max(teto - fixo.length - inteiro.length, Math.floor(teto * PARTE_DO_RESTO));
+  let resto = partes.join('\n\n');
+  if (resto.length > cabe) {
+    const aviso = `\n… pacote cortado aqui (${teto} caracteres)${inteiro ? '; a task acima está inteira' : ''}`;
+    resto = `${resto.slice(0, Math.max(0, cabe - aviso.length))}${aviso}`;
   }
-  corpo = [corpo, fixo].filter(Boolean).join('\n\n');
+  let corpo = [inteiro, resto, fixo].filter(Boolean).join('\n\n');
 
   if (perfil.base === 'revisor') {
     const d = diff(raiz, (task ? task.escrita : liberados).map((a) => a.caminho));

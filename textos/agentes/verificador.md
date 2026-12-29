@@ -20,6 +20,7 @@ ANOTAR: bug|falha: <lição que serve a outra task>
 VEREDITO: APROVADO | REPROVADO
 
 - REPROVADO: teste falhou, lint com erro, o runner disse que nenhum teste rodou, cobertura pedida abaixo do mínimo.
+- O kit confere: APROVADO sem a suíte verde rodada por você não é gravado.
 - Relatório sem total por teste: copie o resumo do "Fim da saída". Não há resumo → `SUITE: <status>, sem totais`. Falta de total não reprova.
 - Teste pulado não é teste aprovado: conte à parte.
 - Falha só de ambiente (variável, banco, porta): `VEREDITO: REPROVADO - AMBIENTE` e o que falta. Impede concluir, mas não conta como rodada do programador.

@@ -18,7 +18,8 @@ export const FOLGA = 1300;
 // Não é defeito do código: mandar o modelo "corrigir" só estraga o que está certo.
 const AMBIENTE = /^\[kit\] |ECONNREFUSED|ECONNRESET|ETIMEDOUT|ENOTFOUND|EADDRINUSE|EACCES|P1001|password authentication failed|ERR_MODULE_NOT_FOUND[^\n]*node_modules|is not recognized|não é reconhecido|command not found|No test files found/m;
 
-const semCor = (s) => String(s).replace(/\x1b\[[\d;]*[A-Za-z]/g, '');
+export const semCor = (s) => String(s).replace(/\x1b\[[\d;]*[A-Za-z]/g, '');
+export const ehFalhaDeAmbiente = (saida) => AMBIENTE.test(semCor(saida));
 
 // Quantos testes falharam, no formato de vitest, jest, node --test, pytest, mocha, dotnet e go. null = a saída não diz (nem chegou a rodar).
 export function quantasFalhas(saida) {
@@ -147,7 +148,7 @@ const parou = (e) => ` (interrompida: ${e.message.slice(0, 200)})`;
 export async function corrigirPeloTeste({ dir, arquivos, original, baseDe, pedido, perguntar, gravar, testar, log = () => {}, voltas = VOLTAS, pensar = false, guia = '' }) {
   let atual = testar();
   if (atual.passou) return null;
-  if (AMBIENTE.test(semCor(atual.saida))) return { passou: false, ambiente: true, resultado: atual, texto: 'CORREÇÃO PELO TESTE: não tentei, a falha é do ambiente ou da trava, não do código' };
+  if (ehFalhaDeAmbiente(atual.saida)) return { passou: false, ambiente: true, resultado: atual, texto: 'CORREÇÃO PELO TESTE: não tentei, a falha é do ambiente ou da trava, não do código' };
   const falhasDe = (r) => (r.passou ? 0 : quantasFalhas(r.saida) ?? Infinity);
   const inicio = falhasDe(atual);
   const mudadas = [];
@@ -203,7 +204,7 @@ export async function corrigirPeloTeste({ dir, arquivos, original, baseDe, pedid
             return e.texto && reprovados.has(soCodigo(ts(), f.rel, e.texto)) ? { erro: 'Esse código já reprovou no teste. Releia o que o teste esperava e o que veio, e mude a condição ou o valor.' } : e;
           },
           antes,
-          2,
+          { tentativas: 2 },
         );
         r = await pedir(texto, 'O CÓDIGO COMPILA, MAS REPROVOU NO TESTE. O teste está certo.');
         // Vendo o código errado, modelo pequeno o repete. Sem ele à vista, escreve pelo pedido.

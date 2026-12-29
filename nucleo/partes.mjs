@@ -11,6 +11,7 @@ import { semTestador } from './tarefas.mjs';
 
 export const MARCA = 'KIT: falta escrever';
 const TENTATIVAS = 4;
+const semLinha = (erro) => String(erro).replace(/\blinha \d+/g, 'linha');
 // Repetir com a mesma temperatura devolve o mesmo erro; com min_p=0.05, 0.75 mantém diversidade sem degradar sintaxe.
 const TEMPERATURAS = [0.1, 0.3, 0.55, 0.75];
 const CALA_ERRO = /@ts-(ignore|nocheck|expect-error)|\bas\s+any\b|\bas\s+unknown\s+as\b/;
@@ -347,7 +348,8 @@ export function escritor({ dir, rel, perguntar, gravar, aindaNaoExistem = [], se
 
   // Pede, encaixa, grava e confere; o erro volta para o modelo. Devolve { texto } aceito ou { erro }.
   // alvo: a função pedida (null = esqueleto). A resposta já começa com a assinatura dela: ele não repete o arquivo nem muda o contrato.
-  const tentar = async (alvo, pergunta, aplicar, anterior, tentativas = TENTATIVAS) => {
+  // jaFalhou: erro com que a mesma função terminou da outra vez. Voltou igual: o modelo não tem saída nova, e insistir só gasta tempo.
+  const tentar = async (alvo, pergunta, aplicar, anterior, { tentativas = TENTATIVAS, jaFalhou = '' } = {}) => {
     const prefillCompleto = `\`\`\`${linguagem}\n${alvo ? `${alvo.margem}${alvo.assinatura} {\n` : ''}`; // com o recuo do arquivo que ele está vendo
     const prefillLivre = `\`\`\`${linguagem}\n`;
     const vistos = new Set();
@@ -398,6 +400,7 @@ export function escritor({ dir, rel, perguntar, gravar, aindaNaoExistem = [], se
         recado = `\n\nA TENTATIVA ANTERIOR FOI RECUSADA: ${ultimo}${novo.marcado ? `\nCorrija a linha marcada com ← ERRO e devolva o código inteiro, sem a marca:\n\`\`\`${linguagem}\n${novo.marcado}\n\`\`\`` : ''}`;
       }
       log(`[local] ${rel}: ${alvo ? alvo.nome : 'esqueleto'}, tentativa ${n + 1} recusada: ${ultimo.split('\n').slice(0, 3).join(' | ').slice(0, 400)}`);
+      if (jaFalhou && n && semLinha(ultimo) === semLinha(jaFalhou)) break;
     }
     return { erro: ultimo };
   };
@@ -525,6 +528,7 @@ export async function escreverPorPartes({ dir, rel, base, pedido, perguntar, gra
       `${base}\n\nARQUIVO ATUAL, ${rel}:\n\`\`\`${linguagem}\n${visao.trimEnd()}\n\`\`\`\n\nPEDIDO\n${pedidoFuncao}\n\nESCREVA AGORA só ${f.dono ? `o método ${f.nome} da classe ${f.dono}` : `a função ${f.nome}`}, inteiro, com esta assinatura:\n${f.assinatura}\n\nNão repita o resto do arquivo. Precisa de import novo → ponha a linha do import antes.`,
       (codigo) => encaixar(ts(), rel, texto, f, codigo),
       texto,
+      { jaFalhou: prontas === undefined ? '' : falhas.get(f) },
     );
     if (r.texto) { texto = r.texto; feitas.push(f.nome); falhas.delete(f); } else {
       falhas.set(f, r.erro);

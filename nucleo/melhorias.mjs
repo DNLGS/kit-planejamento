@@ -15,7 +15,9 @@ const RESOLVIDO = 'resolvido';
 const RECENTE = 2 * 3600e3;
 // Erros e atritos no disjuntor consideram só eventos recentes (24 h) e posteriores à última instalação do kit.
 const JANELA_DISJUNTOR = 24 * 3600e3;
-const ORDEM = ['erro', 'sugestao', 'sem veredito', 'bloqueio'];
+const ORDEM = ['erro', 'sugestao', 'sem veredito', 'vigia', 'bloqueio'];
+// Não é defeito do kit: só entra em atritos se já foi dado como corrigido e voltou.
+const SEM_ATRITO = ['bloqueio', 'sugestao', 'vigia'];
 const arquivo = () => path.join(INSTALADO(), 'melhorias.jsonl');
 const instaladoEm = () => {
   const q = lerJson(path.join(INSTALADO(), 'instalado.json')).valor?.quando;
@@ -153,7 +155,7 @@ export function disjuntor(cfg, { taskId = null, estado = null } = {}) {
   const bloqRep = grupos.find((g) => g.tipo === 'bloqueio' && !g.normal && lim.bloqueiosRepetidos > 0 && g.recentes >= lim.bloqueiosRepetidos);
   if (bloqRep) motivos.push(`bloqueio repetido ${bloqRep.recentes}x em ${RECENTE / 3600e3} h [${bloqRep.chave}]`);
 
-  const atritos = grupos.filter((g) => ((g.tipo !== 'bloqueio' && g.tipo !== 'sugestao') || g.voltou) && g.vezesRecentes > 0);
+  const atritos = grupos.filter((g) => (!SEM_ATRITO.includes(g.tipo) || g.voltou) && g.vezesRecentes > 0);
   const totalAtritos = atritos.reduce((s, g) => s + g.vezesRecentes, 0);
   if (lim.atritos > 0 && totalAtritos >= lim.atritos) motivos.push(`${totalAtritos} atritos abertos do kit (${atritos.length} tipos)`);
 

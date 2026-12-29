@@ -5,7 +5,7 @@ import { TROCAS } from './ansi.mjs';
 import { logDoBuild } from './build.mjs';
 import { barras, casa, contarLinhas, ehConfigDeLint, ehConfigDeTeste, ehDependencia, ehDocumento, ehManifesto, ehRelatorioTeste, ehTeste, mesmo, relativo } from './caminhos.mjs';
 import { comandoTocaSegredo, ehSegredo, perigo } from './seguranca.mjs';
-import { comandosDoPronto, ehFormatadorEmMassa, META, semTestador } from './tarefas.mjs';
+import { comandosDoPronto, ehFormatador, ehFormatadorEmMassa, META, semTestador, soConfereFormato } from './tarefas.mjs';
 
 // le: task (ARQ+LER) | projeto (código) | docs · escreve: teste | codigo | docs | null · shell: comandos do config
 // busca: procura no projeto inteiro, mas só abre o que está no escopo
@@ -34,7 +34,10 @@ const COPIA = /\b(cp|copy|Copy-Item)\b[^\n]*\.bak\b/i;
 const FALTA = 'Não contorne. Devolva ao orquestrador: FALTA: <arquivo> — <motivo>';
 
 // Única forma de encurtar a saída que rodar() aceita. O pacote avisa antes; o bloqueio repete.
-export const SAIDA_LONGA = 'Saída longa: só "2>&1 | tail -60" no fim (PowerShell: "| Select-Object -Last 60"), sem grep.';
+// No agente local o kit já devolve só o fim da saída, e o corte trocaria o código de saída do comando pelo do "tail".
+const SAIDA_LONGA = 'Saída longa: só "2>&1 | tail -60" no fim (PowerShell: "| Select-Object -Last 60"), sem grep.';
+export const dicaSaidaLonga = (ia) => (ia === 'ollama' ? 'Rode o comando puro, sem "| tail" nem "| Select-Object": a saída longa já vem cortada, com o fim.' : SAIDA_LONGA);
+export const semCorteDeSaida = (comando) => String(comando || '').trim().replace(/\s*(2>&1)?\s*(\|\s*((tail|head)\s+(-n\s*)?-?|Select-Object\s+-(First|Last)\s+)\d+)?\s*$/i, '');
 
 function permitidos(ctx) {
   const propria = [];
@@ -381,10 +384,26 @@ function rodarKit(ctx, perfil, cmd, dir) {
   return motivo;
 }
 
+// "prettier --check a b" em PRONTO também vale só para a ou só para b: conferir menos arquivos não abre nada novo.
+function ehParteDoFormato(cmd, lista) {
+  if (!soConfereFormato(cmd) || META.test(cmd)) return false;
+  const separar = (c) => {
+    const tokens = (c.match(/"[^"]*"|'[^']*'|\S+/g) || []).map(desaspar);
+    const programa = tokens.findIndex((t) => ehFormatador(t));
+    // Depois de "--config" e parecidas vem o valor da opção, não arquivo a conferir.
+    const valorDeOpcao = (i) => /^--/.test(tokens[i - 1]) && !/^--(check|list-different|verify-no-changes)$/.test(tokens[i - 1]);
+    const ehArquivo = (t, i) => i > programa && !t.startsWith('-') && /[./*]/.test(t) && !valorDeOpcao(i);
+    return { arquivos: tokens.filter(ehArquivo), resto: tokens.filter((t, i) => !ehArquivo(t, i)).join(' ') };
+  };
+  const meu = separar(cmd);
+  return meu.arquivos.length > 0 && lista.filter(soConfereFormato).map(separar)
+    .some((c) => c.resto === meu.resto && meu.arquivos.every((a) => c.arquivos.includes(a)));
+}
+
 function rodar(ctx, perfil) {
   let { dir } = ctx;
   // "cd / Set-Location <pasta da task> &&/;" antes e "2>&1 | tail -20" (ou Select-Object -Last 20) depois não mudam o que é executado.
-  let cmd = String(ctx.comando || '').trim().replace(/\s*(2>&1)?\s*(\|\s*((tail|head)\s+(-n\s*)?-?|Select-Object\s+-(First|Last)\s+)\d+)?\s*$/i, '');
+  let cmd = semCorteDeSaida(ctx.comando);
   const cd = cmd.match(/^(?:cd(?:\s+\/d)?|chdir|Set-Location(?:\s+-(?:Literal)?Path)?)\s+("[^"$`\r\n]+"|'[^'\r\n]+'|[^\s;&|"'`$]+)\s*(?:&&|;)\s*/i);
   if (cd) {
     const destino = cd[1].replace(/^["']|["']$/g, '').replace(/^\/([a-z])\//i, '$1:/');
@@ -402,7 +421,7 @@ function rodar(ctx, perfil) {
     if (!cmd.startsWith(`${c} `)) return false;
     const resto = cmd.slice(c.length);
     return !META.test(EH_BUSCA.test(c) ? semLiteralBusca(resto) : resto);
-  })) return null;
+  }) || ehParteDoFormato(cmd, lista.map(normal))) return null;
   if (COPIA.test(cmd)) return `${perfil.base}: ${SEM_COPIA}`;
   const dicaBusca = perfil.busca || perfil.le === 'projeto'
     ? ' Para busca no projeto inteiro, use um comando simples: git grep -n "<termo>" | rg | Select-String (sem ;, |, $ ou subexpressões).'
@@ -410,7 +429,7 @@ function rodar(ctx, perfil) {
   const dicaExtras = ['teste', 'codigo'].includes(perfil.escreve)
     ? 'comando fixo do projeto entra em comandosExtras (lista ou por agente) no .kit/config.json'
     : `comando fixo do projeto para ${perfil.base} entra em comandosExtras.${perfil.base} (ou comandosExtras["*"]) no .kit/config.json`;
-  const dicaSaida = perfil.shell.length ? ` ${SAIDA_LONGA}` : '';
+  const dicaSaida = perfil.shell.length ? ` ${dicaSaidaLonga(ctx.ia)}` : '';
   return `${perfil.base} só roda, um por vez e sem juntar com outro: ${lista.join(' | ') || 'nada (nenhum comando em .kit/config.json)'}.${dicaSaida}${dicaBusca} Ler e editar arquivo é só pelas ferramentas dedicadas, mesmo que a sessão sugira o shell; ${dicaExtras}`;
 }
 

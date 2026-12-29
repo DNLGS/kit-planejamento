@@ -65,7 +65,7 @@ export function antes(a) {
   const chave = JSON.stringify([motivo, a.caminho || a.comando]);
   if (motivo && !a.jaRegistrados?.has(chave)) {
     a.jaRegistrados?.add(chave);
-    registrar(a.cfg, { tipo: 'bloqueio', texto: motivo, alvo: a.caminho || alvoDo(a.comando), ia: a.ia, agente: a.agente });
+    for (const x of a._caixa || [{ tipo: 'bloqueio', texto: motivo }]) registrar(a.cfg, { ...x, alvo: a.caminho || alvoDo(a.comando), ia: a.ia, agente: a.agente });
   }
   if (motivo) {
     registrarAtividade(a.cfg, { tipo: 'bloqueio', ia: a.ia, agente: quem, agenteId: a.agenteId || '', task: a._task || '', detalhe: motivo, extra: { acao: a.acao, alvo } });

@@ -10,27 +10,31 @@ import { ehAnsi, gravarTrocas, lerFaixa, prepararTrocas, separarTrocas } from '.
 import { lerFila } from './aprendizados.mjs';
 import { painelAtivo, registrarAtividade } from './atividade.mjs';
 import { compilar } from './build.mjs';
-import { barras, ehTeste, lerTexto, relativo, textoDe } from './caminhos.mjs';
+import { barras, contarLinhas, ehTeste, lerTexto, relativo, textoDe } from './caminhos.mjs';
 import { acharTs, checar, consertarImports, textoDosErros } from './checar.mjs';
 import { INSTALADO, lerConfig, lerJson, lerPadrao, PADRAO } from './config.mjs';
-import { corrigirPeloTeste, FOLGA, quantasFalhas, trechoDaFalha } from './corrigir.mjs';
+import { corrigirPeloTeste, ehFalhaDeAmbiente, FOLGA, quantasFalhas, semCor, trechoDaFalha } from './corrigir.mjs';
 import { encerrar, preparar, vincular } from './despacho.mjs';
-import { perfilDe } from './escopo.mjs';
+import { comandosDe, perfilDe, semCorteDeSaida } from './escopo.mjs';
 import { donoAtual } from './estado.mjs';
 import { antes, depoisDeEditar } from './eventos.mjs';
 import { montarGuiaLinguagem } from './guia-linguagem.mjs';
 import { arquivosPorPartes, casosDeTeste, encaixar, escreverPorPartes, escreverTestesPorPartes, exportadosNoContrato, funcoesDe, montarBase, restantes } from './partes.mjs';
+import { registrar } from './melhorias.mjs';
 import { criarPesquisador } from './pesquisa.mjs';
 import { procurar } from './procurar.mjs';
 import { chamarOpenAI, ehProvedorOpenAI, resolverDestinoLocal, statusOpenAI } from './provedor-local.mjs';
 import { ehSegredo } from './seguranca.mjs';
 import { acharTask, comandosDoPronto, ehFormatador, ehFormatadorEmMassa, soConfereFormato } from './tarefas.mjs';
+import { rodarSuite } from './testes.mjs';
 
 const TEXTOS = path.join(import.meta.dirname, '..', 'textos');
 const IGNORAR = new Set(['.git', 'node_modules', '.worktrees', 'dist', 'build', '.next', 'coverage']);
 const MAX_SAIDA_TOOL = 12000;
 const MAX_SAIDA_SHELL = 6000;
 const MAX_RECUSAS = 3;
+// Vezes que o modelo pode rodar o mesmo comando sem gravar nada entre elas: o resultado não muda sozinho.
+const MAX_MESMO_COMANDO = 2;
 // Vezes em que o kit devolve "FEITO" de arquivo que não compila antes de aceitar a resposta.
 const MAX_COBRANCAS = 2;
 const DESISTIU = /^\W*(FALTA|ESCALAR)\b/;
@@ -41,6 +45,8 @@ const MAX_RESPOSTA_CORRIGIR_PENSANDO = 3072;
 const MAX_RESPOSTA_CONVERSA = 4096;
 // O pensamento conta no limite da resposta: sem folga, a edição sai cortada no meio.
 const MAX_RESPOSTA_PENSANDO = 7168;
+// Quem escreve e tem contexto de sobra pode responder mais: arquivo de teste inteiro não cabe em 4096 tokens.
+const PARTE_DA_RESPOSTA = 1 / 4;
 const MAX_CHAMADAS_CORTADAS = 2;
 // Em tokens, o que a pesquisa acrescenta ao pedido.
 const FOLGA_PESQUISA = 1000;
@@ -100,6 +106,8 @@ export function promptSistema(cfg, agente, cli, { raiz = '', task = null } = {})
 export function ferramentasDoPerfil(perfil, { internet = false } = {}) {
   // A fila vem inteira no pedido: com ferramenta de leitura, modelo pequeno tenta abrir "FILA DE APRENDIZADOS" como arquivo.
   if (perfil.base === 'escriba') return [];
+  // Escopo fechado não busca em pasta: oferecer "." como padrão é convidar para a recusa.
+  const umArquivo = perfil.le === 'task' && !perfil.busca;
   const lista = [
     {
       type: 'function',
@@ -121,14 +129,14 @@ export function ferramentasDoPerfil(perfil, { internet = false } = {}) {
       type: 'function',
       function: {
         name: 'buscar_texto',
-        description: 'Busca texto ou regex e devolve arquivo:linha: trecho.',
+        description: `Busca texto ou regex${umArquivo ? ' em um arquivo' : ''} e devolve arquivo:linha: trecho.`,
         parameters: {
           type: 'object',
           properties: {
             padrao: { type: 'string', description: 'Texto ou regex.' },
-            caminho: { type: 'string', description: 'Arquivo ou pasta (padrão ".").' },
+            caminho: { type: 'string', description: umArquivo ? 'Um arquivo de ARQ, LER ou PADRÃO. Pasta é recusada.' : 'Arquivo ou pasta (padrão ".").' },
           },
-          required: ['padrao'],
+          required: umArquivo ? ['padrao', 'caminho'] : ['padrao'],
         },
       },
     },
@@ -239,10 +247,27 @@ export function ferramentasDoPerfil(perfil, { internet = false } = {}) {
   return lista;
 }
 
+// Chamada sem campo obrigatório: a resposta repete o formato inteiro, porque "informe caminho" sozinho o modelo pequeno não resolve.
+function camposQueFaltam(tools, nome, args) {
+  const p = tools.find((x) => x.function.name === nome)?.function.parameters;
+  const faltam = (p?.required || []).filter((c) => args[c] === undefined || args[c] === null);
+  if (!faltam.length) return '';
+  const modelo = Object.fromEntries(p.required.map((c) => [c, `<${p.properties[c].description}>`]));
+  return `ERRO: ${nome} veio sem ${faltam.map((c) => `"${c}"`).join(' e ')}. Nada foi feito. Chame de novo com todos os campos: ${JSON.stringify(modelo)}`;
+}
+
 function cortar(texto, max = MAX_SAIDA_TOOL) {
   const s = String(texto ?? '');
   if (s.length <= max) return s;
   return `${s.slice(0, max)}\n… (cortado em ${max} caracteres; leia faixa específica)`;
+}
+
+// Faixa numerada que termina em linha inteira e diz de onde continuar, em vez de recusar o pedido maior que o limite.
+function mostrarFaixa(abs, ini, fim, total) {
+  let texto = lerFaixa(abs, ini, fim);
+  if (texto.length > MAX_SAIDA_TOOL) texto = texto.slice(0, Math.max(texto.lastIndexOf('\n', MAX_SAIDA_TOOL), 0) || MAX_SAIDA_TOOL);
+  const ultima = ini + texto.split('\n').length - 1;
+  return { texto, ultima, resto: ultima < total ? `\n… mostrei ${ini}-${ultima} de ${total} linhas. Precisa do resto → inicio=${ultima + 1}` : '' };
 }
 
 function limparPensamento(texto) {
@@ -511,20 +536,34 @@ function conferirFormato(ctx, task, arquivos) {
   return linhas;
 }
 
-function conferirTrabalho(ctx, task, base, testePronto = null) {
+// Import de arquivo de ARQ que outra delegação ainda vai criar: na edição pronta, é ordem de trabalho, não defeito dela.
+function faltaNascer(ctx, task, { rel, erros }) {
+  const nomes = erros.map((e) => (e.codigo === 2307 ? e.texto.match(/['"]([^'"]+)['"]/)?.[1] : null));
+  if (!nomes.length || nomes.some((n) => !n?.startsWith('.'))) return null;
+  const semExt = (p) => barras(p).replace(/\.[mc]?[jt]sx?$/i, '');
+  const achados = nomes.map((n) => (task?.escrita || []).find((a) => semExt(a.caminho) === semExt(path.join(path.dirname(rel), n)) && !fs.existsSync(path.resolve(ctx.dir, a.caminho))));
+  return achados.every(Boolean) ? [...new Set(achados.map((a) => a.caminho))] : null;
+}
+
+function conferirTrabalho(ctx, task, base, testePronto = null, { pronta = false } = {}) {
   const arquivos = alterados(ctx);
   const rel = (abs) => relativo(ctx.dir, abs) ?? abs;
   let testou = false;
   const linhas = [`- alterados: ${arquivos.map(rel).join(' · ') || 'nenhum arquivo'}`];
   let motivo = arquivos.length ? '' : 'nenhum arquivo foi alterado';
-  const quebrados = naoCompila(ctx);
+  const todos = naoCompila(ctx);
+  const nascer = pronta ? new Map(todos.map((q) => [q, faltaNascer(ctx, task, q)]).filter(([, f]) => f)) : new Map();
+  const quebrados = todos.filter((q) => !nascer.has(q));
   for (const q of quebrados) linhas.push(`- não compila: ${q.rel}\n${textoDosErros(q.erros)}`);
+  for (const [q, faltam] of nascer) linhas.push(`- aviso: ${q.rel} importa ${faltam.join(', ')}, de ARQ, que ainda não existe`);
   const semConferencia = arquivos.filter((abs) => checar(ctx.dir, abs) === null).map(rel);
   if (semConferencia.length) linhas.push(`- o kit não sabe conferir a sintaxe de: ${semConferencia.join(' · ')}`);
   let teste = null;
   if (quebrados.length) {
     motivo = `${quebrados.map((q) => q.rel).join(', ')} não compila`;
     linhas.push('- testes: não rodei, porque não compila');
+  } else if (nascer.size) {
+    linhas.push('- testes: não rodei; crie antes o arquivo que falta');
   } else if (arquivos.length) {
     teste = testePronto || rodarTestes(ctx, task);
     const { feitos } = teste;
@@ -552,13 +591,22 @@ function executarFerramenta(ctx, nome, rawArgs) {
     const caminho = String(args.caminho || '').trim();
     if (!caminho) return 'ERRO: informe "caminho"';
     const ini = Number.isInteger(Number(args.inicio)) && Number(args.inicio) > 0 ? Number(args.inicio) : undefined;
-    const fim = Number.isInteger(Number(args.fim)) && Number(args.fim) > 0 ? Number(args.fim) : undefined;
-    const faixa = ini || fim ? { ini: ini || 1, qtd: fim ? Math.max(1, fim - (ini || 1) + 1) : undefined } : undefined;
+    let fim = Number.isInteger(Number(args.fim)) && Number(args.fim) > 0 ? Number(args.fim) : undefined;
     const abs = path.resolve(dir, caminho);
+    const total = contarLinhas(abs) ?? 0;
+    // Pediu 321 com limite de 300: o modelo pequeno repete a recusa até ser encerrado. Aqui a faixa encolhe; as outras travas valem iguais.
+    const max = ctx.cfg.ativo ? ctx.cfg.limites.linhasPorLeitura : Infinity;
+    const primeira = ini || 1;
+    const encolheu = Math.min(fim || total, total) - primeira + 1 > max;
+    if (encolheu) fim = primeira + max - 1;
+    const faixa = ini || fim ? { ini: primeira, qtd: fim ? Math.max(1, fim - primeira + 1) : undefined } : undefined;
     const bloqueio = travas({ acao: 'ler', caminho: abs, faixa });
     if (bloqueio) return `[kit] ${bloqueio}`;
     if (!fs.existsSync(abs) || !fs.statSync(abs).isFile()) return `ERRO: arquivo não encontrado: ${caminho}`;
-    return cortar(lerFaixa(abs, ini || 1, fim || Infinity));
+    if (total && primeira > total) return `ERRO: ${caminho} tem só ${total} linhas`;
+    const pedida = Math.min(fim || total, total);
+    const r = mostrarFaixa(abs, primeira, fim || Infinity, total);
+    return `${r.texto}${encolheu || r.ultima < pedida ? r.resto : ''}`;
   }
 
   if (nome === 'buscar_texto') {
@@ -654,13 +702,15 @@ function executarFerramenta(ctx, nome, rawArgs) {
   }
 
   if (nome === 'executar_comando') {
-    const comando = String(args.comando || '').trim();
-    if (!comando) return 'ERRO: informe "comando"';
-    const bloqueio = travas({ acao: 'shell', comando });
+    const pedido = String(args.comando || '').trim();
+    if (!pedido) return 'ERRO: informe "comando"';
+    const bloqueio = travas({ acao: 'shell', comando: pedido });
     if (bloqueio) return `[kit] ${bloqueio}`;
+    // Com "| tail" no fim, a saída é 0 mesmo com o teste falhando: roda sem ele, que o corte já é feito abaixo.
+    const comando = semCorteDeSaida(pedido);
     // Com a variável herdada, um "node --test" dentro de outro sai com 0 mesmo falhando.
     const { NODE_TEST_CONTEXT: _, ...env } = process.env;
-    const r = spawnSync(comando, { cwd: dir, env, shell: true, encoding: 'utf8', timeout: prazoDoComando(comando), maxBuffer: 10e6, windowsHide: true });
+    const r = spawnSync(comando, { cwd: dir, env, shell: true, encoding: 'utf8', timeout: ctx.prazo || prazoDoComando(comando), maxBuffer: 10e6, windowsHide: true });
     const saida = `${r.stdout || ''}${r.stderr ? `\n${r.stderr}` : ''}${r.error ? `\n${r.error.message}` : ''}`.trim();
     const trecho = saida.length > MAX_SAIDA_SHELL ? `… (primeiras linhas omitidas)\n${saida.slice(-MAX_SAIDA_SHELL)}` : saida;
     return `exit=${r.status ?? 1}\n${trecho || '(sem saída)'}`;
@@ -1024,7 +1074,8 @@ async function enviar(ex, messages, { comTools = false, opcoes, formato } = {}) 
     const dest = ex.destinoAtivo;
     const opcoesConfig = dest.opcoes && typeof dest.opcoes === 'object' ? dest.opcoes : {};
     const extraTentativa = ex.opcoesTentativa && typeof ex.opcoesTentativa === 'object' ? ex.opcoesTentativa : {};
-    const mescladas = { ...extraTentativa, ...opcoesConfig, ...opcoes };
+    // O teto da resposta depende do modelo que vai responder, e ele muda quando entra o fallback.
+    const mescladas = { ...extraTentativa, ...opcoesConfig, ...(typeof opcoes === 'function' ? opcoes(dest) : opcoes) };
     return ehProvedorOpenAI(dest)
       ? chamarOpenAI({ url: dest.url, modelo: dest.modelo, messages, tools, contexto: dest.contexto, timeoutMs: dest.timeoutMs, fetchFn: ex.fetchFn, opcoes: mescladas, formato, localCfg: dest, onStream: stream?.onStream })
       : chamarOllama({ url: dest.url, modelo: dest.modelo, messages, tools, contexto: dest.contexto, pensar: ex.pensar, timeoutMs: dest.timeoutMs, fetchFn: ex.fetchFn, opcoes: mescladas, formato, manter: dest.manterCarregado, onStream: stream?.onStream });
@@ -1064,6 +1115,11 @@ async function enviar(ex, messages, { comTools = false, opcoes, formato } = {}) 
   return res;
 }
 
+function tetoDaResposta(ex, { contexto = 0 }) {
+  if (!ex.perfil.escreve) return MAX_RESPOSTA_CONVERSA;
+  return Math.max(ex.pensar ? MAX_RESPOSTA_PENSANDO : MAX_RESPOSTA_CONVERSA, Math.floor(contexto * PARTE_DA_RESPOSTA));
+}
+
 // Envia a conversa abrindo espaço quando o contexto enche.
 async function enviarCabendo(ex, messages, comTools) {
   const { contexto, log } = ex;
@@ -1076,7 +1132,7 @@ async function enviarCabendo(ex, messages, comTools) {
   }
   for (;;) {
     try {
-      return await enviar(ex, messages, { comTools, opcoes: { num_predict: ex.pensar && ex.perfil.escreve ? MAX_RESPOSTA_PENSANDO : MAX_RESPOSTA_CONVERSA } });
+      return await enviar(ex, messages, { comTools, opcoes: (dest) => ({ num_predict: tetoDaResposta(ex, dest) }) });
     } catch (e) {
       if (!estourouContexto(e) || !aliviar(messages)) throw e;
       ex.ultimoPromptTokens = 0;
@@ -1092,7 +1148,16 @@ function avaliarResposta(ex, conversa, res, textoLimpo) {
   const msg = res.message || {};
   // Resposta cortada no meio não é resposta: libera espaço e pede de novo.
   if (res.done_reason === 'length') {
-    if (aliviar(messages)) return null;
+    const tirou = aliviar(messages);
+    // Sobrava contexto: quem cortou foi o teto da resposta, e liberar espaço não resolve. O pedido precisa ser menor.
+    const usados = Number(res.prompt_eval_count || 0) + Number(res.eval_count || 0);
+    if (usados && usados < contexto * LIMIAR_COMPACTAR && ex.cortadas < MAX_CHAMADAS_CORTADAS) {
+      ex.cortadas++;
+      ex.cortes++;
+      messages.push({ role: 'user', content: EM_PARTES });
+      return null;
+    }
+    if (tirou) return null;
     return `FALTA: a resposta do modelo local foi cortada no limite do contexto (${contexto} tokens). ${DICA_CONTEXTO}`;
   }
   // Modelo local às vezes anuncia "Vou ler..." e encerra sem chamar ferramenta nem devolver o RETORNO.
@@ -1170,6 +1235,20 @@ async function pesquisarPedido(ex, rawArgs) {
   return await ex.internet.perguntar(a.pergunta, { modulo: a.modulo, pacote: a.pacote, codigo: codigoDaTask(ex) }) || 'Nada confiável encontrado. Não invente: use só o que você tem certeza que existe.';
 }
 
+const EM_PARTES = 'Sua última resposta veio cortada e não foi executada. Chame de novo com o JSON completo, uma ferramenta só. Arquivo grande → crie com a primeira parte (imports, preparo e os 2 primeiros casos ou funções) e acrescente o resto com editar_arquivo, uma parte por chamada.';
+
+// O que o kit recusa antes de executar, por causa do momento e não do escopo. Vazio = segue.
+function recusaDoMomento(ex, nome, args) {
+  if (ex.soEscrever && SO_OLHAM.has(nome)) return '[kit] a leitura acabou: os passos estão no fim e nada foi gravado. Grave agora com o que já leu, ou devolva FALTA: <arquivo> — <motivo>';
+  if (nome !== 'executar_comando') return '';
+  const comando = semCorteDeSaida(args.comando);
+  const n = (ex.rodados.get(comando) || 0) + 1;
+  ex.rodados.set(comando, n);
+  return n > MAX_MESMO_COMANDO ? `[kit] este comando já rodou ${MAX_MESMO_COMANDO}x sem nada gravado entre elas: o resultado é o mesmo. Corrija o arquivo ou entregue o RETORNO` : '';
+}
+
+const lerArgumentos = (a) => { if (typeof a !== 'string') return a && typeof a === 'object' ? a : {}; try { return JSON.parse(a) || {}; } catch { return null; } };
+
 // Executa as ferramentas pedidas. Devolve o motivo para parar ou null.
 async function usarFerramentas(ex, messages, msg, nativas, chamadas) {
   const { ctx, recusas } = ex;
@@ -1179,13 +1258,18 @@ async function usarFerramentas(ex, messages, msg, nativas, chamadas) {
   for (const tc of chamadas) {
     const fn = tc.function || {};
     const nomeTool = String(fn.name || '');
-    let saidaTool = nomeTool === 'pesquisar_internet' && ex.internet.ligado ? await pesquisarPedido(ex, fn.arguments) : executarFerramenta(ctx, nomeTool, fn.arguments);
+    const args = lerArgumentos(fn.arguments);
+    const antesDeRodar = args ? camposQueFaltam(ex.tools, nomeTool, args) || recusaDoMomento(ex, nomeTool, args) : '';
+    let saidaTool = antesDeRodar
+      || (nomeTool === 'pesquisar_internet' && ex.internet.ligado ? await pesquisarPedido(ex, fn.arguments) : executarFerramenta(ctx, nomeTool, fn.arguments));
     if (/^(OK|ERRO): |^exit=[1-9]/.test(saidaTool)) {
       const info = await ex.internet.seRepetiu(saidaTool, codigoDaTask(ex));
       if (info) saidaTool += `\n\n${info}`;
     }
-    if (saidaTool.startsWith('[kit] ')) recusadas.set(chaveDaChamada(nomeTool, fn.arguments, saidaTool), saidaTool.slice(6));
-    else if (/^OK: /.test(saidaTool)) recusas.clear(); // gravou: está avançando
+    // Recusada antes de rodar: o motivo não depende do alvo, e trocar de arquivo não a torna outra.
+    if (antesDeRodar) recusadas.set(antesDeRodar, antesDeRodar.replace(/^(\[kit\]|ERRO:) /, ''));
+    else if (saidaTool.startsWith('[kit] ')) recusadas.set(chaveDaChamada(nomeTool, fn.arguments, saidaTool), saidaTool.slice(6));
+    else if (/^OK: /.test(saidaTool)) { recusas.clear(); ex.rodados.clear(); ex.cortadas = 0; } // gravou: está avançando
     messages.push(nativas.length
       ? { role: 'tool', ...(tc.id ? { tool_call_id: tc.id } : {}), tool_name: nomeTool, content: String(saidaTool) }
       : { role: 'user', content: `Resultado de ${nomeTool}:\n${saidaTool}\nContinue ou entregue o RETORNO final.` });
@@ -1204,8 +1288,8 @@ async function conversar(ex, pedidoFinal) {
     { role: 'user', content: pedidoFinal },
   ];
   const conversa = { messages, cobrancas: 0, cutucado: false };
-  let cortadas = 0;
   ex.soEscrever = false;
+  ex.cortadas = 0;
   while (ex.passos < ex.limitePassos) {
     const soEscrever = Boolean(ex.task && ex.perfil.escreve) && ex.passos >= Math.ceil(ex.limitePassos * PARTE_PARA_LER) && !alterados(ex.ctx).length;
     if (soEscrever && !ex.soEscrever) {
@@ -1214,13 +1298,23 @@ async function conversar(ex, pedidoFinal) {
     }
     ex.soEscrever = soEscrever;
     ex.passos++;
-    let res;
+    let res = null;
+    let erro = null;
     try {
       res = await enviarCabendo(ex, messages, true);
     } catch (e) {
-      if (!chamadaCortada(e) || ++cortadas > MAX_CHAMADAS_CORTADAS) throw e;
-      ex.log(`[local] chamada de ferramenta cortada; pedindo de novo (${cortadas}/${MAX_CHAMADAS_CORTADAS})`);
-      messages.push({ role: 'user', content: 'Sua última chamada de ferramenta veio cortada e não foi executada. Chame de novo com o JSON completo, uma ferramenta só e um trecho menor.' });
+      if (!chamadaCortada(e)) throw e;
+      erro = e;
+    }
+    // O Ollama avisa o corte com erro; os provedores OpenAI, com o JSON dos argumentos pela metade.
+    if (erro || res.chamadaCortada) {
+      ex.cortes++;
+      if (++ex.cortadas > MAX_CHAMADAS_CORTADAS) {
+        if (erro) throw erro;
+        return `FALTA: o modelo local não consegue entregar a chamada inteira: a resposta passou de ${tetoDaResposta(ex, ex.destinoAtivo)} tokens ${ex.cortadas}x seguidas. Peça em partes menores ou mande à nuvem.`;
+      }
+      ex.log(`[local] chamada de ferramenta cortada; pedindo em partes (${ex.cortadas}/${MAX_CHAMADAS_CORTADAS})`);
+      messages.push({ role: 'user', content: EM_PARTES });
       continue;
     }
     const msg = res.message || {};
@@ -1389,7 +1483,70 @@ function construirDireto(ex) {
   return linhas.join('\n');
 }
 
-// Escolhe o caminho (construtor direto, edição pronta, por partes, mapa ou conversa) e devolve a resposta do agente.
+// Total de linhas de cobertura de cada ferramenta: istanbul/vitest/node ("All files | 85.3"), pytest ("TOTAL … 85%"), go ("coverage: 85.3%").
+export function percentualDeCobertura(saida) {
+  const s = semCor(saida);
+  const m = s.match(/^\W*all files\s*\|\s*([\d.]+)/im) || s.match(/^\s*TOTAL\b.*?([\d.]+)%/m) || s.match(/\bcoverage:\s*([\d.]+)%/i) || s.match(/^\s*(?:Lines|Statements)\s*:\s*([\d.]+)%/im);
+  return m ? Number(m[1]) : null;
+}
+
+const PRAZO_VERIFICAR = 9 * 60e3;
+
+// Verificador local não decide nada que o kit não saiba medir: o modelo aprovou task sem rodar a suíte e reprovou com ela verde 7 vezes.
+function verificarDireto(ex) {
+  ex.modo = 'direto';
+  const { cfg, task, perfil, instrucao, log } = ex;
+  const ctx = { ...ex.ctx, prazo: PRAZO_VERIFICAR };
+  const reprovou = [];
+  const semProva = [];
+  let ambiente = false;
+  let rodou = 0;
+  const falhou = (nome, saida, doAmbiente) => { reprovou.push(nome); ambiente ||= doAmbiente; return String(saida).trim(); };
+
+  const s = rodarSuite({ ...cfg, raiz: ex.dirTrabalho }, { sessao: ex.sessao || ex.ctx.agenteId });
+  log(`[local] verificador: suíte direto (${s.status})`);
+  const resumo = s.texto.match(/^Total .+$/m)?.[0] || 'sem totais';
+  const linhas = [`SUITE: ${s.status}${s.status === 'SEM COMANDO' ? '' : ` · ${resumo}`}`];
+  if (s.status === 'SEM COMANDO') semProva.push('suíte: nenhum comando de teste em .kit/config.json');
+  else rodou++;
+  if (s.status === 'INCOMPLETO') semProva.push(`testes pulados:\n${s.texto.match(/## Pulados[\s\S]*?(?=\n## (?!#)|$)/)?.[0].slice(0, 1500) || ''}`);
+  if (['FALHOU', 'OCUPADO'].includes(s.status)) {
+    const trecho = s.texto.match(/## (?:Falhas|Fim da saída)[\s\S]*?(?=\n## (?!#)|$)/)?.[0] || s.texto;
+    linhas.push(`FALHAS:\n${falhou('suíte', trecho.slice(0, 4000), s.status === 'OCUPADO' || ehFalhaDeAmbiente(trecho))}`);
+  }
+
+  const comandos = Object.entries(comandosDe(perfil, { cfg, task, cli: ex.cli, agente: ex.nomeAgente })).filter(([k]) => k !== 'suíte');
+  const querCobertura = /cobertura|coverage/i.test(instrucao);
+  for (const [chave, comando] of comandos) {
+    const ehCobertura = /^coverage\d*$/.test(chave); // comando encadeado vira coverage1, coverage2
+    if (ehCobertura && !querCobertura) continue;
+    // Extra é opcional: só o que o pedido cita. Formatação é do orquestrador e sai em FORMATAR, abaixo.
+    if ((chave.startsWith('extra') && !instrucao.includes(comando)) || soConfereFormato(comando)) continue;
+    const saida = executarFerramenta(ctx, 'executar_comando', { comando });
+    const passou = saida.startsWith('exit=0\n');
+    rodou++;
+    log(`[local] verificador: ${comando} (${passou ? 'passou' : 'falhou'})`);
+    const rotulo = chave.startsWith('lint') ? 'LINT' : ehCobertura ? 'COBERTURA' : `\`${comando}\``;
+    if (!passou) { linhas.push(`${rotulo}: falhou\n${falhou(rotulo, saida.slice(-2500), ehFalhaDeAmbiente(saida))}`); continue; }
+    if (!ehCobertura) { linhas.push(`${rotulo}: ok`); continue; }
+    const pct = percentualDeCobertura(saida);
+    linhas.push(`COBERTURA: ${pct ?? '?'}% (mínimo ${cfg.coberturaMinima}%)`);
+    if (pct === null) semProva.push('cobertura: o comando passou, mas não achei o percentual na saída');
+    else if (pct < cfg.coberturaMinima) reprovou.push('cobertura abaixo do mínimo');
+  }
+  const formato = conferirFormato(ctx, task, (task?.escrita || []).map((a) => barras(a.caminho)));
+  linhas.push(...formato);
+
+  const { livres, barrados } = comandosDoPronto(task);
+  for (const c of [...barrados, ...livres.filter((x) => ehFormatadorEmMassa(x, cfg))]) semProva.push(`\`${c}\`: o kit não roda este comando`);
+  if (/\bmanual\b/i.test(task?.campos.PRONTO || '')) semProva.push('item manual de PRONTO');
+  if (!rodou) { reprovou.push('nenhum comando para rodar'); ambiente = true; }
+  if (semProva.length) linhas.push(`NAO VERIFICADO: ${semProva.join(' · ')}`);
+  linhas.push(reprovou.length ? `VEREDITO: REPROVADO${ambiente ? ' - AMBIENTE' : ''}` : 'VEREDITO: APROVADO');
+  return linhas.join('\n');
+}
+
+// Escolhe o caminho (construtor e verificador diretos, edição pronta, por partes, mapa ou conversa) e devolve a resposta do agente.
 async function responder(ex, prontas, promptUsuario) {
   const { task, perfil, localCfg, instrucao } = ex;
   let resposta = '';
@@ -1397,6 +1554,7 @@ async function responder(ex, prontas, promptUsuario) {
   if (perfil.base === 'construtor') {
     return construirDireto(ex);
   }
+  if (perfil.base === 'verificador' && ex.cfg.ativo) return verificarDireto(ex);
   if (perfil.base === 'escriba' && ex.cfg.ativo && !lerFila(ex.cfg.principal).length) {
     ex.modo = 'direto';
     return 'PENDENTES: 0\nDESCARTADOS: 0 (fila vazia)\nVEREDITO: OK';
@@ -1442,6 +1600,14 @@ const telemetria = (ex) => ({
 const usoRemoto = (ex) => (ex.destinoAtivo?.remoto && (ex.promptTokens || ex.evalTokens || ex.custoUsdReal)
   ? { modelo: ex.destinoAtivo.modelo, provedor: ex.destinoAtivo.nomeProvedor || 'openai', entrada: ex.promptTokens, saida: ex.evalTokens, ...(ex.custoUsdReal > 0 ? { custoUsd: Number(ex.custoUsdReal.toFixed(6)) } : {}) }
   : undefined);
+
+// O agente local não é cobrado (a execução acabou), mas o que o fez falhar vai para a caixa sem depender de alguém anotar.
+function anotarExecucao(ex, resposta) {
+  const alvo = [ex.task?.id, ex.modeloAtivo].filter(Boolean).join(' ');
+  const anotar = (texto) => registrar(ex.cfg, { tipo: 'vigia', texto, alvo, ia: 'ollama', agente: ex.nomeAgente });
+  if (ex.cortes) anotar('resposta do modelo local cortada no teto de tokens');
+  if (ex.task && ['teste', 'codigo'].includes(ex.perfil.escreve) && /^\W*FALTA\b/m.test(resposta) && !alterados(ex.ctx).length) anotar('agente local terminou sem gravar nada');
+}
 
 const capturarArquivos = (ctx) => new Map([...ctx.originais.keys()].map((abs) => [abs, lerSeHouver(abs)]));
 
@@ -1565,6 +1731,10 @@ export async function executarLocal({
     ctx: { cfg, agente: nomeAgente, agenteId, dir: dirTrabalho, cli, jaRegistrados: new Set(), originais: new Map() },
 
     recusas: new Map(),
+    // Mesmo comando desde a última gravação · respostas cortadas em seguida · total delas na execução.
+    rodados: new Map(),
+    cortadas: 0,
+    cortes: 0,
     modeloAtivo,
     usouFallback: false,
     modo: 'conversa',
@@ -1595,11 +1765,13 @@ export async function executarLocal({
   let verificacao = null;
   let tentativasFeitas = 1;
   if (['teste', 'codigo'].includes(perfil.escreve)) {
-    verificacao = conferirTrabalho(ex.ctx, task, perfil.base, ex.ultimoTeste);
+    verificacao = conferirTrabalho(ex.ctx, task, perfil.base, ex.ultimoTeste, { pronta: ex.modo === 'pronto' });
     const podeTentarLimpo = perfil.base === 'programador'
       && Boolean(task)
       && comandosDeTeste(ex.ctx, task).length > 0
       && Boolean(verificacao.motivo)
+      // Edição pronta é do orquestrador: tentar de novo aplicaria a mesma, só que no modelo mais fraco.
+      && ex.modo !== 'pronto'
       && !/a falha é do ambiente/i.test(respostaFinal);
 
     if (podeTentarLimpo) {
@@ -1623,6 +1795,7 @@ export async function executarLocal({
           ex.passos = 0;
           ex.passosDasPartes = 0;
           ex.recusas.clear();
+          ex.rodados.clear();
           ex.ultimoTeste = null;
           ex.ultimoPromptTokens = 0;
           ex.modo = 'conversa';
@@ -1671,7 +1844,8 @@ export async function executarLocal({
     }
   }
 
-  const encerrado = cfg.ativo ? encerrar(cfg, agenteId, respostaFinal, { local: telemetria(ex), uso: usoRemoto(ex) }) : null;
+  const encerrado = cfg.ativo ? encerrar(cfg, agenteId, respostaFinal, { local: telemetria(ex), uso: usoRemoto(ex), ...(verificacao && { gravou: alterados(ex.ctx).length > 0 }) }) : null;
+  if (cfg.ativo) anotarExecucao(ex, respostaFinal);
   if (verificacao) {
     const desmentido = verificacao.motivo && /^\W*FEITO\b/m.test(respostaFinal) ? `FALTA: o relato diz FEITO, mas o kit conferiu: ${verificacao.motivo}\n` : '';
     const { usadas } = ex.internet;

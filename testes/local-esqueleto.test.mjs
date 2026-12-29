@@ -108,7 +108,7 @@ test('chamada de ferramenta cortada: pede de novo ao mesmo modelo, sem trocar pa
   const r = await rodar(p, [erro500, dizer('FALTA: parei')]);
   assert.equal(r.usouFallback, false);
   assert.equal(r.pedidos[1].model, 'principal:9b');
-  assert.match(r.pedidos[1].messages.at(-1).content, /chamada de ferramenta veio cortada/i);
+  assert.match(r.pedidos[1].messages.at(-1).content, /resposta veio cortada/i);
   await assert.rejects(rodar(p, [erro500, erro500, erro500, erro500]), /invalid tool call arguments/);
 });
 

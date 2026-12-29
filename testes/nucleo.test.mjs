@@ -462,9 +462,11 @@ test('pacote: leva task, regra citada, aprendizado, mapa e comandos, dentro do t
   for (const e of [/### T-012/, /AR-01: emitir não muda/, /CFOP 5xxx só dentro/, /src\/grande\.mjs:400-480 \(900 linhas\)/, /410: export function f409/, /1: export function emitir/, /test: npm test/]) assert.match(s, e);
   assert.doesNotMatch(s, /SE-02/);
   const curto = montar({ cfg: { ...p.cfg, limites: { ...p.cfg.limites, pacote: 500 } }, agente: 'programador', task });
-  // Teto de 500 mais o que nunca é cortado (leitura, comandos, saída longa); inteiro passaria de 1500.
-  assert.ok(curto.length < 700, String(curto.length));
-  assert.ok(s.length > 1500, String(s.length));
+  // Task, leitura e comandos nunca são cortados; o resto (regra, aprendizado, mapa) encolhe.
+  assert.ok(curto.includes(task.texto));
+  assert.match(curto, /pacote cortado aqui \(500 caracteres\); a task acima está inteira/);
+  assert.doesNotMatch(curto, /# MAPA/);
+  assert.ok(curto.length < s.length, `${curto.length} de ${s.length}`);
 });
 
 test('pacote: revisor recebe o diff só dos arquivos da task', (t) => {
@@ -975,9 +977,18 @@ test('pacote: o corte nunca tira comandos, formato nem limite de leitura', (t) =
   const p = usar(t, { arquivos: { 'docs/planos/cfop.md': longa } });
   const task = acharTask(p.cfg, 'T-012');
   const s = montar({ cfg: p.cfg, agente: 'programador', task });
-  assert.ok(s.length < 8100, String(s.length));
-  assert.match(s, /pacote cortado[\s\S]*até 300 linhas por vez[\s\S]*# COMANDOS PERMITIDOS[\s\S]*test: npm test\nbuild: npm run build/);
-  assert.match(montar({ cfg: p.cfg, agente: 'planejador', task, nivel: 'ENXUTO' }), /pacote cortado[\s\S]*PRÓXIMO ID: T-013[\s\S]*MODELO ENXUTO/);
+  // A task passa do teto sozinha: vai inteira, com TESTES e PRONTO, e o que sobra para o resto tem limite.
+  assert.ok(task.texto.length > 8000 && s.includes(task.texto));
+  assert.ok(s.length < task.texto.length + 8000 / 4 + 1500, String(s.length));
+  assert.match(s, /até 300 linhas por vez[\s\S]*# COMANDOS PERMITIDOS[\s\S]*test: npm test\nbuild: npm run build/);
+  assert.match(montar({ cfg: p.cfg, agente: 'planejador', task, nivel: 'ENXUTO' }), /PRÓXIMO ID: T-013[\s\S]*MODELO ENXUTO/);
+});
+
+test('pacote: task longa não zera regra citada nem mapa', (t) => {
+  const longa = TASK.replace('- FAZER: 1)', `- FAZER: ${'detalhe '.repeat(1200)}1)`);
+  const p = usar(t, { arquivos: { 'docs/planos/cfop.md': longa } });
+  const s = montar({ cfg: p.cfg, agente: 'testador', task: acharTask(p.cfg, 'T-012') });
+  assert.match(s, /- PRONTO: `npm test` verde[\s\S]*AR-01: emitir não muda[\s\S]*# MAPA[\s\S]*410: export function f409/);
 });
 
 test('escriba: recebe só o que cabe, sem a task, e o resto da fila não se perde', (t) => {
@@ -1324,7 +1335,7 @@ test('escopo e pacote: teto soma arquivos inteiros de ARQ+LER e pacote preserva 
   assert.match(pac, /teto: \d+/);
   assert.match(pac, /- FAZER: 1\) primeiro dígito/);
   assert.match(pac, /- TESTES: 5353 SP SP vazio/);
-  assert.match(pac, /resto da task: docs\/planos\/cfop\.md:\d+-\d+/);
+  assert.match(pac, /campo_399: string/); // CONTRATO longo também vai inteiro
   assert.match(pac, /nunca leia\/edite por shell/);
   // Agente pode ler as linhas da própria task em docs/planos/cfop.md, mas não outra task depois dela.
   assert.equal(decidir({ cfg: p.cfg, agente: 'testador', task, acao: 'ler', caminho: 'docs/planos/cfop.md', faixa: { ini: task.linha, qtd: 20 } }), null);

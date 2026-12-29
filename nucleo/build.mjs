@@ -8,6 +8,7 @@ import { registrarAtividade } from './atividade.mjs';
 import { ehTeste, mesmo, noCheckout } from './caminhos.mjs';
 import { atualizar, textoDaTrava, travar } from './estado.mjs';
 import { mascarar } from './seguranca.mjs';
+import { guardarProva } from './vigia.mjs';
 
 // Fora do projeto: o build do kit não troca o executável de produção nem suja o git.
 const pastaSaida = (raiz) => path.join(os.tmpdir(), 'kit-build', `${path.basename(raiz)}-${createHash('sha1').update(raiz.toLowerCase()).digest('hex').slice(0, 8)}`);
@@ -122,7 +123,7 @@ export function compilar(cfg, { sessao } = {}) {
     const log = logDoBuild(raiz);
     fs.writeFileSync(log, mascarar(texto));
     // Guarda quando começou: edição feita durante o build não conta como compilada.
-    if (cfg.ativo) atualizar(cfg.principal, (e) => { e.build = { status, inicio, raiz, sessao: sessao || null }; });
+    if (cfg.ativo) atualizar(cfg.principal, (e) => { e.build = { status, inicio, raiz, sessao: sessao || null }; guardarProva(e, 'build', { status, inicio, raiz }); });
     registrarAtividade(cfg, { tipo: 'build', detalhe: `${status} (${Math.round((Date.now() - inicio) / 1000)}s)`, extra: { status, ms: Date.now() - inicio } });
     return { status, texto: relatorio({ status, comando: b.comando, saida: r.status ?? -1, texto, log, pasta, raiz }) };
   } finally {

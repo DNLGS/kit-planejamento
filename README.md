@@ -361,7 +361,7 @@ Padrão da máquina para todos os projetos: `~/.kit-agentes/padrao.json`, no mes
 
 ## O kit anota os próprios erros
 
-Bloqueio, erro interno ou agente que terminou sem veredito: o kit registra sozinho, em qualquer projeto, sem gastar tokens. Os agentes acrescentam sugestões com `ANOTAR: kit: ...`, e você com `/kit-melhorias <texto>`. Depois, `/kit-melhorias` no repositório do kit junta os casos repetidos, separa defeito de trava que funcionou e propõe a correção.
+Bloqueio, erro interno, agente que terminou sem veredito ou que afirmou o que não fez: o kit registra sozinho, em qualquer projeto, sem gastar tokens. Os agentes acrescentam sugestões com `ANOTAR: kit: ...`, e você com `/kit-melhorias <texto>`. Depois, `/kit-melhorias` no repositório do kit junta os casos repetidos, separa defeito de trava que funcionou e propõe a correção.
 
 Fica só na sua máquina, em `~/.kit-agentes/melhorias.jsonl`. Senhas e tokens em formato conhecido são mascarados.
 
@@ -369,6 +369,7 @@ Fica só na sua máquina, em `~/.kit-agentes/melhorias.jsonl`. Senhas e tokens e
 <summary><b>O que é guardado, disjuntor e autocorreção</b></summary>
 
 - **Registro**: guarda o motivo, o arquivo ou comando barrado, o nome do projeto, a versão do kit e quando ela foi instalada. Comando que toca arquivo de segredo não é guardado. Atualizar ou desinstalar o kit não apaga. O tempo e as reprovações de cada agente ficam em `~/.kit-agentes/custo.jsonl`.
+- **Vigia** (`nucleo/vigia.mjs`): os hooks comparam o que o agente diz com o que o kit registrou, igual em todas as IAs. `APROVADO` do verificador ou do construtor sem suíte ou build verde na pasta dele **não é gravado**; `FEITO` sem arquivo gravado e resultado de teste sem comando rodado são devolvidos ao agente, uma vez por assunto. Durante o trabalho: a mesma chamada recusada 3 vezes manda encerrar com `FALTA`; suíte ou build já verde e sem edição depois não roda de novo; outro comando roda no máximo 3 vezes sem edição no meio. No agente local, que não tem hook, o próprio executor faz esse controle e anota resposta cortada e execução que não gravou nada. Tudo entra na caixa como `vigia` e só conta no disjuntor se voltar depois de corrigido.
 - **VOLTOU**: problema dado como corrigido que acontece de novo aparece assim, aqui e no `/kit-andamento`.
 - **Disjuntor**: para o trabalho com 3 erros internos ou 20 atritos abertos (agente sem veredito ou defeito que voltou) nas últimas 24 h após a última instalação, 12 reprocessos (retrabalhos) na mesma task ou o mesmo bloqueio 10 vezes em 2 horas. Sugestões e travas normais não disparam o disjuntor, e trava marcada com `--normal` não conta nem repetida. Limites em `"disjuntor"` no `.kit/config.json`.
 - **Autocorreção**: é a tentativa de resolver quando o disjuntor dispara. No `/kit-rodar`, ou com `cli.mjs autocorrigir`, uma sessão de IA tenta corrigir o kit numa cópia temporária do repositório dele e roda `npm test`. Com `"autoAplicar": "tudo"` (padrão), passando em todos os testes, o próprio kit faz `merge --ff-only`, reinstala, sincroniza o projeto, resolve os itens corrigidos, libera o disjuntor e retoma a fila automaticamente. Para exigir aprovação ao mexer em travas/testes: `"autocorrigir": { "autoAplicar": "seguro" }`; para sempre parar na branch `kit/autocorrecao-...` esperando aprovação: `"autocorrigir": { "autoAplicar": "nunca" }`.

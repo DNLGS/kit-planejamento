@@ -15,6 +15,7 @@ import { disjuntor, registrar } from './melhorias.mjs';
 import { vault } from './obsidian.mjs';
 import { montar } from './pacote.mjs';
 import { acharTask, impeditivos, validar } from './tarefas.mjs';
+import { acompanhar, conferirRelato, retomar } from './vigia.mjs';
 
 const DIA = 24 * 3600e3;
 const MARCA = /\[kit:([0-9a-f]{8})\]/;
@@ -158,18 +159,29 @@ export function conferir(pedido) {
   };
   const motivo = decidir(ctx);
   // "fim" preenchido e ainda agindo: o orquestrador retomou o mesmo agente.
-  if ((!motivo && ctx.linhas) || (v.fim && acao !== 'outra')) {
+  const precisa = (!motivo && ctx.linhas) || (v.fim && acao !== 'outra');
+  if (!precisa && !motivo && !['editar', 'criar', 'shell'].includes(acao)) return null;
+  let parou = null;
+  try {
     atualizar(cfg.principal, (e) => {
       const a = e.agentes[agenteId];
       if (!a) return;
-      if (acao !== 'outra') { delete a.fim; delete a.contado; }
+      if (a.fim && acao !== 'outra') { delete a.fim; delete a.contado; retomar(a); }
       if (!motivo) a.linhas += ctx.linhas || 0;
+      parou = acompanhar(cfg, e, a, { ia, acao, comando, caminho, faixa, motivo });
     });
+  } catch (erro) {
+    // Só a contagem do vigia: estado ocupado não pode recusar uma ação permitida.
+    if (precisa) throw erro;
   }
-  return motivo;
+  if (!parou) return motivo;
+  pedido._caixa = parou.caixa;
+  return parou.texto;
 }
 
 // Fim do subagente: guarda ANOTAR na fila (o que é do kit vai para a caixa de melhorias) e conta as rodadas reprovadas.
+// extra.cobrar: dá para falar com o agente agora. Devolve em "cobrar" o que dizer a ele, uma vez por assunto.
+// extra.gravou: quem executa o agente (local) já sabe se algum arquivo mudou.
 export function encerrar(cfg, agenteId, resposta, extra = {}) {
   const texto = String(resposta || '');
   const v = lerEstado(cfg.principal).agentes[agenteId];
@@ -181,11 +193,30 @@ export function encerrar(cfg, agenteId, resposta, extra = {}) {
   if (itens.length) enfileirar(cfg.principal, itens, { task: v.task, agente: v.agente, data: new Date().toISOString().slice(0, 10) });
   const julga = ['revisor', 'verificador', 'construtor'].includes(base);
   const achado = julga ? [...texto.matchAll(VEREDITO)].at(-1) : null;
-  const veredito = achado?.[1].toUpperCase() || null;
-  const jaTeveVeredito = Boolean(v.veredito);
+  const lido = achado?.[1].toUpperCase() || null;
+  const semVeredito = Boolean(julga && !lido && !v.veredito);
+  let veredito = lido;
+  let problema = null;
+  let cobrar = false;
+  let anotar = false;
   atualizar(cfg.principal, (e) => {
     const a = e.agentes[agenteId];
     if (!a) return;
+    if (extra.gravou !== undefined) a.gravou = extra.gravou ? 1 : 0;
+    problema = conferirRelato(cfg, e, a, { texto, veredito: lido, semVeredito });
+    if (problema?.tipo === 'prova') {
+      // Aprovação que o registro desmente não entra: valeria como prova para concluir a task.
+      veredito = null;
+      a.semProva = true;
+    } else if (lido) delete a.semProva;
+    if (problema) {
+      a.cobrou ||= [];
+      a.anotou ||= [];
+      cobrar = Boolean(extra.cobrar) && !a.cobrou.includes(problema.tipo);
+      if (cobrar) a.cobrou.push(problema.tipo);
+      anotar = (cobrar || problema.tipo !== 'veredito') && !a.anotou.includes(problema.tipo);
+      if (anotar) a.anotou.push(problema.tipo);
+    }
     // Falha de ambiente (banco, porta, variável) impede concluir, mas não é rodada do programador.
     const reprovadoAgora = veredito === 'REPROVADO' && !achado[2] && !a.contado;
     a.fim = Date.now();
@@ -197,6 +228,8 @@ export function encerrar(cfg, agenteId, resposta, extra = {}) {
       a.contado = true;
     }
   });
+  if (anotar) registrar(cfg, { tipo: problema.tipo === 'veredito' ? 'sem veredito' : 'vigia', texto: problema.caixa, alvo: v.task || '', ia: v.ia, agente: v.agente });
+  if (problema) registrarAtividade(cfg, { tipo: 'vigia', ia: v.ia, agente: v.agente, agenteId, task: v.task || '', detalhe: problema.caixa });
   registrarExecucao(cfg, v, { veredito, ambiente: Boolean(achado?.[2]), local: extra.local, uso: extra.uso });
   registrarAtividade(cfg, {
     tipo: 'fim', ia: v.ia, agente: v.agente, agenteId, task: v.task || '',
@@ -210,7 +243,7 @@ export function encerrar(cfg, agenteId, resposta, extra = {}) {
     if (novos.length) anotarPendentes(cfg, novos);
     if (novos.length || /^\W*PENDENTES\W+0\b/m.test(texto)) concluirFila(cfg.principal);
   }
-  return { anotados: itens.length, veredito, semVeredito: julga && !veredito && !jaTeveVeredito, cobrouVeredito: Boolean(v.cobrouVeredito) };
+  return { anotados: itens.length, veredito, semVeredito, cobrar: cobrar ? problema : null };
 }
 
 // "sujo" vale para todas as sessões (concluir); "editou" diz de quem é a edição, para a suíte só segurar quem mexeu.

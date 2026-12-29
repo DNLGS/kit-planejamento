@@ -112,7 +112,8 @@ export function colherCriticos(saida) {
   const achados = [];
   const re = /^\W*CRITICO:\s*(T-\d+[a-z]?)\s*[—–-]\s*([^|\r\n]+?)(?:\s*\|\s*RECOMENDA[CÇ][AÃ]O:\s*(.+))?$/gim;
   for (const m of String(saida || '').matchAll(re)) {
-    achados.push({ id: m[1].toUpperCase(), motivo: m[2].trim(), recomendacao: (m[3] || '').trim() });
+    // Como no plano: T-042b, não T-042B. Com a caixa trocada, a mesma pendência entraria duas vezes.
+    achados.push({ id: `T-${m[1].slice(2).toLowerCase()}`, motivo: m[2].trim(), recomendacao: (m[3] || '').trim() });
   }
   return achados;
 }
