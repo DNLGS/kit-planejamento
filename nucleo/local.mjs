@@ -1458,6 +1458,7 @@ function construirDireto(ex) {
     pasta: ex.dirTrabalho,
     sessao: ex.sessao || ex.ctx.agenteId,
     gravarVeredito: false,
+    reaproveitarProva: false,
     log: (m) => ex.log(m.replace(/^\[kit\]/, '[local] construtor:')),
   }).texto;
 }
@@ -1474,6 +1475,7 @@ function verificarDireto(ex) {
     sessao: ex.sessao || ex.ctx.agenteId,
     cli: ex.cli,
     gravarVeredito: false,
+    reaproveitarProva: false,
     executarCmd: (comando) => executarFerramenta(ctx, 'executar_comando', { comando }),
     log: (m) => ex.log(m.replace(/^\[kit\]/, '[local] verificador:')),
   }).texto;

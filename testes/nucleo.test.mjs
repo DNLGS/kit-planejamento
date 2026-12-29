@@ -1133,8 +1133,8 @@ test('trava: dono morto sai na hora; dono vivo segura, e a mensagem diz quem é'
 test('leitura: faixa da task maior que o limite já vem dividida, e cada pedaço passa', (t) => {
   const p = usar(t, { config: { limites: { linhasPorLeitura: 300 } }, arquivos: { 'docs/planos/cfop.md': TASK.replace('src/grande.mjs:400-480', 'src/grande.mjs:1-52 · :400-800') } });
   const task = acharTask(p.cfg, 'T-012');
-  assert.match(montar({ cfg: p.cfg, ia: 'claude', agente: 'revisor', task }), /SÓ COM FAIXA[^:]*: src\/grande\.mjs \(900 linhas\): 1-52, 400-699, 700-800\n/);
-  const ler = (ini, qtd) => decidir({ cfg: p.cfg, agente: 'revisor', task, acao: 'ler', caminho: 'src/grande.mjs', faixa: { ini, qtd } });
+  assert.match(montar({ cfg: p.cfg, ia: 'claude', agente: 'programador', task }), /SÓ COM FAIXA[^:]*: src\/grande\.mjs \(900 linhas\): 1-52, 400-699, 700-800\n/);
+  const ler = (ini, qtd) => decidir({ cfg: p.cfg, agente: 'programador', task, acao: 'ler', caminho: 'src/grande.mjs', faixa: { ini, qtd } });
   assert.match(ler(100, 50), /leia só 1-52 ou 400-699 ou 700-800/);
   assert.equal(ler(400, 300), null);
   assert.equal(ler(700, 101), null);
@@ -1537,10 +1537,10 @@ test('escopo: comandosExtras alcança revisor, busca somente-leitura segura pass
   // Programador não tem busca livre no projeto inteiro via shell.
   assert.match(d('programador', 'shell', null, { comando: 'git grep -n "foo"' }), /comandosExtras/);
 
-  // Mensagem de faixa cita StartLine e EndLine no Antigravity.
-  assert.match(d('revisor', 'ler', 'src/grande.mjs', { ia: 'antigravity', faixa: { ini: 1, qtd: 200 } }), /StartLine e EndLine/);
+  // Mensagem de faixa cita StartLine e EndLine no Antigravity (programador fica restrito à janela; revisor pode ler outra faixa do mesmo arquivo, mas não o arquivo inteiro).
+  assert.match(d('programador', 'ler', 'src/grande.mjs', { ia: 'antigravity', faixa: { ini: 1, qtd: 200 } }), /StartLine e EndLine/);
   assert.match(d('revisor', 'ler', 'src/grande.mjs', { ia: 'antigravity' }), /StartLine e EndLine/);
-  assert.match(d('revisor', 'ler', 'src/grande.mjs', { ia: 'claude', faixa: { ini: 1, qtd: 200 } }), /início e quantidade de linhas/);
+  assert.match(d('programador', 'ler', 'src/grande.mjs', { ia: 'claude', faixa: { ini: 1, qtd: 200 } }), /início e quantidade de linhas/);
 
   // Mensagem de bloqueio do revisor informa busca/listagem simples; pacotes de planejador, revisor e construtor orientam limites.
   assert.match(d('revisor', 'shell', null, { comando: 'Select-String -Path (Get-ChildItem).FullName -Pattern foo' }), /git grep -n.*git ls-files/);
@@ -1714,7 +1714,7 @@ test('escopo e despacho: Set-Location no PowerShell, configs de lint somente lei
 // ---------- /kit-melhorias de 2026-12-25 ----------
 
 test('eventos: leitura do fim de arquivo grande só com o início passa; inteiro ou quase inteiro continua barrado', (t) => {
-  const p = usar(t, { arquivos: { 'docs/grande.md': Array.from({ length: 341 }, (_, i) => `${i + 1} ${'x'.repeat(130)}`).join('\n') } });
+  const p = usar(t, { arquivos: { 'docs/grande.md': Array.from({ length: 500 }, (_, i) => `${i + 1} ${'x'.repeat(130)}`).join('\n') } });
   const ler = (faixa) => antes({ cfg: p.cfg, ia: 'claude', acao: 'ler', caminho: path.join(p.raiz, 'docs/grande.md'), faixa });
   assert.equal(ler({ ini: 285 }), null);
   assert.equal(ler({ ini: 9999 }), null);

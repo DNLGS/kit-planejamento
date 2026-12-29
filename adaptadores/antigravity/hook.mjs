@@ -6,10 +6,11 @@ import { lerConfig } from '../../nucleo/config.mjs';
 import { encerrar, preparar, vincular } from '../../nucleo/despacho.mjs';
 import { perfilDe } from '../../nucleo/escopo.mjs';
 import { emAndamento, lerEstado, travaAtiva } from '../../nucleo/estado.mjs';
-import { antes, aoIniciar, aoPedir, depoisDeEditar, motivoFalha, pedirBuild, precisaTestar } from '../../nucleo/eventos.mjs';
+import { antes, aoIniciar, aoPedir, depoisDeEditar, formatarPendentes, motivoFalha, pedirBuild, precisaTestar, verificarPressaoContexto } from '../../nucleo/eventos.mjs';
 import { registrarErro } from '../../nucleo/melhorias.mjs';
 import { verificarModeloComando } from '../../nucleo/sessao.mjs';
 import { rodarSuite, travaDosTestes } from '../../nucleo/testes.mjs';
+import { registrarProvaComando } from '../../nucleo/vigia.mjs';
 import { comandoCli, papelDe } from '../gerar.mjs';
 import { modeloSubagenteAntigravity } from '../modelos.mjs';
 
@@ -116,6 +117,34 @@ function usoDe(arquivo) {
   return (entrada || saida || cache) ? { modelo, entrada, saida, cache } : null;
 }
 
+// Lê apenas a cauda (últimos 32 KB) do transcript para medir a pressão de contexto sem reler arquivos gigantes.
+function contextoAtualDe(arquivo) {
+  const alvo = caminhoTranscript(arquivo);
+  if (!alvo) return 0;
+  let fd;
+  try {
+    const tam = fs.statSync(alvo).size;
+    const lerBytes = Math.min(tam, 32768);
+    if (!lerBytes) return 0;
+    const buf = Buffer.allocUnsafe(lerBytes);
+    fd = fs.openSync(alvo, 'r');
+    fs.readSync(fd, buf, 0, lerBytes, tam - lerBytes);
+    const linhas = buf.toString('utf8').split(/\r?\n/).reverse();
+    for (const l of linhas) {
+      let j;
+      try { j = JSON.parse(l); } catch { continue; }
+      const u = j?.usage || j?.tokenUsage || j?.metadata?.usage || j;
+      if (!u || typeof u !== 'object') continue;
+      const e = Number(u.inputTokens ?? u.input_tokens ?? u.promptTokenCount ?? 0);
+      const c = Number(u.cache_read_tokens ?? u.cachedContentTokenCount ?? u.cache_read_input_tokens ?? u.cacheReadTokens ?? 0);
+      if (e || c) return e + c;
+    }
+  } catch { /* sem transcrição legível */ } finally {
+    if (fd !== undefined) try { fs.closeSync(fd); } catch { /* ok */ }
+  }
+  return 0;
+}
+
 function ultimoModeloDe(arquivo) {
   const alvo = caminhoTranscript(arquivo);
   if (!alvo) return '';
@@ -202,15 +231,33 @@ export function tratar(e) {
   }
 
   if (evento === 'PostToolUse') {
+    const v = cfg.ativo ? acharSub(cfg, e) : null;
     if (call.name === 'send_message' && !e.error && cfg.ativo) {
-      const v = acharSub(cfg, e);
       const msg = String(args.Message || args.message || '');
-      if (v && msg) encerrar(cfg, e.conversationId, msg, { uso: usoDe(e.transcriptPath) });
+      if (v && msg) {
+        formatarPendentes(cfg, e.conversationId);
+        encerrar(cfg, e.conversationId, msg, { uso: usoDe(e.transcriptPath) });
+      }
       return {};
     }
     const f = extrairCaminho(args);
-    const aviso = ehEdicao(call.name) && f && !e.error ? depoisDeEditar(path.resolve(dirBase, f), e.conversationId) : null;
-    return aviso ? injetar(`[kit] ${aviso}`) : {};
+    const avisos = [];
+    if (acaoDe(call.name) === 'shell' && !e.error && cfg.ativo) {
+      const saidaCmd = String(e.toolResult?.output || e.toolResult || e.response?.output || e.output || '');
+      const bg = /running as a background task/i.test(saidaCmd);
+      const mExit = saidaCmd.match(/exited with code (-?\d+)/i);
+      const falhou = bg || (mExit && Number(mExit[1]) !== 0);
+      if (!falhou) {
+        registrarProvaComando(cfg, { comando: args.CommandLine || args.command, raiz: v?.worktree || dirBase, sessao: e.conversationId });
+      }
+    }
+    const avisoEdit = ehEdicao(call.name) && f && !e.error ? depoisDeEditar(path.resolve(dirBase, f), e.conversationId) : null;
+    if (avisoEdit) avisos.push(avisoEdit);
+    if (!v && cfg.ativo && e.conversationId && e.transcriptPath) {
+      const avisoCtx = verificarPressaoContexto(cfg, { sessao: e.conversationId, tokens: contextoAtualDe(e.transcriptPath) });
+      if (avisoCtx) avisos.push(avisoCtx);
+    }
+    return avisos.length ? injetar(`[kit] ${avisos.join('\n')}`) : {};
   }
 
   if (evento === 'PreInvocation') {
@@ -249,12 +296,14 @@ export function tratar(e) {
         || (base === 'verificador' && travaAtiva(travaDosTestes(cfg.principal), 12 * 60e3))
       );
       if (esperandoBg) return { decision: 'allow' };
+      formatarPendentes(cfg, e.conversationId);
       const r = encerrar(cfg, e.conversationId, ultimaRespostaDe(e.transcriptPath), { uso: usoDe(e.transcriptPath), cobrar: true });
       return r?.cobrar ? { decision: 'continue', reason: `[kit] ${r.cobrar.texto}` } : { decision: 'allow' };
     }
     const estado = lerEstado(cfg.principal);
     const vivos = Object.values(estado.agentes).some(emAndamento);
     if (vivos) return { decision: 'allow' };
+    formatarPendentes(cfg, e.conversationId);
     const r = precisaTestar(cfg, e.conversationId) ? rodarSuite(cfg, { sessao: e.conversationId }) : null;
     if (r?.status === 'FALHOU') return { decision: 'continue', reason: `[kit] ${motivoFalha(r.texto)}` };
     const build = pedirBuild(cfg, e.conversationId, comandoCli());

@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto';
 import { comandoBuild, editouDesde, travaDoBuild } from './build.mjs';
 import { barras, mesmo, noCheckout } from './caminhos.mjs';
 import { perfilDe, semCorteDeSaida } from './escopo.mjs';
-import { travaAtiva } from './estado.mjs';
+import { atualizar, lerEstado, travaAtiva } from './estado.mjs';
 import { travaDosTestes } from './testes.mjs';
 
 const DIA = 24 * 3600e3;
@@ -31,6 +31,56 @@ function provaDe(e, a, raiz, tipo) {
   return { ...p, verde: VERDE.includes(p.status), mudou };
 }
 
+// Prova fresca no checkout (mesmo que gerada por subagente/programador): verde, mesmo comando e sem edição posterior.
+export function provaFresca(cfg, raiz, tipo) {
+  if (!cfg?.ativo) return null;
+  const e = lerEstado(cfg.principal);
+  const p = (e.provas?.[tipo] || []).find((x) => mesmo(x.raiz, raiz))
+    || (tipo === 'build' && e.build && mesmo(e.build.raiz, raiz) ? e.build : null)
+    || (tipo === 'suite' && e.testes && mesmo(e.testes.raiz, raiz) ? e.testes : null);
+  if (!p || !VERDE.includes(p.status)) return null;
+  const cmdAtual = tipo === 'build'
+    ? (comandoBuild({ ...cfg, raiz })?.comando || '')
+    : (cfg.comandos?.test || '');
+  if (p.comando && cmdAtual && normalizarCmd(p.comando) !== normalizarCmd(cmdAtual)) return null;
+  const mudou = tipo === 'build'
+    ? editouDesde(raiz, Object.values(e.semBuild || {}), p.inicio)
+    : Object.entries(e.sujo || {}).some(([f, q]) => q >= p.inicio && noCheckout(raiz, f));
+  return mudou ? null : p;
+}
+
+const normalizarCmd = (c) => barras(String(c || '')).replace(/(?<!:)\/{2,}/g, '/').replace(/^rtk\s+(proxy\s+)?/, '').replace(/\s+/g, ' ').trim();
+const semPrefixoCd = (c) => {
+  const m = c.match(/^(?:cd(?:\s+\/d)?|chdir|Set-Location(?:\s+-(?:Literal)?Path)?)\s+("[^"$`\r\n]+"|'[^'\r\n]+'|[^\s;&|"'`$]+)\s*(?:&&|;)\s*/i);
+  return m ? c.slice(m[0].length) : c;
+};
+
+// Quando um subagente (ex.: programador) roda exatamente o comando da suíte ou build com exit 0, registra a prova para evitar re-execução duplicada.
+export function registrarProvaComando(cfg, { comando, raiz, sessao = null } = {}) {
+  if (!cfg?.ativo || !comando) return null;
+  const pasta = raiz || cfg.raiz;
+  const limpo = normalizarCmd(semPrefixoCd(semCorteDeSaida(comando)));
+  if (!limpo) return null;
+  const cmdTest = cfg.comandos?.test ? normalizarCmd(cfg.comandos.test) : '';
+  const cmdBuild = comandoBuild({ ...cfg, raiz: pasta })?.comando ? normalizarCmd(comandoBuild({ ...cfg, raiz: pasta }).comando) : '';
+  const ehSuite = Boolean(cmdTest && limpo === cmdTest);
+  const ehBuild = Boolean(cmdBuild && limpo === cmdBuild);
+  if (!ehSuite && !ehBuild) return null;
+  const agora = Date.now();
+  atualizar(cfg.principal, (e) => {
+    if (ehSuite) {
+      e.testes = { status: 'PASSOU', inicio: agora, raiz: pasta, comando: cfg.comandos.test, sessao: sessao || null, origem: 'comando' };
+      guardarProva(e, 'suite', { status: 'PASSOU', inicio: agora, raiz: pasta, comando: cfg.comandos.test, resumo: 'comando de suíte verde' });
+    }
+    if (ehBuild) {
+      const cmdRealBuild = comandoBuild({ ...cfg, raiz: pasta }).comando;
+      e.build = { status: 'PASSOU', inicio: agora, raiz: pasta, comando: cmdRealBuild, sessao: sessao || null, origem: 'comando' };
+      guardarProva(e, 'build', { status: 'PASSOU', inicio: agora, raiz: pasta, comando: cmdRealBuild, resumo: 'comando de build verde' });
+    }
+  });
+  return ehSuite ? 'suite' : 'build';
+}
+
 const pastaDe = (cfg, a) => a.worktree || cfg.raiz;
 
 // Agente retomado pelo orquestrador ou pela cobrança: o que ele repetiu antes não pesa mais.
@@ -38,6 +88,7 @@ export function retomar(a) {
   a.retomado = Date.now();
   delete a.iguais;
   delete a.recusas;
+  delete a.acoesRev;
   delete a.registrado;
 }
 
@@ -60,6 +111,18 @@ export function acompanhar(cfg, e, a, { ia, acao, comando, caminho, faixa, motiv
     a.gravou = (a.gravou || 0) + 1;
     delete a.iguais;
     return null;
+  }
+  if (!local && perfilDe(a.agente).base === 'revisor' && ['ler', 'buscar', 'listar', 'shell'].includes(acao)) {
+    const tetoRev = Number(cfg.limites?.maxAcoesRevisor ?? 6);
+    if (tetoRev > 0) {
+      a.acoesRev = (a.acoesRev || 0) + 1;
+      if (a.acoesRev > tetoRev) {
+        return {
+          texto: `teto de ${tetoRev} leituras/buscas do revisor atingido: o DIFF, o contexto de LER e a checagem de chamadores já vieram no pacote. Encerre agora devolvendo o VEREDITO (ou FALTA se algo bloqueante realmente faltar).`,
+          caixa: [{ tipo: 'vigia', texto: `revisor excedeu ${tetoRev} ações de leitura/busca` }],
+        };
+      }
+    }
   }
   if (acao !== 'shell') return null;
   if (!local) {

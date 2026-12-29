@@ -19,6 +19,21 @@ function lerAtividadeCompleta() {
 
 const pct = (num, den) => (den > 0 ? Number(((num / den) * 100).toFixed(1)) : null);
 const arred = (n, casas = 1) => Number((Number(n) || 0).toFixed(casas));
+const pad2 = (n) => String(n).padStart(2, '0');
+
+function diaLocal(valor) {
+  const ms = typeof valor === 'number' ? valor : Date.parse(String(valor || ''));
+  if (!Number.isFinite(ms)) return String(valor || '').slice(0, 10);
+  const d = new Date(ms);
+  return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
+}
+
+function dataHoraLocal(valor) {
+  const ms = typeof valor === 'number' ? valor : Date.parse(String(valor || ''));
+  if (!Number.isFinite(ms)) return String(valor || '').slice(0, 16).replace('T', ' ');
+  const d = new Date(ms);
+  return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())} ${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+}
 
 function normalizarMotivoBloqueio(texto) {
   const limpo = String(texto || '').replace(/\s+/g, ' ').trim();
@@ -129,7 +144,7 @@ export function analisarMetricas({ projeto = '', dias = 0, desde = '' } = {}) {
     else if (x.veredito === 'REPROVADO' && x.ambiente) pa.ambiente++;
     else if (x.veredito === 'REPROVADO') pa.reprovados++;
 
-    const dia = String(x.quando || '').slice(0, 10);
+    const dia = diaLocal(x.quando);
     if (dia) {
       if (!porDia.has(dia)) porDia.set(dia, { dia, execucoes: 0, ms: 0, aprovados: 0, reprovados: 0, bloqueios: 0, custoUsd: 0 });
       const pd = porDia.get(dia);
@@ -145,13 +160,17 @@ export function analisarMetricas({ projeto = '', dias = 0, desde = '' } = {}) {
   let acoesOrquestrador = 0;
   let bloqueiosTotal = 0;
   let vigiasTotal = 0;
+  let provasReaproveitadas = 0;
+  let revisoesSemLlm = 0;
   const testes = { passou: 0, falhou: 0 };
   const builds = { passou: 0, falhou: 0, msTotal: 0, amostrasMs: 0 };
   const verificacoes = { aprovado: 0, reprovado: 0 };
   const motivosBloqueio = new Map();
 
   for (const a of atividades) {
-    const dia = String(a.quando || '').slice(0, 10);
+    const dia = diaLocal(a.ts || a.quando);
+    if (a.extra?.reaproveitado) provasReaproveitadas++;
+    if (a.tipo === 'revisao-rapida' && a.extra?.ok && !a.extra?.precisaRevisorLlm) revisoesSemLlm++;
     if (a.tipo === 'acao') {
       acoesTotal++;
       if (!a.agente || a.agente === 'orquestrador') acoesOrquestrador++;
@@ -217,6 +236,11 @@ export function analisarMetricas({ projeto = '', dias = 0, desde = '' } = {}) {
       tasks: tasksSet.size,
       execucoes: execs.length,
       tempoTotalMs,
+      subagentesPorTask: tasksSet.size > 0 ? arred(execs.length / tasksSet.size, 1) : null,
+      acoesPorTask: tasksSet.size > 0 ? arred(acoesTotal / tasksSet.size, 1) : null,
+      tempoMedioPorTaskMs: tasksSet.size > 0 ? Math.round(tempoTotalMs / tasksSet.size) : 0,
+      provasReaproveitadas,
+      revisoesSemLlm,
       aprovados,
       reprovados,
       reprovadosAmbiente,
@@ -280,7 +304,7 @@ export function formatarAnalise(d) {
   const linhas = [];
   const escopo = d.filtro.projeto ? `projeto ${d.filtro.projeto}` : 'todos os projetos';
   const janela = d.filtro.dias ? ` · últimos ${d.filtro.dias} dia(s)` : '';
-  const periodo = d.periodo ? ` (${d.periodo.inicio.slice(0, 10)} a ${d.periodo.fim.slice(0, 10)})` : '';
+  const periodo = d.periodo ? ` (${diaLocal(d.periodo.inicio)} a ${diaLocal(d.periodo.fim)})` : '';
   linhas.push(`ANÁLISE DO KIT — ${escopo}${janela}${periodo}`);
   linhas.push('');
 
@@ -308,6 +332,12 @@ export function formatarAnalise(d) {
   const bloqPct = a.taxaBloqueio !== null ? ` (${a.taxaBloqueio}%)` : '';
   const orqPct = a.pctOrquestrador !== null ? ` · orquestrador ${a.pctOrquestrador}%` : '';
   linhas.push(`  ações: ${a.acoesTotal}${orqPct} · bloqueios: ${a.bloqueiosTotal}${bloqPct} · vigia: ${a.vigiasTotal}`);
+  if (r.tasks > 0) {
+    linhas.push(`  voltas/task: ${r.subagentesPorTask} subagentes/task · ${r.acoesPorTask} ações/task · média ${fmtTempo(r.tempoMedioPorTaskMs)}/task`);
+  }
+  if (r.revisoesSemLlm || r.provasReaproveitadas) {
+    linhas.push(`  economia sem LLM: ${r.revisoesSemLlm} revisão(ões) sem LLM · ${r.provasReaproveitadas} prova(s) reaproveitada(s)`);
+  }
   const tiposMel = Object.entries(a.melhoriasPorTipo).map(([k, v]) => `${k}: ${v}`).join(' · ');
   linhas.push(`  caixa de melhorias: ${a.melhoriasAbertas} grupo(s) aberto(s)${tiposMel ? ` (${tiposMel})` : ''}${a.melhoriasVoltou ? ` · ${a.melhoriasVoltou} VOLTOU` : ''}`);
   if (a.topBloqueios.length) {
@@ -338,7 +368,7 @@ export function formatarAnalise(d) {
   if (d.comparativoInstalacao) {
     const { antes, depois, instaladoEm } = d.comparativoInstalacao;
     linhas.push('');
-    linhas.push(`ANTES vs DEPOIS DA ÚLTIMA INSTALAÇÃO (${instaladoEm.slice(0, 16).replace('T', ' ')})`);
+    linhas.push(`ANTES vs DEPOIS DA ÚLTIMA INSTALAÇÃO (${dataHoraLocal(instaladoEm)})`);
     linhas.push(`  antes : ${antes.execucoes}x · média ${fmtTempo(antes.mediaMs)} · aprov ${antes.taxaAprovacao ?? '-'}% · bloqueio ${antes.taxaBloqueio ?? '-'}% (${antes.bloqueios}/${antes.acoes})`);
     linhas.push(`  depois: ${depois.execucoes}x · média ${fmtTempo(depois.mediaMs)} · aprov ${depois.taxaAprovacao ?? '-'}% · bloqueio ${depois.taxaBloqueio ?? '-'}% (${depois.bloqueios}/${depois.acoes})`);
   }

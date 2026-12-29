@@ -63,7 +63,17 @@ export const PADRAO = {
     guiaLinguagem: true,
   },
   // minutosPorSessao: cada sessão do rodar e da autocorreção é encerrada ao passar disso (0 = sem limite).
-  limites: { linhasPorLeitura: 500, linhasPorTask: 1500, linhasLeitor: 6000, pacote: 8000, rodadas: 3, paralelo: 4, fila: 10, minutosPorSessao: 180, minutosTotaisRodar: 0, custoMaximoRodar: 0 },
+  // alertaContexto: avisa o orquestrador para usar /compact entre tasks quando a sessão passa desse total de tokens (0 = desligado).
+  // pacoteNuvem: teto maior na nuvem para pré-injetar código real de LER/ARQ e cortar round-trips de leitura.
+  limites: { linhasPorLeitura: 500, linhasPorTask: 1500, linhasLeitor: 6000, pacote: 8000, pacoteNuvem: 32000, maxLinhasPreInjecao: 200, maxAcoesRevisor: 6, kbLeituraOrquestrador: 60, rodadas: 3, paralelo: 4, fila: 10, minutosPorSessao: 180, minutosTotaisRodar: 0, custoMaximoRodar: 0, alertaContexto: 150000, intervaloAlertaContexto: 50000 },
+  // Pipeline adaptativo por risco: 'padrao' (TDD integrado + checar-diff em RISCO baixo) | 'rapido' | 'rigoroso' (fluxo completo em todas as tasks).
+  execucao: {
+    perfil: 'padrao',
+    tddIntegradoBaixoRisco: true,
+    revisaoBaixoRisco: 'lote',
+    maxLinhasSemRevisao: 120,
+    planejadorDireto: true,
+  },
   // Interrompe a execução quando o kit acumula erros, bloqueios repetidos, atritos ou reprocessos.
   // Bloqueio só entra em atritos se já foi dado como corrigido e voltou; sugestão não dispara o disjuntor;
   // erros e atritos contam nas últimas 24 h (e após a última instalação); bloqueiosRepetidos vale nas últimas 2 h.
@@ -79,6 +89,8 @@ export const PADRAO = {
   conhecimento: { buscaSemantica: false, modeloEmbedding: 'nomic-embed-text', timeoutMs: 2500 },
   testarAoEncerrar: true,
   compilarAoEncerrar: true,
+  // Formata arquivos editados em lote ao encerrar a rodada (Stop/SubagentStop), evitando disparar o formatador externo a cada edit_file.
+  formatarEmLote: true,
   // Em projetos Delphi (.dproj/.dpr), normaliza automaticamente CRLF e Windows-1252 ao gravar .pas/.dpr/.dfm/.dpk/.inc.
   normalizarDelphi: true,
   // Com origin no GitHub/GitLab: PR/MR, merge e pull depois do commit.

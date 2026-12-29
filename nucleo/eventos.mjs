@@ -16,7 +16,7 @@ import { atualizar, lerEstado } from './estado.mjs';
 import { registrar } from './melhorias.mjs';
 import { comandoTocaSegredo, ehSegredo, perigo, segredoNoComando, semDados } from './seguranca.mjs';
 
-const GRANDE = 30 * 1024; // ~8 mil tokens
+const GRANDE_PADRAO_KB = 60; // ~15 mil tokens (configurável em limites.kbLeituraOrquestrador)
 const BINARIO = /\.(png|jpe?g|gif|webp|bmp|ico|pdf|ipynb)$/i;
 
 function bytesDesde(caminho, linha) {
@@ -30,13 +30,15 @@ function bytesDesde(caminho, linha) {
 }
 
 // Arquivo grande inteiro vai para o leitor, não para o contexto principal. Vale em qualquer projeto.
-function leituraGrande(caminho, faixa) {
-  if (!caminho || BINARIO.test(caminho) || (faixa?.qtd && faixa.qtd <= 1500)) return null;
+function leituraGrande(caminho, faixa, cfg) {
+  const kbLimite = Number(cfg?.limites?.kbLeituraOrquestrador ?? GRANDE_PADRAO_KB);
+  if (!kbLimite || kbLimite <= 0 || !caminho || BINARIO.test(caminho) || (faixa?.qtd && faixa.qtd <= 1500)) return null;
+  const limiteBytes = kbLimite * 1024;
   let kb;
   try { kb = Math.round(fs.statSync(caminho).size / 1024); } catch { return null; }
-  if (kb * 1024 <= GRANDE) return null;
+  if (kb * 1024 <= limiteBytes) return null;
   // Só o início informado: vale o que falta até o fim do arquivo, não o tamanho dele inteiro.
-  if (faixa?.ini > 1 && !faixa.qtd && bytesDesde(caminho, faixa.ini) <= GRANDE) return null;
+  if (faixa?.ini > 1 && !faixa.qtd && bytesDesde(caminho, faixa.ini) <= limiteBytes) return null;
   return `${path.basename(caminho)}: ${kb} KB. Não leia inteiro aqui. Entender ou extrair → agente leitor, com "LER: ${caminho}" e o que procurar (para busca objetiva em arquivos menores, use kit procurar). Editar → ache com busca e leia só a faixa (até 1500 linhas)`;
 }
 
@@ -95,7 +97,7 @@ function motivoDe(a) {
     if (a.acao === 'shell' && comandoTocaSegredo(a.comando)) return `comando toca arquivo de segredo. ${/\b(ssh|scp|sftp)\b|-SshIdentityFile/i.test(a.comando) ? 'Chave de SSH: peça ao usuário um Host com IdentityFile em ~/.ssh/config e conecte pelo nome dele, sem citar a chave' : `Peça o valor ao usuário ou use variável de ambiente${dicaDeBusca(a.comando)}`}`;
     if (a.caminho && ehSegredo(a.caminho)) return `${path.basename(a.caminho)}: arquivo de segredo. Use o .env.example`;
   }
-  return a.acao === 'ler' && !a.sub ? leituraGrande(a.caminho, a.faixa) : null;
+  return a.acao === 'ler' && !a.sub ? leituraGrande(a.caminho, a.faixa, a.cfg) : null;
 }
 
 // Formatador do projeto inteiro (ex.: "npm run format" ou "prettier --write ."): não pode rodar em cada edição nem no shell do subagente.
@@ -105,7 +107,34 @@ export const ehFormatadorGlobal = (cmd) => {
   return /^(npm|pnpm|yarn|bun)\s+(run\s+)?[\w:-]+$/i.test(c) || /\s\.(\s|$)/.test(c);
 };
 
-// Depois de editar: marca que falta testar e formata. Devolve um aviso para o agente, se houver.
+function executarFormatador(cfg, arquivos) {
+  const { format } = cfg.comandos;
+  if (!format || ehFormatadorGlobal(format)) return null;
+  const existentes = [...new Set(arquivos)].filter((rel) => fs.existsSync(path.resolve(cfg.raiz, rel)));
+  if (!existentes.length) return null;
+  const rodar = (cmd, rotulo) => {
+    try {
+      execSync(cmd, { cwd: cfg.raiz, stdio: 'pipe', timeout: 60000, windowsHide: true });
+      return null;
+    } catch (e) {
+      const msg = String(e.stderr || e.message);
+      // Antes do primeiro install, o formatador pode ainda não existir: pule sem poluir cada escrita.
+      if (e.code === 'ENOENT' || e.status === 127 || e.status === 9009 || /n.o .+ reconhecido|is not recognized|command not found|ENOENT/i.test(msg)) return null;
+      return `formatador falhou em ${rotulo}: ${msg.slice(0, 300)}`;
+    }
+  };
+  if (/\{(file|arquivo)\}/.test(format)) {
+    for (const rel of existentes) {
+      const erro = rodar(format.replace(/\{(file|arquivo)\}/g, `"${rel}"`), rel);
+      if (erro) return erro;
+    }
+    return null;
+  }
+  const alvos = existentes.map((rel) => `"${rel}"`).join(' ');
+  return rodar(`${format} ${alvos}`, existentes.length === 1 ? existentes[0] : `${existentes.length} arquivo(s)`);
+}
+
+// Depois de editar: marca que falta testar e formata (em lote no Stop ou imediatamente se formatarEmLote=false). Devolve um aviso para o agente, se houver.
 export function depoisDeEditar(caminho, sessao) {
   const cfg = lerConfig(path.dirname(caminho));
   const rel = cfg.ativo ? relativo(cfg.raiz, caminho) : null;
@@ -125,16 +154,67 @@ export function depoisDeEditar(caminho, sessao) {
   }
   const { format } = cfg.comandos;
   if (!format || ehFormatadorGlobal(format)) return avisoDelphi;
-  const alvo = `"${rel}"`;
-  try {
-    execSync(/\{(file|arquivo)\}/.test(format) ? format.replace(/\{(file|arquivo)\}/g, alvo) : `${format} ${alvo}`, { cwd: cfg.raiz, stdio: 'pipe', timeout: 60000, windowsHide: true });
+  if (cfg.formatarEmLote !== false) {
+    const chave = sessao || '?';
+    atualizar(cfg.principal, (e) => {
+      const dona = e.agentes[chave]?.sessao || chave;
+      (e.formatar ||= {});
+      (e.formatar[dona] ||= {})[rel] = { ts: Date.now(), raiz: cfg.raiz };
+    });
     return avisoDelphi;
-  } catch (e) {
-    const msg = String(e.stderr || e.message);
-    // Antes do primeiro install, o formatador pode ainda não existir: pule sem poluir cada escrita.
-    if (e.code === 'ENOENT' || e.status === 127 || e.status === 9009 || /n.o .+ reconhecido|is not recognized|command not found|ENOENT/i.test(msg)) return avisoDelphi;
-    return `formatador falhou em ${rel}: ${msg.slice(0, 300)}`;
   }
+  return executarFormatador(cfg, [rel]) || avisoDelphi;
+}
+
+// Formata em lote os arquivos pendentes desta sessão (chamado no Stop/SubagentStop). Limpa a fila antes de rodar.
+export function formatarPendentes(cfg, sessao) {
+  if (!cfg?.ativo || !cfg.comandos?.format || ehFormatadorGlobal(cfg.comandos.format)) return null;
+  const chave = sessao || '?';
+  const porRaiz = new Map();
+  atualizar(cfg.principal, (e) => {
+    const dona = e.agentes[chave]?.sessao || chave;
+    const chaves = [...new Set([chave, dona])];
+    for (const k of chaves) {
+      if (!e.formatar?.[k]) continue;
+      for (const [rel, meta] of Object.entries(e.formatar[k])) {
+        const raiz = (meta && typeof meta === 'object' && meta.raiz) || cfg.raiz;
+        if (!porRaiz.has(raiz)) porRaiz.set(raiz, new Set());
+        porRaiz.get(raiz).add(rel);
+      }
+      delete e.formatar[k];
+    }
+  });
+  for (const [raiz, arquivos] of porRaiz) {
+    const erro = executarFormatador({ ...cfg, raiz }, [...arquivos]);
+    if (erro) return erro;
+  }
+  return null;
+}
+
+// Monitor de pressão de contexto: sugere /compact entre tasks quando a sessão cruza o limiar de tokens.
+// Re-arma automaticamente se o contexto cair abaixo do limiar (após /compact).
+export function verificarPressaoContexto(cfg, { sessao, tokens }) {
+  if (!cfg?.ativo || !sessao) return null;
+  const limiar = Number(cfg.limites?.alertaContexto ?? 150000);
+  const passo = Math.max(10000, Number(cfg.limites?.intervaloAlertaContexto ?? 50000));
+  const atual = Number(tokens || 0);
+  if (!limiar || limiar <= 0 || !Number.isFinite(atual) || atual <= 0) return null;
+  const estado = lerEstado(cfg.principal);
+  const ultimo = Number(estado.contextoAviso?.[sessao] || 0);
+  if (atual < limiar) {
+    if (ultimo > 0) {
+      atualizar(cfg.principal, (e) => {
+        if (e.contextoAviso) delete e.contextoAviso[sessao];
+      });
+    }
+    return null;
+  }
+  const proximo = ultimo > 0 ? ultimo + passo : limiar;
+  if (atual < proximo) return null;
+  atualizar(cfg.principal, (e) => {
+    (e.contextoAviso ||= {})[sessao] = atual;
+  });
+  return `Contexto alto (~${Math.round(atual / 1000)}k tokens). Ao concluir a task ou etapa atual (não no meio de uma edição), use /compact para manter precisão e velocidade.`;
 }
 
 // Vazio para quem não usa o Ollama.

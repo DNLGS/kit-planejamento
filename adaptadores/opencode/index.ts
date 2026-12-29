@@ -21,6 +21,7 @@ export default Plugin.define({
     const ev = await modulo("nucleo/eventos.mjs")
     const { emAndamento, lerEstado } = await modulo("nucleo/estado.mjs")
     const { registrarErro } = await modulo("nucleo/melhorias.mjs")
+    const { registrarProvaComando } = await modulo("nucleo/vigia.mjs")
     const { comandoCli } = await modulo("adaptadores/gerar.mjs")
     const { doKit } = await modulo("nucleo/despacho.mjs")
 
@@ -69,6 +70,19 @@ export default Plugin.define({
     })
 
     await ctx.tool.hook("execute.after", async (e: any) => {
+      if (e.tool === "shell" && e.status === "completed") {
+        try {
+          const cfg = cfgAtual()
+          const code = e.result?.exitCode ?? e.result?.metadata?.exit
+          if (cfg.ativo && !e.result?.isError && (code === undefined || Number(code) === 0)) {
+            const vSub = lerEstado(cfg.principal).agentes[e.sessionID]
+            registrarProvaComando(cfg, { comando: e.input?.command, raiz: vSub?.worktree || cfg.raiz, sessao: e.sessionID })
+          }
+        } catch (erro) {
+          registrar("execute.after.shell", erro)
+        }
+        return
+      }
       if (!["edit", "write", "patch"].includes(e.tool) || e.status !== "completed") return
       try {
         const alvo = e.input?.path || e.input?.filePath
@@ -131,6 +145,7 @@ export default Plugin.define({
           cache += Number(u.cache?.read ?? u.cache_read_input_tokens ?? 0)
         }
         const uso = entrada || saida || cache ? { modelo, entrada, saida, cache } : null
+        ev.formatarPendentes(cfg, sessionID)
         const res = encerrar(cfg, sessionID, (ultima?.content || []).filter((c: any) => c.type === "text").map((c: any) => c.text).join("\n"), { uso, cobrar: true })
         if (res?.cobrar) await ctx.session.prompt({ sessionID, text: `[kit] ${res.cobrar.texto}`, delivery: "queue" })
         return
@@ -141,6 +156,7 @@ export default Plugin.define({
       if (vivos) return
       ocupadas.add(sessionID)
       try {
+        ev.formatarPendentes(cfg, sessionID)
         if (ev.precisaTestar(cfg, sessionID)) {
           const s = await rodarSuite(cfg.raiz, sessionID)
           if (s.codigo !== 0) {

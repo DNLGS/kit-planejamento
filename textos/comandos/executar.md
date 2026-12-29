@@ -18,19 +18,23 @@ ALVO: $ARGUMENTS (vazio = as próximas acima)
   - `worktree integrar` faz 1 commit local por task (sem push). Usuário pediu `sem commits` → sequência e pule o commit.
 
 ## POR TASK
-TASK DIRETA = plano com `NIVEL: direto` e RISCO baixo: só o passo 2. O programador escreve o teste e o código na mesma passada, e o kit não exige revisão para concluir. Nas outras, todos os passos.
-1. testador → testes falhando pelo motivo certo. TIPO infra/config ou `TESTES: nenhum` → pule.
-2. programador → testes passando. Ele roda só os testes novos ou afetados, não a suíte.
-3. revisor → APROVADO segue · REPROVADO volta ao passo 2 com os achados literais (defeito no teste → passo 1). Não releia arquivos inteiros nem rode scripts manuais de BOM/CRLF/Windows-1252 antes do revisor: em projetos Delphi o kit normaliza ao salvar (para conferir metadados use `{{KIT}} formato <arquivo>`).
-4. paralelo → `{{KIT}} worktree integrar T-012`.
+- **RISCO baixo (perfil padrão/rápido), TASK DIRETA ou TIPO infra/config** → pule o passo 1 (`testador`): o `programador` escreve o teste (vermelho) e o código (verde) na mesma sessão LLM.
+- **RISCO alto (fiscal, dinheiro, dados, segurança), `TDD: separado` ou perfil `rigoroso`** → rode os passos 1, 2 e 3.
+1. testador → testes falhando pelo motivo certo. (`TESTES: nenhum`, `RISCO: baixo` no padrão, ou `TIPO: infra/config` → pule).
+2. programador → testes passando. Ele recebe os trechos de `LER`/`ARQ` no pacote e roda o teste/build permitido (quando rodar a suíte/build inteira verde, o kit reaproveita a prova no `fechar`).
+3. revisor → em `RISCO: baixo`, rode primeiro `{{KIT}} checar-diff <T-xxx>` (ou deixe o `{{KIT}} fechar` checar): se devolver `APROVADO SEM LLM`, pule o `revisor`. Quando precisar de `revisor` LLM (risco alto, assinatura pública alterada ou diff > 120 linhas), prefira **1 única revisão consolidada por lote** (`TASK: T-011, T-012`). APROVADO segue · REPROVADO volta ao passo 2 com os achados literais (defeito no teste → passo 1). Não releia arquivos inteiros nem rode scripts manuais de BOM/CRLF/Windows-1252.
 
 Task de exclusão, instalação de lib ou comando fora do kit: você faz. Só peça OK se não tem volta (dado ou arquivo sem cópia).
 
-## POR LOTE
-5. PRONTO pede formatador do projeto inteiro (`npm run format`) → antes de tudo, rode você o formatador só nos arquivos de ARQ; agente não roda.
-   Build, suíte completa, lint e cobertura só aqui, 1 vez por lote, direto pelo CLI (sem LLM). **Não repita** teste da task nem build manualmente se já rodou verde depois da última edição. Tudo integrado, neste checkout: primeiro `{{KIT}} compilar` (com `--task T-xxx` se houver 1 task no lote), salvo se `preparar` disse que o projeto não tem build. Reprovou → passo 2. Depois: `{{KIT}} verificar [T-xxx]` (com `--cobertura` se precisar de cobertura); ele roda suíte, lint, cobertura e comandos de `PRONTO` e grava o veredito. Se devolver `FORMATAR:`, rode o formatador nos arquivos indicados. Serviço: suba e faça 1 chamada real.
-6. `{{KIT}} concluir T-012`. Recusou → resolva o motivo. `--forcar` só se o motivo for falso positivo; diga qual no FIM.
-7. `{{KIT}} proximas` → se houver próximo lote no ALVO, faça o commit deste lote (passo 10, salvo `sem commits`) e siga para o próximo lote. PR só no fim, um para todo o ALVO.
+## POR LOTE (1 único comando composto)
+4. PRONTO pede formatador do projeto inteiro (`npm run format`) → antes de fechar, rode você o formatador só nos arquivos de ARQ; agente não roda.
+   Rode `{{KIT}} fechar <T-011 ...> [--commit "<mensagem>"] [--publicar "<título do PR>"] [--cobertura] [--sem-commits]` (um único passo determinístico sem LLM):
+   - integra worktrees do lote, roda `checar-diff`, `compilar` (reaproveitando prova fresca), `verificar` (reaproveitando suíte fresca), `concluir`, `aprendizados processar`, `arquivar` (se 100% concluído) e, com `--commit`/`--publicar`, faz stage explícito só de `ARQ` + `docsDir`, commita e publica PR.
+   - Se devolver `PRECISA REVISOR LLM`, delegue 1 único `revisor` para as tasks indicadas e repita `{{KIT}} fechar`.
+   - Se devolver `FORMATAR:`, rode o formatador nos arquivos indicados e repita `{{KIT}} fechar`.
+   - Se build ou suíte reprovarem → passo 2 e repita `{{KIT}} fechar`.
+   - Se `aprendizados` reportar itens restantes para o `escriba`, acione `escriba` e aprove com `{{KIT}} aprendizados aprovar ...`; se não sobrar nada, siga.
+5. Se `fechar` indicar próximas tasks no ALVO, siga para o próximo lote. PR só no fim, um para todo o ALVO.
 
 ## FECHAR E COMMITAR (assim que o ALVO ficar pronto)
 8. APRENDIZADOS

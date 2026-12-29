@@ -15,6 +15,7 @@ import { disjuntor, registrar } from './melhorias.mjs';
 import { vault } from './obsidian.mjs';
 import { montar, salvarBaseSemGit } from './pacote.mjs';
 import { decidirGateLeitor } from './procurar.mjs';
+import { checarDiff } from './revisao-rapida.mjs';
 import { acharTask, impeditivos, validar } from './tarefas.mjs';
 import { acompanhar, conferirRelato, retomar } from './vigia.mjs';
 
@@ -61,7 +62,9 @@ function prepararPedido({ cfg, agente, prompt, ia, cli, sessao }) {
       : { negar: `agente "${agente}" não é do kit. Use: ${agentesLlm().join(', ')}. Para build/verificação: ${cli || 'kit'} compilar / ${cli || 'kit'} verificar. Para busca objetiva: ${cli || 'kit'} procurar` };
   }
   const perfil = perfilDe(agente);
-  const id = campo(texto, 'TASK')?.match(/T-\d+[a-z]?/)?.[0];
+  const campoTask = campo(texto, 'TASK') || '';
+  const ids = [...new Set(campoTask.match(/T-\d+[a-z]?/g) || [])];
+  const id = ids[0];
   const pastaBruta = campo(texto, 'PASTA')?.replace(/^["'`]|["'`]$/g, '');
   if (ia !== 'ollama' && AGENTES_SEM_LLM.has(perfil.base)) {
     const cmd = cli || 'kit';
@@ -72,8 +75,11 @@ function prepararPedido({ cfg, agente, prompt, ia, cli, sessao }) {
     return { negar: `verificador não usa mais subagente LLM: rode diretamente \`${cmd} verificar${id ? ` ${id}` : ''}${pastaOpt}\` (roda suíte, lint, cobertura e PRONTO, e grava o veredito)` };
   }
   if (perfil.base === 'escriba' && vault(cfg).erro) return { negar: `${vault(cfg).erro}. A fila fica guardada até lá` };
-  const task = id ? acharTask(cfg, id) : null;
-  if (id && !task) return { negar: `${id} não existe em ${cfg.docsDir}/` };
+  const tasksResolvidas = ids.map((tid) => ({ tid, t: acharTask(cfg, tid) }));
+  const ausente = tasksResolvidas.find((x) => !x.t);
+  if (ausente) return { negar: `${ausente.tid} não existe em ${cfg.docsDir}/` };
+  const tasksLote = perfil.base === 'revisor' ? tasksResolvidas.map((x) => x.t) : (tasksResolvidas[0]?.t ? [tasksResolvidas[0].t] : []);
+  const task = tasksLote[0] || null;
   if (!task && ['teste', 'codigo'].includes(perfil.escreve)) return { negar: `${perfil.base} só trabalha com task. Comece o pedido com "TASK: T-xxx" (crie a task antes, mesmo em correção pequena)` };
 
   if (!task && ['revisor', 'verificador'].includes(perfil.base)) {
@@ -127,15 +133,22 @@ function prepararPedido({ cfg, agente, prompt, ia, cli, sessao }) {
   }
   if (perfil.base === 'revisor' && !task && !liberados.length) liberados = alterados(worktree || cfg.raiz);
   const despacho = {
-    id: randomBytes(4).toString('hex'), agente, ia, sessao: sessao || null, task: id || null, worktree: worktree || null, liberados,
+    id: randomBytes(4).toString('hex'), agente, ia, sessao: sessao || null, task: id || null,
+    ...(tasksLote.length > 1 ? { tasks: tasksLote.map((t) => t.id) } : {}),
+    worktree: worktree || null, liberados,
     escreve: ['teste', 'codigo'].includes(perfil.escreve), quando: Date.now(),
   };
   if (task && despacho.escreve) salvarBaseSemGit(cfg, task, worktree || cfg.raiz);
+  let revisaoPrevia = null;
+  if (perfil.base === 'revisor' && task && ia !== 'ollama') {
+    try { revisaoPrevia = checarDiff(cfg, { task, pasta: worktree || '', gravarEstado: false }); } catch { /* segue sem prévia */ }
+  }
   const pacote = montar({
-    cfg, ia, agente, task, worktree, liberados, cli, nivel: campo(texto, 'NIVEL'),
+    cfg, ia, agente, task, tasks: tasksLote, worktree, liberados, cli, nivel: campo(texto, 'NIVEL'),
     buscaPrevia: gateLeitor?.buscaPrevia || null,
     rodarPreviaLeitor: Boolean(gateLeitor?.rodarPrevia),
     consultaLeitor: perfil.base === 'leitor' ? texto : '',
+    revisaoPrevia,
   });
   atualizar(cfg.principal, (e) => {
     e.despachos = [...e.despachos.filter((d) => Date.now() - d.quando < DIA), despacho];
@@ -188,8 +201,11 @@ export function conferir(pedido) {
   if (!v) return 'subagente sem pacote do kit. Devolva ao orquestrador: FALTA: refazer a delegação com TASK: T-xxx';
   pedido._task = v.task || '';
   pedido._agente = v.agente || agente;
+  const extraLiberados = Array.isArray(v.tasks) && v.tasks.length > 1
+    ? v.tasks.slice(1).flatMap((tid) => { const t = acharTask(cfg, tid); return t ? [...t.escrita, ...t.leitura] : []; })
+    : [];
   const ctx = {
-    cfg, ia: ia || v.ia, agente: v.agente, task: v.task ? acharTask(cfg, v.task) : null, liberados: v.liberados, saida, worktree: v.worktree,
+    cfg, ia: ia || v.ia, agente: v.agente, task: v.task ? acharTask(cfg, v.task) : null, liberados: [...(v.liberados || []), ...extraLiberados], saida, worktree: v.worktree,
     dir, linhasLidas: v.linhas, cli, acao, caminho, faixa, comando,
   };
   const motivo = decidir(ctx);
@@ -275,11 +291,18 @@ export function encerrar(cfg, agenteId, resposta, extra = {}) {
     a.fim = Date.now();
     if (veredito) a.veredito = veredito;
     if (!v.task || !veredito) return;
-    (e.vereditos[v.task] ||= {})[base] = { veredito, quando: Date.now() };
-    if (reprovadoAgora) {
-      e.rodadas[v.task] = (e.rodadas[v.task] || 0) + 1;
-      a.contado = true;
+    const idsAlvo = Array.isArray(v.tasks) && v.tasks.length > 1 && base === 'revisor' ? v.tasks : [v.task];
+    const reprovadasEspecificas = veredito === 'REPROVADO' && idsAlvo.length > 1
+      ? new Set([...texto.matchAll(/^\W*BLOQUEANTE\b[^\r\n]*?\b(T-\d+[a-z]?)\b/gim)].map((m) => m[1]))
+      : null;
+    for (const tid of idsAlvo) {
+      const verTask = reprovadasEspecificas?.size ? (reprovadasEspecificas.has(tid) ? 'REPROVADO' : 'APROVADO') : veredito;
+      (e.vereditos[tid] ||= {})[base] = { veredito: verTask, quando: Date.now() };
+      if (verTask === 'REPROVADO' && !achado[2] && !a.contado) {
+        e.rodadas[tid] = (e.rodadas[tid] || 0) + 1;
+      }
     }
+    if (reprovadoAgora) a.contado = true;
   });
   const itens = notas.filter((x) => x.tipo !== 'kit');
   for (const x of notas) if (x.tipo === 'kit') registrar(cfg, { tipo: 'sugestao', texto: x.texto, ia: v.ia, agente: v.agente });

@@ -190,10 +190,52 @@ function trechosAnsi(raiz, itens, { maxLinhas = 500, maxChars = 10000 } = {}) {
   return blocos.join('\n\n');
 }
 
-export function montar({ cfg, ia, agente, task, worktree, liberados = [], cli, nivel, buscaPrevia = null, rodarPreviaLeitor = false, consultaLeitor = '' }) {
+// Pré-injeta trechos de arquivos do escopo (UTF-8 e Windows-1252) já decodificados para evitar 4–8 round-trips de leitura.
+function trechosEscopo(raiz, itens, { maxLinhasArquivo = 200, maxLinhasFaixa = 300, maxChars = 12000, somenteAnsi = false } = {}) {
+  const porArquivo = new Map();
+  for (const item of itens) {
+    if (!item?.caminho || /[*?]/.test(item.caminho)) continue;
+    const abs = path.resolve(raiz, item.caminho);
+    if (!fs.existsSync(abs) || !fs.statSync(abs).isFile()) continue;
+    if (somenteAnsi && !ehAnsi(abs)) continue;
+    const lista = porArquivo.get(item.caminho) || [];
+    if (item.faixa) lista.push(item.faixa);
+    porArquivo.set(item.caminho, lista);
+  }
+  const blocos = [];
+  let total = 0;
+  for (const [caminho, faixasBrutas] of porArquivo) {
+    const abs = path.resolve(raiz, caminho);
+    const totalLinhas = contarLinhas(abs);
+    if (!totalLinhas) continue;
+    if (!faixasBrutas.length && totalLinhas > maxLinhasArquivo) continue;
+    const faixas = faixasBrutas.length ? juntarFaixas(faixasBrutas) : [[1, Math.min(totalLinhas, maxLinhasArquivo)]];
+    for (const [ini, fimOriginal] of faixas) {
+      const fim = Math.min(fimOriginal, ini + maxLinhasFaixa - 1, totalLinhas);
+      const corpo = lerFaixa(abs, ini, fim);
+      const aviso = fim < fimOriginal
+        ? `\n… arquivo tem ${totalLinhas} linhas; se precisar de outro trecho, leia por faixa`
+        : '';
+      const bloco = `## ${caminho}:${ini}-${fim}\n${corpo}${aviso}`;
+      const sobra = maxChars - total;
+      if (sobra < 300) break;
+      const final = bloco.length > sobra ? `${bloco.slice(0, sobra - 30)}\n… trecho cortado pelo teto` : bloco;
+      blocos.push(final);
+      total += final.length + 2;
+    }
+  }
+  return blocos.join('\n\n');
+}
+
+export function montar({ cfg, ia, agente, task, tasks = null, worktree, liberados = [], cli, nivel, buscaPrevia = null, rodarPreviaLeitor = false, consultaLeitor = '', revisaoPrevia = null }) {
   const perfil = perfilDe(agente);
   const raiz = worktree || cfg.raiz;
-  const teto = cfg.limites.pacote;
+  const listaTasks = Array.isArray(tasks) && tasks.length ? tasks : (task ? [task] : []);
+  // Se o projeto/teste ajustou limites.pacote manualmente (<> 8000 padrão), respeita esse valor; na nuvem, agentes de código usam pacoteNuvem para pré-injetar trechos.
+  const usaTetoNuvem = ia !== 'ollama' && cfg.limites.pacote === 8000 && ['programador', 'testador', 'revisor'].includes(perfil.base);
+  const teto = usaTetoNuvem
+    ? Number(cfg.limites.pacoteNuvem ?? 32000)
+    : cfg.limites.pacote;
   // partes encolhem no teto; inteiras e fixos nunca são cortados: sem eles o agente adivinha a task, o comando e o formato.
   const inteiras = [];
   const partes = [];
@@ -202,20 +244,24 @@ export function montar({ cfg, ia, agente, task, worktree, liberados = [], cli, n
   const mudarPasta = (p) => (ia === 'antigravity' ? `Set-Location "${p}"; <comando>` : `cd "${p}" && <comando>`);
   if (worktree) inteiras.push(`PASTA: ${worktree}\nTrabalhe só nela, com caminhos absolutos. Comandos: ${mudarPasta(worktree)}`);
 
-  if (task && perfil.base !== 'escriba') {
+  if (listaTasks.length && perfil.base !== 'escriba') {
     // Cortada, o agente ia buscar o resto no documento, que na worktree pode estar velho, ou adivinhava os casos de TESTES.
-    inteiras.push(`# TASK\n${task.texto}`);
-    const c = citados(cfg, task.texto);
+    const textoTasks = listaTasks.map((t) => t.texto).join('\n\n');
+    inteiras.push(listaTasks.length > 1 ? `# TASKS DO LOTE (${listaTasks.map((t) => t.id).join(', ')})\n${textoTasks}` : `# TASK\n${textoTasks}`);
+    const c = citados(cfg, textoTasks);
     if (c) partes.push(`# REGRAS CITADAS\n${c}`);
     if (perfil.base !== 'verificador') {
-      const a = buscar(`${task.titulo} ${task.campos.OBJ || ''} ${task.campos.LIB || ''} ${task.escrita.map((x) => path.basename(x.caminho)).join(' ')}`, carregar(cfg));
+      const consultaObs = listaTasks.map((t) => `${t.titulo} ${t.campos.OBJ || ''} ${t.campos.LIB || ''} ${t.escrita.map((x) => path.basename(x.caminho)).join(' ')}`).join(' ');
+      const a = buscar(consultaObs, carregar(cfg));
       if (a.length) partes.push(`# DO OBSIDIAN (já registrado; não repita o que está em falha)\n${formatar(a)}`);
     }
   }
 
+  const escritaTodas = listaTasks.flatMap((t) => t.escrita);
+  const leituraTodas = listaTasks.flatMap((t) => t.leitura);
   if (['task', 'docs'].includes(perfil.le) && perfil.base !== 'escriba') {
     const vistos = new Set();
-    const mapas = [...(task ? [...task.leitura, ...task.escrita] : []), ...liberados].map((a) => {
+    const mapas = [...leituraTodas, ...escritaTodas, ...liberados].map((a) => {
       const abs = path.join(raiz, a.caminho);
       const k = `${a.caminho}:${a.faixa}`;
       if (vistos.has(k) || !fs.existsSync(abs) || fs.statSync(abs).isDirectory()) return null;
@@ -223,13 +269,31 @@ export function montar({ cfg, ia, agente, task, worktree, liberados = [], cli, n
       return textoDoMapa(`${a.caminho}${a.faixa ? `:${a.faixa.join('-')}` : ''}`, mapa(abs, { faixa: a.faixa }));
     }).filter(Boolean);
     if (mapas.length) partes.push(`# MAPA (linha: declaração)\n${mapas.join('\n')}`);
-    const tetoLinhas = tetoLeitura(cfg, perfil, { task, liberados, raiz });
+    const tetoLinhas = tetoLeitura(cfg, perfil, { task, liberados: [...liberados, ...listaTasks.slice(1).flatMap((t) => [...t.leitura, ...t.escrita])], raiz });
     const dicaFaixa = { antigravity: 'StartLine e EndLine', ollama: 'inicio e fim' }[ia] || 'início e quantidade';
-    const lista = grandes(raiz, [...(task ? [...task.leitura, ...task.escrita] : []), ...liberados], cfg.limites.linhasPorLeitura);
-    fixos.push(`LEITURA: até ${cfg.limites.linhasPorLeitura} linhas por vez, mesmo com faixa (teto: ${tetoLinhas}). Arquivo maior: informe ${dicaFaixa}.${lista.length ? `\nSÓ COM FAIXA (uma por vez): ${lista.join(' · ')}` : ''}${perfil.le === 'task' && !perfil.busca ? '\nBusca: um arquivo do escopo por vez, não pasta, nem com glob.' : ''}${perfil.base === 'planejador' ? `\nBusca: ${cfg.docsDir}/ inteira (exceto ${cfg.docsDir}/arquivo/, que é arquivo morto); fora dela, só os arquivos de LER, um por vez, não pasta. Outro arquivo → FALTA, todos de uma vez.` : ''}`);
-    const itensEscopo = [...(task ? [...task.leitura, ...task.escrita] : []), ...liberados];
+    const lista = grandes(raiz, [...leituraTodas, ...escritaTodas, ...liberados], cfg.limites.linhasPorLeitura);
+    fixos.push(`LEITURA: até ${cfg.limites.linhasPorLeitura} linhas por vez, mesmo com faixa (teto: ${tetoLinhas}). Arquivo maior: informe ${dicaFaixa}.${lista.length ? `\nSÓ COM FAIXA (uma por vez): ${lista.join(' · ')}` : ''}${perfil.le === 'task' && !perfil.busca ? '\nBusca: um arquivo do escopo por vez, não pasta, nem com glob (no shell, pode usar Select-String/rg/grep em arquivo individual de ARQ/LER; referências externas no projeto ficam para o build ou revisor/FALTA).' : ''}${perfil.base === 'planejador' ? `\nBusca: ${cfg.docsDir}/ inteira (exceto ${cfg.docsDir}/arquivo/, que é arquivo morto); fora dela, só os arquivos de LER, um por vez, não pasta. Outro arquivo → FALTA, todos de uma vez.` : ''}`);
+    const itensEscopo = [...leituraTodas, ...escritaTodas, ...liberados];
     const ansi = [...new Set(itensEscopo.map((a) => a.caminho))].filter((f) => ehAnsi(path.resolve(raiz, f)));
     const agenteTemShell = Boolean(perfil.build || perfil.shell.length > 0 || (ia === 'antigravity' && perfil.le !== 'docs'));
+    const maxLinhasPre = Number(cfg.limites.maxLinhasPreInjecao ?? 200);
+    if (ia !== 'ollama' && ['programador', 'testador'].includes(perfil.base)) {
+      const preEscopo = trechosEscopo(raiz, itensEscopo, {
+        maxLinhasArquivo: maxLinhasPre,
+        maxLinhasFaixa: Math.min(300, cfg.limites.linhasPorLeitura),
+        maxChars: Math.min(14000, Math.floor(teto * 0.42)),
+      });
+      if (preEscopo) partes.push(`# CÓDIGO NO ESCOPO (já carregado em UTF-8; não releia estes trechos antes de editar)\n${preEscopo}`);
+    }
+    if (ia !== 'ollama' && perfil.base === 'revisor') {
+      const itensLer = [...leituraTodas, ...liberados];
+      const preLerUtf8 = trechosEscopo(raiz, itensLer.filter((a) => !ehAnsi(path.resolve(raiz, a.caminho))), {
+        maxLinhasArquivo: maxLinhasPre,
+        maxLinhasFaixa: Math.min(200, cfg.limites.linhasPorLeitura),
+        maxChars: Math.min(8000, Math.floor(teto * 0.25)),
+      });
+      if (preLerUtf8) partes.push(`# CONTEXTO DE LER (já carregado; não releia antes de revisar)\n${preLerUtf8}`);
+    }
     if (ansi.length) {
       if (!agenteTemShell) {
         const pre = trechosAnsi(raiz, itensEscopo, { maxLinhas: cfg.limites.linhasPorLeitura, maxChars: Math.min(10000, Math.floor(teto * 0.35)) });
@@ -240,7 +304,7 @@ export function montar({ cfg, ia, agente, task, worktree, liberados = [], cli, n
           ? `\nAlterar: nunca com a ferramenta de edição. Crie <arquivo>${TROCAS} com um bloco por troca, em linhas inteiras:\n<<<<<<<\n<linhas atuais>\n=======\n<linhas novas>\n>>>>>>>\ne rode: ${cli} trocar <arquivo>` : '';
         fixos.push(`# WINDOWS-1252: ${ansi.join(' · ')}\nLer (vá direto por shell, NÃO tente read_file/Read antes; leia a faixa inteira de uma vez, até ${cfg.limites.linhasPorLeitura} linhas): ${cli} ler <arquivo> <início>-<fim>${editar}`);
         if (perfil.base === 'revisor') {
-          const leituraAnsi = [...(task ? task.leitura : []), ...liberados];
+          const leituraAnsi = [...leituraTodas, ...liberados];
           const preRev = trechosAnsi(raiz, leituraAnsi, { maxLinhas: Math.min(200, cfg.limites.linhasPorLeitura), maxChars: 6000 });
           if (preRev) partes.push(`# CONTEXTO WINDOWS-1252 DE LER (já decodificado; só use "${cli} ler" se precisar de outra faixa)\n${preRev}`);
         }
@@ -270,15 +334,17 @@ export function montar({ cfg, ia, agente, task, worktree, liberados = [], cli, n
   }
 
   // O pedido pode dizer "reescreva", e a task marcar (novo) o que a rodada anterior já criou: sem isto o agente recria e é barrado.
-  const prontos = jaExistem(perfil, task, raiz).filter((f) => !ehAnsi(path.resolve(raiz, f)));
+  const prontos = jaExistem(perfil, task, raiz, cfg).filter((f) => !ehAnsi(path.resolve(raiz, f)));
   const dicaEditar = { ollama: 'editar_arquivo', antigravity: 'edit_file, write_file é recusado' }[ia] || 'edição pontual, Write é recusado';
   if (prontos.length) fixos.push(`JÁ EXISTE (só ${dicaEditar}, mesmo que o pedido diga reescrever): ${prontos.join(' · ')}`);
 
-  const escreveTudo = perfil.base === 'programador' && semTestador(task);
+  const escreveTudo = perfil.base === 'programador' && semTestador(task, cfg);
   if (escreveTudo) {
     fixos.push(direta(task)
       ? '# TASK DIRETA\nVocê escreve também o teste: primeiro ele, falhando, depois o código. Não enfraqueça teste que já existe.'
-      : '# SEM TESTADOR (infra/config)\nVocê escreve também os testes listados em ARQ. Não enfraqueça teste que já existe.');
+      : /^\s*(infra|config)\b/i.test(task?.campos?.TIPO || '')
+        ? '# SEM TESTADOR (infra/config)\nVocê escreve também os testes listados em ARQ. Não enfraqueça teste que já existe.'
+        : '# TDD INTEGRADO (RISCO BAIXO)\nVocê escreve o teste (vermelho) e o código (verde) na mesma passada. Não enfraqueça teste que já existe.');
   }
   if (task && (perfil.base === 'testador' || escreveTudo)) {
     const v = testeVizinho(raiz, task);
@@ -363,7 +429,11 @@ export function montar({ cfg, ia, agente, task, worktree, liberados = [], cli, n
   let corpo = [inteiro, resto, fixo].filter(Boolean).join('\n\n');
 
   if (perfil.base === 'revisor') {
-    const d = diff(raiz, (task ? task.escrita : liberados).map((a) => a.caminho), { cfg, task });
+    if (revisaoPrevia?.texto) {
+      corpo += `\n\n# CHECAGEM AUTOMÁTICA E CHAMADORES (0 LLM; já conferido pelo kit)\n${revisaoPrevia.texto}`;
+    }
+    const alvosDiff = [...new Set((listaTasks.length ? escritaTodas : liberados).map((a) => a.caminho))];
+    const d = diff(raiz, alvosDiff, { cfg, task });
     if (d) {
       const cortado = d.length > 24000;
       const cab = cortado ? '# DIFF' : '# DIFF (completo; não releia inteiros os arquivos já mostrados abaixo)';

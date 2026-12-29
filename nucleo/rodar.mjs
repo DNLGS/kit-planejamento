@@ -13,7 +13,7 @@ import { atualizar, garantirPasta } from './estado.mjs';
 import { usaLocal } from './local.mjs';
 import { disjuntor, listarMelhorias } from './melhorias.mjs';
 import { notificarSemEsperar } from './notificar.mjs';
-import { acharTask, listarTasks, sobrepoe } from './tarefas.mjs';
+import { acharTask, ehRiscoAlto, listarTasks, sobrepoe } from './tarefas.mjs';
 
 const arquivoPendencias = (raiz) => path.join(raiz, '.kit', 'pendencias.json');
 export const arquivoPausa = (raiz) => path.join(raiz, '.kit', 'pausar.flag');
@@ -94,6 +94,35 @@ export function selecionarLote(cfg, { alvo = '', pular = new Set() } = {}) {
   return lote;
 }
 
+const ehRiscoBaixo = (t) => /^\s*baixo\b/i.test(t?.campos?.RISCO || '');
+
+// Agrupa cadeia sequencial (T-001 -> T-002 -> T-003) do mesmo plano e explicitamente de RISCO baixo na mesma sessão CLI para cortar cold-starts.
+export function selecionarBloco(cfg, { alvo = '', pular = new Set(), maxTasks = 1 } = {}) {
+  const lote = selecionarLote(cfg, { alvo, pular });
+  if (lote.length !== 1 || maxTasks <= 1 || !ehRiscoBaixo(lote[0]) || ehRiscoAlto(lote[0])) return lote;
+  const todas = listarTasks(cfg, { arquivadas: true });
+  const feitas = new Set(todas.filter((t) => t.feita).map((t) => t.id));
+  const bloco = [lote[0]];
+  const noBloco = new Set([lote[0].id]);
+  feitas.add(lote[0].id);
+  const arquivoBase = lote[0].arquivo;
+  while (bloco.length < maxTasks) {
+    const prox = todas.find((t) => !t.feita && !noBloco.has(t.id) && !pular.has(t.id)
+      && casaAlvo(cfg, t, alvo)
+      && t.arquivo === arquivoBase
+      && ehRiscoBaixo(t)
+      && !ehRiscoAlto(t)
+      && t.dep.length > 0
+      && t.dep.some((d) => noBloco.has(d))
+      && t.dep.every((d) => feitas.has(d)));
+    if (!prox) break;
+    bloco.push(prox);
+    noBloco.add(prox.id);
+    feitas.add(prox.id);
+  }
+  return bloco;
+}
+
 export function dependentesDe(cfg, bloqueadas, alvo = '') {
   const abertas = listarTasks(cfg).filter((t) => !t.feita && casaAlvo(cfg, t, alvo));
   const travadas = new Set(bloqueadas);
@@ -131,15 +160,18 @@ export function detectarIa(preferida = '') {
 export function promptDoLote(lote, { cli, semCommits = false } = {}) {
   const ids = lote.map((t) => t.id).join(' ');
   const lista = lote.map((t) => `${t.id}: ${t.titulo}`).join(' | ');
+  const encadeado = lote.length > 1 && lote.some((t, i) => i > 0 && t.dep.some((d) => lote.slice(0, i).some((x) => x.id === d)));
   return [
     `/kit-executar ${ids}${semCommits ? ' sem commits' : ''}`,
     '',
-    `MODO AUTÔNOMO (sessão nova, contexto limpo). Execute SOMENTE este lote: ${lista}.`,
+    encadeado
+      ? `MODO AUTÔNOMO (bloco sequencial na mesma sessão — sem cold-start extra). Execute em ordem: ${lote.map((t) => t.id).join(' → ')} (${lista}).`
+      : `MODO AUTÔNOMO (sessão nova, contexto limpo). Execute SOMENTE este lote: ${lista}.`,
     'Regras adicionais desta execução:',
     '- NÃO replaneje tasks já válidas, NÃO mexa em tasks fora deste lote e NÃO invente regra de negócio ausente: se faltar definição de negócio sem desempate, registre CRITICO: em vez de alterar o plano.',
     '- Não peça confirmação ao usuário. Decisões técnicas não críticas: escolha a melhor opção (padrão do projeto > mais simples > mais reversível), registre em DECISOES e siga.',
     '- Autonomia operacional no projeto: se um agente bater em bloqueio legítimo ou devolver `FALTA:` evidente (ex.: arquivo auxiliar como `.lpi`/`.csproj`/índice faltando em `ARQ`, contrato/referência faltando em `LER` ou `leituraLivre`, ou comando fixo documentado nas regras do projeto faltando em `comandosExtras` / `comandos` do `.kit/config.json`), corrija a task ou o `.kit/config.json` autonomamente (rode `sincronizar` se alterou agentes/modelos, revalide com `validar`) e re-delegue. Não transforme erro de config/escopo do projeto em `CRITICO:`.',
-    '- Ao terminar o lote com a suíte verde, conclua as tasks e faça o commit e o `publicar` (PR, merge e pull) automaticamente, salvo se "sem commits" foi pedido.',
+    `- Ao terminar o lote, prefira \`${cli} fechar ${ids}${semCommits ? ' --sem-commits' : ' --commit "<mensagem>"'}\` (um único comando que checa diff, compila reaproveitando prova, verifica, conclui, processa aprendizados, arquiva e commita), seguido de \`${cli} publicar\` no fim, salvo se "sem commits" foi pedido.`,
     `- Ollama não ligou (${cli} local ligar falhou): não execute nada, não use a nuvem no lugar e não registre pendência. Escreva no final uma linha exata: AMBIENTE: <motivo>`,
     '- Se alguma task exigir DECISÃO CRÍTICA (ação destrutiva/irreversível, dinheiro/produção/segurança com risco de dano, ambiguidade sem desempate ou 3 rodadas reprovadas):',
     '  1) NÃO execute nem chute essa task.',
@@ -277,10 +309,13 @@ export function formatarResumo({ concluidas, pendencias, aguardando, commits, ro
   return linhas.join('\n');
 }
 
-export function rodarFila(cfg, { ia = '', alvo = '', modelo = '', esforco = '', limite = 20, minutos = cfg.limites.minutosPorSessao, minutosTotal = cfg.limites.minutosTotaisRodar || 0, custoMax = cfg.limites.custoMaximoRodar || 0, semCommits = false, simular = false, semAutocorrigir = false, cli = 'kit', log = () => {}, executarSessao = executarSessaoCli, verificar = null, autocorrigir = null, prepararLocal = null, notificarFn = notificarSemEsperar } = {}) {
+export function rodarFila(cfg, { ia = '', alvo = '', modelo = '', esforco = '', limite = 20, minutos = cfg.limites.minutosPorSessao, minutosTotal = cfg.limites.minutosTotaisRodar || 0, custoMax = cfg.limites.custoMaximoRodar || 0, tasksPorSessao, semCommits = false, simular = false, semAutocorrigir = false, cli = 'kit', log = () => {}, executarSessao = executarSessaoCli, verificar = null, autocorrigir = null, prepararLocal = null, notificarFn = notificarSemEsperar } = {}) {
   conferirAlvo(cfg, alvo);
   const escolhida = detectarIa(ia);
   const modeloEfetivo = modelo || cfg.ias?.[escolhida]?.orquestrar || '';
+  const maxPorSessao = tasksPorSessao !== undefined
+    ? Math.max(1, Number(tasksPorSessao) || 1)
+    : (cfg.execucao?.perfil === 'rigoroso' ? 1 : Math.max(1, Number(cfg.execucao?.tasksPorSessao ?? 3)));
   const pular = new Set(lerPendencias(cfg.principal).map((p) => p.id));
   const concluidas = [];
   const headInicial = headAtual(cfg.raiz);
@@ -290,7 +325,7 @@ export function rodarFila(cfg, { ia = '', alvo = '', modelo = '', esforco = '', 
   let rodadas = 0;
 
   if (simular) {
-    const lote = selecionarLote(cfg, { alvo, pular });
+    const lote = selecionarBloco(cfg, { alvo, pular, maxTasks: maxPorSessao });
     return {
       concluidas,
       pendencias: lerPendencias(cfg.principal),
@@ -397,7 +432,7 @@ export function rodarFila(cfg, { ia = '', alvo = '', modelo = '', esforco = '', 
       }
       break;
     }
-    const lote = selecionarLote(cfg, { alvo, pular });
+    const lote = selecionarBloco(cfg, { alvo, pular, maxTasks: maxPorSessao });
     if (!lote.length) break;
     if (checar && !verificado) { checar(escolhida); verificado = true; }
     // A cada lote: o Ollama pode cair no meio da fila.

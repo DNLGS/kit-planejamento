@@ -13,7 +13,7 @@ import { buscar, carregar, formatar, lerFila, lerPendentes, migrar as migrarApre
 import { arquivar, candidatos } from './nucleo/arquivo.mjs';
 import { autocorrigirKit } from './nucleo/autocorrigir.mjs';
 import { comandoBuild, compilar } from './nucleo/build.mjs';
-import { barras, lerLista, mesmo, temGit, temSvn } from './nucleo/caminhos.mjs';
+import { barras, contarLinhas, lerLista, MAX_LINHAS_MD, mesmo, temGit, temSvn } from './nucleo/caminhos.mjs';
 import { gravarConfig, INSTALADO, lerConfig, lerJson, lerPadrao, normalizar, PADRAO, PAPEIS, PAPEIS_SEM_LLM } from './nucleo/config.mjs';
 import { acharMarkitdown, converter, limparConvertidos } from './nucleo/converter.mjs';
 import { custos } from './nucleo/custo.mjs';
@@ -33,18 +33,23 @@ import { iniciarServidorPainel } from './nucleo/painel.mjs';
 import { avisoRunner, criar, descartar, integrar, ver } from './nucleo/paralelo.mjs';
 import { procurarDireto } from './nucleo/procurar.mjs';
 import { publicar } from './nucleo/publicar.mjs';
+import { checarDiff } from './nucleo/revisao-rapida.mjs';
+import { fecharLote } from './nucleo/fechar.mjs';
 import { detectarIa, executarSessaoCli, lerPendencias, pausarRodar, registrarPendencia, removerPendencia, rodarFila, verificarIa } from './nucleo/rodar.mjs';
 import { iniciarSessaoInterativa } from './nucleo/sessao.mjs';
 import { acharTask, impeditivos, listarTasks, prontas, validar } from './nucleo/tarefas.mjs';
+import { provaFresca } from './nucleo/vigia.mjs';
 import { rodarSuite } from './nucleo/testes.mjs';
 import { executarBuildDireto, executarVerificacaoDireta } from './nucleo/verificar.mjs';
 
 const [cmd = 'ajuda', ...resto] = process.argv.slice(2);
-const COM_VALOR = new Set(['--forcar', '--ia', '--modelo', '--esforco', '--modelos', '--limite', '--minutos', '--minutos-total', '--custo-max', '--fonte', '--projeto', '--auto-aplicar', '--task', '--pasta', '--ler', '--fallback', '--max-passos', '--porta', '--tentativas', '--rodadas', '--casos', '--opcoes', '--salvar', '--contexto', '--chave-env', '--config', '--platform', '--extra', '--max', '--dias', '--desde']);
+const COM_VALOR = new Set(['--forcar', '--ia', '--modelo', '--esforco', '--modelos', '--limite', '--minutos', '--minutos-total', '--custo-max', '--tasks-por-sessao', '--fonte', '--projeto', '--auto-aplicar', '--task', '--pasta', '--ler', '--fallback', '--max-passos', '--porta', '--tentativas', '--rodadas', '--casos', '--opcoes', '--salvar', '--contexto', '--chave-env', '--config', '--platform', '--extra', '--max', '--dias', '--desde', '--commit', '--publicar']);
 const OPCOES = {
   analisar: ['--todos', '--projeto', '--dias', '--desde', '--json'],
-  compilar: ['--config', '--platform', '--task', '--pasta'],
-  verificar: ['--pasta', '--cobertura', '--extra'],
+  compilar: ['--config', '--platform', '--task', '--pasta', '--sem-cache'],
+  verificar: ['--pasta', '--cobertura', '--extra', '--sem-cache'],
+  'checar-diff': ['--pasta'],
+  fechar: ['--commit', '--publicar', '--cobertura', '--sem-commits', '--sem-cache'],
   procurar: ['--pasta', '--ler', '--max'],
   formato: ['--corrigir'],
   preparar: [],
@@ -57,7 +62,7 @@ const OPCOES = {
   conhecimento: ['--todos', '--projeto', '--fonte', '--geral', '--atualizar'],
   melhorias: ['--normal'],
   custo: ['--todos'],
-  rodar: ['--ia', '--modelo', '--esforco', '--limite', '--minutos', '--minutos-total', '--custo-max', '--sem-commits', '--simular', '--sem-autocorrigir'],
+  rodar: ['--ia', '--modelo', '--esforco', '--limite', '--minutos', '--minutos-total', '--custo-max', '--tasks-por-sessao', '--isolado', '--sem-commits', '--simular', '--sem-autocorrigir'],
   planejar: ['--ia', '--modelo', '--esforco', '--simular'],
   novo: ['--ia', '--modelo', '--esforco', '--simular'],
   investigar: ['--ia', '--modelo', '--esforco', '--simular'],
@@ -221,11 +226,20 @@ const COMANDOS = {
     const c = lerConfig(process.cwd());
     const taskId = valorDe('task') ? id(valorDe('task')) : '';
     const pasta = valorDe('pasta');
+    const semCache = op('sem-cache');
     if (taskId || pasta) {
-      const r = executarBuildDireto(c, { taskId, pasta, sessao, config: valorDe('config'), platform: valorDe('platform') });
+      const r = executarBuildDireto(c, { taskId, pasta, sessao, config: valorDe('config'), platform: valorDe('platform'), reaproveitarProva: !semCache });
       dizer(r.texto);
       if (r.status !== 'PASSOU') process.exitCode = 1;
       return;
+    }
+    if (!semCache && !valorDe('config') && !valorDe('platform')) {
+      const fresca = provaFresca(c, c.raiz, 'build');
+      if (fresca) {
+        const hora = new Date(fresca.inicio).toLocaleTimeString('pt-BR');
+        dizer(`# Build: PASSOU (reaproveitado de ${hora})\n`);
+        return;
+      }
     }
     const r = compilar(c, { sessao, config: valorDe('config'), platform: valorDe('platform') });
     dizer(r.texto);
@@ -241,11 +255,39 @@ const COMANDOS = {
       pasta: valorDe('pasta'),
       cobertura: op('cobertura'),
       extras: extra ? [extra] : [],
+      reaproveitarProva: !op('sem-cache'),
       sessao,
       cli: comandoCli(),
     });
     dizer(r.texto);
     if (r.veredito !== 'APROVADO') process.exitCode = 1;
+  },
+
+  'checar-diff'() {
+    const c = projeto();
+    const taskId = args[0] ? id(args[0]) : '';
+    const r = checarDiff(c, { taskId, pasta: valorDe('pasta') });
+    dizer(r.texto);
+    if (!r.ok) process.exitCode = 1;
+  },
+
+  fechar() {
+    const c = projeto();
+    const ids = args.map((a) => id(a));
+    const semCache = op('sem-cache');
+    const r = fecharLote(c, {
+      ids,
+      cobertura: op('cobertura'),
+      commitMsg: valorDe('commit'),
+      publicarTitulo: valorDe('publicar'),
+      semCommits: op('sem-commits'),
+      forcarBuild: semCache,
+      forcarSuite: semCache,
+      sessao,
+      cli: comandoCli(),
+    });
+    dizer(r.texto);
+    if (!r.ok) process.exitCode = 1;
   },
 
   procurar() {
@@ -504,10 +546,14 @@ const COMANDOS = {
     if (!(minutosTotal >= 0)) throw new Error('--minutos-total precisa ser um número (0 = sem limite)');
     const custoMax = Number(valorDe('custo-max') || c.limites.custoMaximoRodar || 0);
     if (!(custoMax >= 0)) throw new Error('--custo-max precisa ser um número em USD (0 = sem limite)');
+    const tasksPorSessao = op('isolado') ? 1 : (valorDe('tasks-por-sessao') ? Number(valorDe('tasks-por-sessao')) : undefined);
+    if (tasksPorSessao !== undefined && (!Number.isInteger(tasksPorSessao) || tasksPorSessao < 1 || tasksPorSessao > 10)) {
+      throw new Error('--tasks-por-sessao precisa ser um inteiro entre 1 e 10');
+    }
     const semCommits = op('sem-commits') || /\bsem\s+commits?\b/i.test(args.join(' '));
     const alvo = args.join(' ').replace(/\bsem\s+commits?\b/gi, '').trim();
     const r = rodarFila(c, {
-      ia, alvo, modelo: valorDe('modelo'), esforco, limite: lim, minutos, minutosTotal, custoMax, semCommits, simular: op('simular'), semAutocorrigir: op('sem-autocorrigir'), cli: comandoCli(),
+      ia, alvo, modelo: valorDe('modelo'), esforco, limite: lim, minutos, minutosTotal, custoMax, tasksPorSessao, semCommits, simular: op('simular'), semAutocorrigir: op('sem-autocorrigir'), cli: comandoCli(),
       log: (m) => dizer(m),
     });
     dizer(r.texto);
@@ -908,6 +954,29 @@ const COMANDOS = {
       ver(!passos.length, 'modelos e agentes do projeto em dia', 'sincronizar');
       const log = path.join(c.principal, '.kit', 'erros.log');
       ver(!fs.existsSync(log), 'sem erro interno registrado', `veja ${log} e apague depois`);
+      if (temGit(c.raiz)) {
+        const ig = path.join(c.raiz, '.gitignore');
+        let ignoraEnv = false;
+        try {
+          execFileSync('git', ['-C', c.raiz, 'check-ignore', '-q', '.env'], { stdio: 'ignore', windowsHide: true });
+          ignoraEnv = true;
+        } catch {
+          ignoraEnv = fs.existsSync(ig) && /^\s*\.env(?:\.\*|\*)?\s*$/m.test(fs.readFileSync(ig, 'utf8'));
+        }
+        const temEnv = fs.existsSync(path.join(c.raiz, '.env'));
+        if (ignoraEnv) ver(true, '.gitignore protege .env');
+        else if (temEnv) ver(false, '.env presente no projeto e não ignorado pelo .gitignore', 'adicione .env e .env.* ao .gitignore');
+        else dizer('--    .gitignore não lista .env (recomendado incluir .env e .env.*)');
+      }
+      const dirDocs = path.join(c.raiz, c.docsDir);
+      const docsGrandes = fs.existsSync(dirDocs)
+        ? fs.readdirSync(dirDocs, { recursive: true }).map((f) => barras(f))
+          .filter((f) => /\.md$/i.test(f) && !f.startsWith('arquivo/'))
+          .map((f) => [f, contarLinhas(path.join(dirDocs, f)) || 0])
+          .filter(([, n]) => n > MAX_LINHAS_MD)
+        : [];
+      if (!docsGrandes.length) ver(true, `docs dentro do limite de ${MAX_LINHAS_MD} linhas`);
+      else dizer(`--    docs acima de ${MAX_LINHAS_MD} linhas: ${docsGrandes.map(([f, n]) => `${c.docsDir}/${f} (${n})`).join(', ')}`);
     }
     if (ruim) process.exitCode = 1;
   },
@@ -949,8 +1018,10 @@ const AJUDA_CMD = {
   trocar: 'uso: trocar <arquivo>',
   formato: 'uso: formato <arquivo...> [--corrigir]',
   testar: 'uso: testar',
-  compilar: 'uso: compilar [--task T-012] [--pasta <dir>] [--config Release] [--platform Win32]',
-  verificar: 'uso: verificar [T-012] [--pasta <dir>] [--cobertura] [--extra "<comando>"]',
+  compilar: 'uso: compilar [--task T-012] [--pasta <dir>] [--config Release] [--platform Win32] [--sem-cache]',
+  verificar: 'uso: verificar [T-012] [--pasta <dir>] [--cobertura] [--extra "<comando>"] [--sem-cache]',
+  'checar-diff': 'uso: checar-diff [T-012] [--pasta <dir>]',
+  fechar: 'uso: fechar [T-012 ...] [--commit "<msg>"] [--publicar "<título>"] [--cobertura] [--sem-commits] [--sem-cache]',
   procurar: 'uso: procurar "<o que localizar>" [--pasta <dir>] [--ler "<caminhos>"] [--max N]',
   concluir: 'uso: concluir T-012 [--forcar "<motivo>"]',
   desfazer: 'uso: desfazer T-012 [--sem-git] [--simular]',
@@ -964,7 +1035,7 @@ const AJUDA_CMD = {
   pendencias: 'uso: pendencias [registrar T-012 "<motivo>" ["<rec>"] | resolver T-012|todas | limpar]',
   melhorias: 'uso: melhorias [anotar "<texto>" | resolver <código,código|todas> [--normal]]',
   custo: 'uso: custo [T-012] [--todos]',
-  rodar: 'uso: rodar [alvo | pausar | retomar] [--ia antigravity|claude|opencode] [--modelo <m[#esforço]>] [--esforco <nível>] [--limite N] [--minutos N] [--minutos-total N] [--custo-max USD] [--sem-commits] [--simular] [--sem-autocorrigir]',
+  rodar: 'uso: rodar [alvo | pausar | retomar] [--ia antigravity|claude|opencode] [--modelo <m[#esforço]>] [--esforco <nível>] [--limite N] [--minutos N] [--minutos-total N] [--custo-max USD] [--tasks-por-sessao N] [--isolado] [--sem-commits] [--simular] [--sem-autocorrigir]',
   planejar: 'uso: planejar ["<pedido>"] [--ia antigravity|claude|opencode] [--modelo <m[#esforço]>] [--esforco <nível>] [--simular]',
   novo: 'uso: novo ["<ideia>"] [--ia antigravity|claude|opencode] [--modelo <m[#esforço]>] [--esforco <nível>] [--simular]',
   investigar: 'uso: investigar ["<sintoma>"] [--ia antigravity|claude|opencode] [--modelo <m[#esforço]>] [--esforco <nível>] [--simular]',

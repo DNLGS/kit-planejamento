@@ -31,7 +31,9 @@ Decisão tomada pela regra Autonomia → anote em DECISOES com o motivo. Faltou 
 Só o que o Obsidian não respondeu. Para cada lib ou serviço: já está no projeto? Versão? Assinatura exata, exemplo mínimo, limite, link oficial.
 Preferência: o que já existe no projeto > biblioteca padrão > lib instalada > lib nova.
 
-## 4. DELEGAR AO PLANEJADOR
+## 4. ESCREVER AS TASKS (direto em planos curtos · planejador em planos longos)
+- **DIRETO** ou **ENXUTO com até 3 tasks** (`execucao.planejadorDireto !== false`): como você já leu o código e fechou o escopo, escreva o plano diretamente em `docsDir/planos/<nome>.md` (usando o formato exato de task do kit: `TIPO`, `DEP`, `RISCO`, `OBJ`, `LIB`, `ARQ`, `LER`, `CONTRATO`, `PADRÃO`, `FAZER`, `TESTES`, `NUNCA`, `PRONTO`) e rode `{{KIT}} validar` sem abrir sessão extra do `planejador`.
+- **COMPLETO** ou **ENXUTO com 4+ tasks**: delegue ao `planejador`:
 ```
 NIVEL: DIRETO | ENXUTO | COMPLETO
 LER: <arquivos e faixas que o leitor apontou>
