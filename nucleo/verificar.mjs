@@ -10,6 +10,7 @@ import { atualizar } from './estado.mjs';
 import { mascarar } from './seguranca.mjs';
 import { acharTask, comandosDoPronto, ehFormatadorEmMassa, soConfereFormato } from './tarefas.mjs';
 import { rodarSuite } from './testes.mjs';
+import { provaFresca } from './vigia.mjs';
 
 const PRAZO_VERIFICAR = 9 * 60e3;
 
@@ -64,9 +65,19 @@ function gravarVereditoDireto(cfg, taskId, papel, veredito, ambiente) {
 }
 
 // Compila o projeto direto em código, grava prova (e veredito se houver task) e devolve o relatório estruturado.
-export function executarBuildDireto(cfg, { taskId = '', pasta = '', sessao = null, config = '', platform = '', gravarVeredito = true, log = () => {} } = {}) {
+export function executarBuildDireto(cfg, { taskId = '', pasta = '', sessao = null, config = '', platform = '', gravarVeredito = true, reaproveitarProva = true, log = () => {} } = {}) {
   const raiz = pasta ? path.resolve(cfg.raiz, pasta) : cfg.raiz;
   if (taskId && cfg.ativo && !acharTask(cfg, taskId)) throw new Error(`${taskId} não existe em ${cfg.docsDir}/`);
+  if (reaproveitarProva && !config && !platform) {
+    const fresca = provaFresca(cfg, raiz, 'build');
+    if (fresca) {
+      const hora = new Date(fresca.inicio).toLocaleTimeString('pt-BR');
+      log(`[kit] compilar: PASSOU (reaproveitado de ${hora})`);
+      if (gravarVeredito) gravarVereditoDireto(cfg, taskId, 'construtor', 'APROVADO', false);
+      registrarAtividade(cfg, { tipo: 'build', task: taskId, detalhe: `PASSOU (reaproveitado de ${hora})`, extra: { status: 'PASSOU', reaproveitado: true } });
+      return { status: 'PASSOU', veredito: 'APROVADO', ambiente: false, reaproveitado: true, texto: `BUILD: PASSOU (reaproveitado de ${hora})\nVEREDITO: APROVADO`, relatorioBruto: '' };
+    }
+  }
   const r = compilar({ ...cfg, raiz }, { sessao, config, platform });
   log(`[kit] compilar: ${r.status}`);
   const linhas = [`BUILD: ${r.status}`];
@@ -102,6 +113,7 @@ export function executarVerificacaoDireta(cfg, {
   sessao = null,
   cli = 'kit',
   gravarVeredito = true,
+  reaproveitarProva = true,
   executarCmd = null,
   log = () => {},
 } = {}) {
@@ -116,22 +128,36 @@ export function executarVerificacaoDireta(cfg, {
   const semProva = [];
   let ambiente = false;
   let rodou = 0;
+  let reaproveitouSuite = false;
   const falhou = (nome, saida, doAmbiente) => {
     reprovou.push(nome);
     ambiente ||= doAmbiente;
     return String(saida).trim();
   };
 
-  const s = rodarSuite({ ...cfg, raiz }, { sessao });
-  log(`[kit] verificar: suíte (${s.status})`);
-  const resumo = s.texto.match(/^Total .+$/m)?.[0] || 'sem totais';
-  const linhas = [`SUITE: ${s.status}${s.status === 'SEM COMANDO' ? '' : ` · ${resumo}`}`];
-  if (s.status === 'SEM COMANDO') semProva.push('suíte: nenhum comando de teste em .kit/config.json');
-  else rodou++;
-  if (s.status === 'INCOMPLETO') semProva.push(`testes pulados:\n${s.texto.match(/## Pulados[\s\S]*?(?=\n## (?!#)|$)/)?.[0].slice(0, 1500) || ''}`);
-  if (['FALHOU', 'OCUPADO'].includes(s.status)) {
-    const trecho = s.texto.match(/## (?:Falhas|Fim da saída)[\s\S]*?(?=\n## (?!#)|$)/)?.[0] || s.texto;
-    linhas.push(`FALHAS:\n${falhou('suíte', trecho.slice(0, 4000), s.status === 'OCUPADO' || ehFalhaDeAmbiente(trecho))}`);
+  const frescaSuite = reaproveitarProva && !cobertura ? provaFresca(cfg, raiz, 'suite') : null;
+  let s;
+  const linhas = [];
+  if (frescaSuite) {
+    reaproveitouSuite = true;
+    const hora = new Date(frescaSuite.inicio).toLocaleTimeString('pt-BR');
+    s = { status: frescaSuite.status, texto: '' };
+    rodou++;
+    log(`[kit] verificar: suíte (${frescaSuite.status}, reaproveitada de ${hora})`);
+    linhas.push(`SUITE: ${frescaSuite.status} · reaproveitado de ${hora}`);
+    registrarAtividade(cfg, { tipo: 'teste', task: idEfetivo, detalhe: `PASSOU (reaproveitado de ${hora})`, extra: { status: frescaSuite.status, reaproveitado: true } });
+  } else {
+    s = rodarSuite({ ...cfg, raiz }, { sessao });
+    log(`[kit] verificar: suíte (${s.status})`);
+    const resumo = s.texto.match(/^Total .+$/m)?.[0] || 'sem totais';
+    linhas.push(`SUITE: ${s.status}${s.status === 'SEM COMANDO' ? '' : ` · ${resumo}`}`);
+    if (s.status === 'SEM COMANDO') semProva.push('suíte: nenhum comando de teste em .kit/config.json');
+    else rodou++;
+    if (s.status === 'INCOMPLETO') semProva.push(`testes pulados:\n${s.texto.match(/## Pulados[\s\S]*?(?=\n## (?!#)|$)/)?.[0].slice(0, 1500) || ''}`);
+    if (['FALHOU', 'OCUPADO'].includes(s.status)) {
+      const trecho = s.texto.match(/## (?:Falhas|Fim da saída)[\s\S]*?(?=\n## (?!#)|$)/)?.[0] || s.texto;
+      linhas.push(`FALHAS:\n${falhou('suíte', trecho.slice(0, 4000), s.status === 'OCUPADO' || ehFalhaDeAmbiente(trecho))}`);
+    }
   }
 
   const perfil = perfilDe('verificador');
@@ -185,5 +211,5 @@ export function executarVerificacaoDireta(cfg, {
       extra: { ms: Date.now() - inicio, veredito, ambiente, modo: 'direto' },
     });
   }
-  return { status: veredito, veredito, ambiente, reprovou, texto: linhas.join('\n') };
+  return { status: veredito, veredito, ambiente, reprovou, reaproveitouSuite, texto: linhas.join('\n') };
 }

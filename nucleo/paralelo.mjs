@@ -5,7 +5,7 @@ import path from 'node:path';
 import { casa, mesmo } from './caminhos.mjs';
 import { registrarEdicao } from './despacho.mjs';
 import { lerEstado } from './estado.mjs';
-import { acharTask, direta } from './tarefas.mjs';
+import { acharTask, direta, revisaoDispensavel } from './tarefas.mjs';
 
 const git = (dir, ...a) => {
   try {
@@ -129,7 +129,9 @@ export function integrar(cfg, id, { forcar = '', sessao } = {}) {
   const t = acharTask(cfg, id);
   const destino = pastaDe(cfg, id);
   if (!t || !fs.existsSync(destino)) throw new Error(`${id}: worktree não encontrada em ${destino}`);
-  const semRevisao = !direta(t) && lerEstado(cfg.principal).vereditos[id]?.revisor?.veredito !== 'APROVADO';
+  const estado = lerEstado(cfg.principal);
+  const rapidaOk = revisaoDispensavel(t, cfg) && Boolean(estado.revisoesRapidas?.[id]?.ok && !estado.revisoesRapidas[id].precisaRevisorLlm);
+  const semRevisao = !direta(t) && !rapidaOk && estado.vereditos[id]?.revisor?.veredito !== 'APROVADO';
   if (semRevisao && !forcar) throw new Error(`${id}: falta revisão aprovada. Se o revisor já aprovou e o veredito não foi gravado, use --forcar "<motivo>"`);
   const todas = mudancas(destino).filter((f) => !doModules(f));
   const fora = todas.filter((f) => !t.escrita.some((a) => casa(a.caminho, f)));

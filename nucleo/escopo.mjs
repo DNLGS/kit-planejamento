@@ -181,7 +181,8 @@ function conferirLeitura(ctx, perfil, rel, abs, regras, { diagnostico = false, s
   const comFolga = janela && juntarFaixas(janela.map(([a, b]) => [a - 20, b + 20]));
   const dicaFaixa = { antigravity: 'use StartLine e EndLine', ollama: 'use inicio e fim' }[ctx.ia] || 'use início e quantidade de linhas';
   // Arquivo que o agente leria sem estar em LER (teste pronto, manifesto) não fica mais restrito só porque o pedido citou uma faixa dele.
-  if (janela && !livre && total > max && !comFolga.some(([a, b]) => ini >= a && ini + qtd - 1 <= b)) {
+  // No revisor, se o arquivo já está no escopo (ARQ/LER), permite ler outras faixas dele para conferir implementação sem exigir FALTA (mantém linhasPorLeitura e tetoLeitura).
+  if (janela && !livre && perfil.base !== 'revisor' && total > max && !comFolga.some(([a, b]) => ini >= a && ini + qtd - 1 <= b)) {
     return `${rel}: leia só ${janela.flatMap((f) => emPedacos(f, max)).join(' ou ')} (${dicaFaixa}; uma por leitura)`;
   }
   if (qtd > max) {
@@ -198,8 +199,8 @@ function conferirLeitura(ctx, perfil, rel, abs, regras, { diagnostico = false, s
 }
 
 // Arquivos de ARQ que este perfil altera e que já têm conteúdo: neles a criação é recusada.
-export const jaExistem = (perfil, task, raiz) => (['teste', 'codigo'].includes(perfil.escreve) ? task?.escrita || [] : [])
-  .filter((a) => semTestador(task) || a.teste === (perfil.escreve === 'teste'))
+export const jaExistem = (perfil, task, raiz, cfg = null) => (['teste', 'codigo'].includes(perfil.escreve) ? task?.escrita || [] : [])
+  .filter((a) => semTestador(task, cfg) || a.teste === (perfil.escreve === 'teste'))
   .map((a) => a.caminho)
   .filter((f) => { const s = fs.statSync(path.resolve(raiz, f), { throwIfNoEntry: false }); return s?.isFile() && s.size > 0; });
 
@@ -218,12 +219,16 @@ function escrever(ctx, perfil) {
   if (!task) return `sem task: o orquestrador precisa delegar com "TASK: T-xxx"`;
   const alvo = task.escrita.find((a) => casa(a.caminho, rel));
   if (!alvo) return /\.bak$/i.test(rel) ? `${rel}: ${SEM_COPIA}` : `${rel}: fora de ARQ da ${task.id}. ${FALTA}`;
+  // Proteção de configs de lint/formatador: evita relaxar regras para fazer check passar; só altera em task TIPO: config/infra ou arquivo novo.
+  if (ehConfigDeLint(rel) && fs.existsSync(abs) && !/^\s*(infra|config)\b/i.test(task.campos?.TIPO || '')) {
+    return `${rel}: arquivo de configuração de lint/formatador protegido. Corrija o código em vez de relaxar a regra (para alterar config de propósito, use task TIPO: config ou infra)`;
+  }
   const teste = mesmo(alvo.caminho, rel) ? alvo.teste : ehTeste(rel);
   // Manifesto ou config de projeto dentro de pasta de testes (ex.: suite.lpi, Api.Tests.csproj) listado em ARQ sem "(teste)"
   // pode ser editado tanto pelo testador (registrar unidade de teste) quanto pelo programador (dependências/pacotes de build).
   const manifestoTeste = (ehManifesto(rel) || ehConfigDeTeste(rel)) && !alvo.testeExplicito;
   if (perfil.escreve === 'teste' && !teste) return `${rel}: testador só escreve teste. Código é com o programador`;
-  if (perfil.escreve === 'codigo' && teste && !manifestoTeste && !semTestador(task)) return `${rel}: programador não altera teste. Teste errado? Devolva: FALTA: ${rel} — <por que está errado>`;
+  if (perfil.escreve === 'codigo' && teste && !manifestoTeste && !semTestador(task, cfg)) return `${rel}: programador não altera teste. Teste errado? Devolva: FALTA: ${rel} — <por que está errado>`;
   const ferramentaEditar = { ollama: 'editar_arquivo', antigravity: 'edit_file' }[ctx.ia] || 'Edit';
   if (ctx.acao === 'criar' && !pedido && fs.existsSync(abs) && fs.statSync(abs).size > 0) return `${rel} já existe: altere com ${ferramentaEditar}, não reescreva o arquivo inteiro`;
   return null;
@@ -268,6 +273,11 @@ export function comandosDe(perfil, { cfg, task, cli, agente } = {}) {
 const normal = (c) => barras(c).replace(/(?<!:)\/{2,}/g, '/').replace(/^rtk\s+(proxy\s+)?/, '');
 // Literais seguros de busca ('...' ou "..." sem $ nem `) permitem alternação regex (A|B) sem liberar pipe ou expansão.
 const semLiteralBusca = (s) => s.replace(/'[^'\r\n]*'|"[^"$`\r\n]*"/g, "''");
+// Flags booleanas explícitas do PowerShell em Select-String (-CaseSensitive:$false, -SimpleMatch:$true) não são expansão de variável.
+const semBoolSelectString = (s) => (/^select-string\s+/i.test(s)
+  ? s.replace(/(^|\s)(-[A-Za-z]+):\$(true|false)(?=\s|$)/gi, '$1$2')
+  : s);
+const semSeguroBusca = (s) => semBoolSelectString(semLiteralBusca(s));
 const EH_BUSCA = /\b(grep|rg|select-string)\b/i;
 const BUSCA_SHELL = /^(git(?:\s+-C\s+(?:"[^"$`\r\n]+"|'[^'\r\n]+'|[^\s"'`$;|&<>]+))?\s+(?:grep\s+|ls-files(?:\s+|$))|(?:rg|grep|select-string)\s+|(?:get-childitem|gci)(?:\s+|$))/i;
 const BUSCA_PERIGOSA = /(?:^|\s)(--pre(?:-glob)?|--no-index|--open-files-in-pager|-O|-Force)(?:=|\s|$)/i;
@@ -277,7 +287,7 @@ const FLAG_PADRAO = /^(-e|--regexp|-Pattern)$/i;
 function ehBuscaLivreSegura(ctx, perfil, cmd) {
   if (!perfil.busca && perfil.le !== 'projeto') return false;
   if (!BUSCA_SHELL.test(cmd) || BUSCA_PERIGOSA.test(cmd)) return false;
-  if (META.test(semLiteralBusca(cmd)) || comandoTocaSegredo(cmd)) return false;
+  if (META.test(semSeguroBusca(cmd)) || comandoTocaSegredo(cmd)) return false;
   const raiz = path.resolve(ctx.worktree || ctx.cfg.raiz);
   const gitC = cmd.match(/^git\s+-C\s+("[^"$`\r\n]+"|'[^'\r\n]+'|[^\s"'`$;|&<>]+)\s+(grep|ls-files)(?:\s+|$)/i);
   if (gitC) {
@@ -306,7 +316,7 @@ const desaspar = (t) => (/^(['"])[\s\S]*\1$/.test(t) ? t.slice(1, -1) : t);
 // Perfis de escopo fechado (testador, programador, verificador, planejador) podem buscar por shell APENAS em arquivos
 // explícitos já permitidos na leitura da task (equivalente à ferramenta Grep quando a IA não a expõe, como no Antigravity CLI).
 function ehBuscaEscopadaSegura(ctx, perfil, cmd) {
-  if (BUSCA_PERIGOSA.test(cmd) || META.test(semLiteralBusca(cmd)) || comandoTocaSegredo(cmd)) return false;
+  if (BUSCA_PERIGOSA.test(cmd) || META.test(semSeguroBusca(cmd)) || comandoTocaSegredo(cmd)) return false;
   // Aspas desbalanceadas (ou $ / ` dentro de aspas duplas) são recusadas.
   if (/["']/.test(cmd.replace(/'[^'\r\n]*'|"[^"$`\r\n]*"/g, ''))) return false;
   const tokens = cmd.match(/"[^"]*"|'[^']*'|\S+/g) || [];
@@ -326,7 +336,7 @@ function ehBuscaEscopadaSegura(ctx, perfil, cmd) {
         if (i + 1 >= tokens.length) return false;
         if (/^-Pattern$/i.test(t)) temPadrao = true;
         i++;
-      } else if (/^-(SimpleMatch|CaseSensitive|AllMatches|List|Quiet|NotMatch|Raw|NoEmphasis)$/i.test(t)) {
+      } else if (/^-(SimpleMatch|CaseSensitive|AllMatches|List|Quiet|NotMatch|Raw|NoEmphasis)(?::\$(?:true|false))?$/i.test(t)) {
         continue;
       } else if (t.startsWith('-')) {
         return false;

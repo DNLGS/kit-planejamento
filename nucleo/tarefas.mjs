@@ -10,7 +10,7 @@ const APELIDOS = {
   objetivo: 'OBJ', input: 'LER', output: 'SAIDA', passos: 'FAZER', 'testes tdd': 'TESTES', 'pronto quando': 'PRONTO',
   'fora do escopo': 'FORA', 'notas para a ia': 'NOTAS', tipo: 'TIPO', contrato: 'CONTRATO', 'padrão': 'PADRAO', 'saída': 'SAIDA',
 };
-const CAMPOS = ['TIPO', 'DEP', 'RISCO', 'OBJ', 'LIB', 'ARQ', 'LER', 'REF', 'CONTRATO', 'PADRAO', 'ESQUELETO', 'FAZER',
+const CAMPOS = ['TIPO', 'DEP', 'RISCO', 'TDD', 'OBJ', 'LIB', 'ARQ', 'LER', 'REF', 'CONTRATO', 'PADRAO', 'ESQUELETO', 'FAZER',
   'TESTES', 'NUNCA', 'PRONTO', 'FORA', 'SAIDA', 'NOTAS', 'MODULO'];
 const OBRIGATORIOS = ['TIPO', 'OBJ', 'ARQ', 'FAZER', 'TESTES', 'PRONTO'];
 const RISCO_ALTO = /fiscal|dinheiro|dados|seguran[cç]a/i;
@@ -138,11 +138,30 @@ export function reabrirTask(md, id) {
   return { md, reaberta: false };
 }
 
-// Plano direto sem risco alto: o programador escreve também o teste e não há revisão (regra do /executar).
-export const direta = (t) => t?.nivel === 'direto' && !RISCO_ALTO.test(t.campos.RISCO || '');
+export const ehRiscoAlto = (t) => RISCO_ALTO.test(t?.campos?.RISCO || '');
 
-// Tasks sem etapa de testador (direta ou TIPO infra/config): o programador escreve também os testes listados em ARQ.
-export const semTestador = (t) => direta(t) || /^\s*(infra|config)\b/i.test(t?.campos?.TIPO || '');
+// Plano direto sem risco alto: o programador escreve também o teste e não há revisão (regra do /executar).
+export const direta = (t) => t?.nivel === 'direto' && !ehRiscoAlto(t);
+
+// Tasks sem etapa de testador: direta, TIPO infra/config, ou RISCO baixo no modo adaptativo (salvo TDD: separado ou perfil rigoroso).
+export const semTestador = (t, cfg = null) => {
+  if (!t) return false;
+  if (direta(t) || /^\s*(infra|config)\b/i.test(t?.campos?.TIPO || '')) return true;
+  const exec = cfg?.execucao;
+  if (!exec || exec.perfil === 'rigoroso' || exec.tddIntegradoBaixoRisco === false) return false;
+  if (ehRiscoAlto(t)) return false;
+  if (/separado/i.test(t.campos?.TDD || '')) return false;
+  return true;
+};
+
+// Task elegível a revisão determinística (checar-diff) ou revisão consolidada por lote em vez de revisor LLM individual obrigatório.
+export const revisaoDispensavel = (t, cfg = null) => {
+  if (!t) return false;
+  if (direta(t)) return true;
+  const exec = cfg?.execucao;
+  if (!exec || exec.perfil === 'rigoroso' || exec.revisaoBaixoRisco === 'sempre') return false;
+  return !ehRiscoAlto(t);
+};
 
 export const sobrepoe = (a, b) => a.escrita.some((x) => b.escrita.some((y) => casa(x.caminho, y.caminho) || casa(y.caminho, x.caminho)));
 

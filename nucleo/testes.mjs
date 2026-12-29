@@ -105,8 +105,8 @@ export function rodarSuite(cfg, { sessao, espera = 9 * 60e3 } = {}) {
     registrarAtividade(cfg, { tipo: 'teste', detalhe: `${rel.status} (${Math.round((Date.now() - inicio) / 1000)}s)`, extra: { status: rel.status, ms: Date.now() - inicio } });
     // Guarda quando começou: edição feita durante a suíte não conta como testada.
     atualizar(principal, (e) => {
-      e.testes = { status: rel.status, inicio, raiz, sessao: sessao || null };
-      guardarProva(e, 'suite', { status: rel.status, inicio, raiz, resumo: rel.texto.match(/^Total .+$/m)?.[0] || '' });
+      e.testes = { status: rel.status, inicio, raiz, comando, sessao: sessao || null };
+      guardarProva(e, 'suite', { status: rel.status, inicio, raiz, comando, resumo: rel.texto.match(/^Total .+$/m)?.[0] || '' });
       for (const arqs of edicoesDe(e, sessao)) for (const [f, q] of Object.entries(arqs)) if (q < inicio && noCheckout(raiz, f)) delete arqs[f];
       if (rel.status !== 'FALHOU') for (const [f, q] of Object.entries(e.sujo)) if (q < inicio && (noCheckout(raiz, f) || !fs.existsSync(f))) delete e.sujo[f];
     });

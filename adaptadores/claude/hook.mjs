@@ -5,10 +5,11 @@ import { mesmo } from '../../nucleo/caminhos.mjs';
 import { lerConfig } from '../../nucleo/config.mjs';
 import { encerrar, preparar, vincular } from '../../nucleo/despacho.mjs';
 import { lerEstado } from '../../nucleo/estado.mjs';
-import { antes, aoIniciar, aoPedir, depoisDeEditar, motivoFalha, pedirBuild, precisaTestar } from '../../nucleo/eventos.mjs';
+import { antes, aoIniciar, aoPedir, depoisDeEditar, formatarPendentes, motivoFalha, pedirBuild, precisaTestar, verificarPressaoContexto } from '../../nucleo/eventos.mjs';
 import { registrarErro } from '../../nucleo/melhorias.mjs';
 import { verificarModeloComando } from '../../nucleo/sessao.mjs';
 import { rodarSuite } from '../../nucleo/testes.mjs';
+import { registrarProvaComando } from '../../nucleo/vigia.mjs';
 import { comandoCli } from '../gerar.mjs';
 
 const ACAO = {
@@ -60,6 +61,31 @@ function usoDaTranscricao(e) {
     cache += Number(u.cache_read_input_tokens || 0);
   }
   return (entrada || saida || cache) ? { modelo, entrada, saida, cache } : null;
+}
+
+// Lê apenas a cauda (últimos 32 KB) da transcrição principal para medir a pressão de contexto da sessão.
+function contextoAtualDe(arquivo) {
+  if (!arquivo) return 0;
+  let fd;
+  try {
+    const tam = fs.statSync(arquivo).size;
+    const lerBytes = Math.min(tam, 32768);
+    if (!lerBytes) return 0;
+    const buf = Buffer.allocUnsafe(lerBytes);
+    fd = fs.openSync(arquivo, 'r');
+    fs.readSync(fd, buf, 0, lerBytes, tam - lerBytes);
+    for (const linha of buf.toString('utf8').split(/\r?\n/).reverse()) {
+      let x;
+      try { x = JSON.parse(linha); } catch { continue; }
+      const u = x?.message?.usage || x?.usage;
+      if (!u || typeof u !== 'object') continue;
+      const total = Number(u.input_tokens || 0) + Number(u.cache_read_input_tokens || 0) + Number(u.cache_creation_input_tokens || 0);
+      if (total > 0) return total;
+    }
+  } catch { /* sem transcrição legível */ } finally {
+    if (fd !== undefined) try { fs.closeSync(fd); } catch { /* ok */ }
+  }
+  return 0;
 }
 
 function modeloSessao(e) {
@@ -158,8 +184,21 @@ export function tratar(e) {
       if (a?.semProva) return saida({ additionalContext: `[kit] o APROVADO do ${a.agente} não foi gravado: a prova não existe (suíte ou build não rodou, ou não passou). Não conte com ele: resolva o que impediu e delegue de novo` });
     }
     const f = t.file_path || t.notebook_path;
-    const aviso = ehEdicao(e.tool_name) && f ? depoisDeEditar(path.resolve(e.cwd || '.', f), e.session_id) : null;
-    return aviso ? saida({ additionalContext: `[kit] ${aviso}` }) : null;
+    const avisos = [];
+    if (acaoDe(e.tool_name) === 'shell' && cfg.ativo && !e.tool_response?.is_error && !e.tool_response?.interrupted) {
+      const code = e.tool_response?.exitCode ?? e.tool_response?.exit_code;
+      if (code === undefined || Number(code) === 0) {
+        const vSub = e.agent_id ? lerEstado(cfg.principal).agentes[e.agent_id] : null;
+        registrarProvaComando(cfg, { comando: t.command, raiz: vSub?.worktree || e.cwd || cfg.raiz, sessao: e.session_id });
+      }
+    }
+    const avisoEdit = ehEdicao(e.tool_name) && f ? depoisDeEditar(path.resolve(e.cwd || '.', f), e.session_id) : null;
+    if (avisoEdit) avisos.push(avisoEdit);
+    if (!e.agent_id && cfg.ativo && e.session_id && e.transcript_path) {
+      const avisoCtx = verificarPressaoContexto(cfg, { sessao: e.session_id, tokens: contextoAtualDe(e.transcript_path) });
+      if (avisoCtx) avisos.push(avisoCtx);
+    }
+    return avisos.length ? saida({ additionalContext: `[kit] ${avisos.join('\n')}` }) : null;
   }
 
   if (evento === 'UserPromptSubmit') {
@@ -172,6 +211,7 @@ export function tratar(e) {
   if (!cfg.ativo) return null;
   if (evento === 'SubagentStop') {
     achar(cfg, e);
+    formatarPendentes(cfg, e.agent_id || e.session_id);
     const r = encerrar(cfg, e.agent_id, respostaDe(e), { uso: usoDaTranscricao(e), cobrar: true });
     return r?.cobrar ? { decision: 'block', reason: `[kit] ${r.cobrar.texto}` } : null;
   }
@@ -179,6 +219,7 @@ export function tratar(e) {
   if (evento === 'Stop') {
     // Com agente trabalhando em segundo plano o teste ainda pode estar vermelho de propósito.
     if ((e.background_tasks || []).some((b) => b.status === 'running')) return null;
+    formatarPendentes(cfg, e.session_id);
     const r = precisaTestar(cfg, e.session_id) ? rodarSuite(cfg, { sessao: e.session_id }) : null;
     if (r?.status === 'FALHOU') return { decision: 'block', reason: `[kit] ${motivoFalha(r.texto)}` };
     const build = pedirBuild(cfg, e.session_id, comandoCli());

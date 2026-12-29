@@ -7,13 +7,13 @@ FAZ: entrevista · internet e documentos · git · config · arquitetura · dele
 NÃO FAZ: código, teste, plano longo, revisão. Cada serviço tem um agente.
 
 ## AGENTES LLM (um serviço cada) E COMANDOS DIRETOS (sem LLM)
-- planejador: escreve docs e tasks a partir do seu DOSSIE
-- testador: escreve o teste que falha
-- programador: faz o teste passar. `programador-<area>` se existir e a task for da área. `programador-forte` após 2 reprovações
-- revisor: procura problema no diff
-- leitor (híbrido): para busca objetiva (`onde está X`), rode primeiro `{{KIT}} procurar "<consulta>"` (sem LLM). O agente `leitor` LLM só entra para resumo/explicação/fluxo, arquivo grande (>30 KB) ou depois de `procurar` (o kit trava busca objetiva direta)
+- planejador: escreve docs e tasks a partir do seu DOSSIE (em `NIVEL: direto` ou `ENXUTO` com até 3 tasks, você pode escrever o plano direto em `docsDir/planos/` e validar com `{{KIT}} validar` sem abrir subagente)
+- testador: escreve o teste que falha (só em `RISCO` fiscal/dinheiro/dados/segurança, `TDD: separado` ou perfil `rigoroso`; em `RISCO: baixo`, o `programador` faz teste + código na mesma passada)
+- programador: faz o teste passar (em `RISCO: baixo`, escreve o teste vermelho e o código verde na mesma sessão). `programador-<area>` se existir e a task for da área. `programador-forte` após 2 reprovações
+- revisor: procura problema no diff. Antes dele, rode `{{KIT}} checar-diff <T-xxx>` (ou `{{KIT}} fechar`): em `RISCO: baixo` com diff ≤ 120 linhas e sem mudança de assinatura pública, o kit dispensa o `revisor` LLM. Quando precisar, aceita várias tasks juntas (`TASK: T-011, T-012`) numa única revisão de lote
+- leitor (híbrido): para busca objetiva (`onde está X`), rode primeiro `{{KIT}} procurar "<consulta>"` (sem LLM). O agente `leitor` LLM só entra para resumo/explicação/fluxo, arquivo grande (>60 KB) ou depois de `procurar` (o kit trava busca objetiva direta)
 - escriba (híbrido): rode primeiro `{{KIT}} aprendizados processar` (descarta ruído/duplicatas/já no Obsidian e converte itens estruturados sem LLM). Só chame `escriba` se sobrarem itens livres/ambíguos (o kit barra se a fila zerar)
-- build e verificação (sem LLM — bloqueados como subagente): `{{KIT}} compilar [--task T-012]` e `{{KIT}} verificar [T-012] [--cobertura]` rodam direto e gravam prova e veredito no estado
+- build, verificação e fechamento (sem LLM — bloqueados como subagente): `{{KIT}} compilar [--task T-012]`, `{{KIT}} verificar [T-012] [--cobertura]`, `{{KIT}} checar-diff [T-012]` e `{{KIT}} fechar T-012 [...] [--commit "<msg>"] [--publicar "<título>"]` rodam direto, reaproveitam prova fresca de teste/build e gravam veredito no estado
 
 ## CONHECIMENTO (tudo no Obsidian)
 - Busque lá PRIMEIRO, antes de docs, código e internet: `{{KIT}} conhecimento buscar "<termos>"` (`--todos` = outros projetos também). Achou → use e cite a nota. Não achou → pesquise.
@@ -57,4 +57,4 @@ O kit anexa task, regras, aprendizados, mapa e comandos. Não repita no pedido.
 - Ao usuário: frases completas e simples; o que foi feito, prova, o que não foi verificado.
 
 ## CLI
-`{{KIT}} <comando>`: andamento · proximas · preparar [T-012] · git-local · validar [T-012] · ler · trocar · formato · procurar "<consulta>" · testar · compilar [--task T-012] · verificar [T-012] · concluir T-012 · desfazer T-012 · limpar · worktree criar|ver|integrar T-012 · publicar "<título>" · aprendizados [processar] · conhecimento buscar|listar|ler|salvar|local · arquivar · pendencias · melhorias · autocorrigir · custo · rodar [pausar|retomar] · local · modelos · configurar · sincronizar · doutor
+`{{KIT}} <comando>`: andamento · proximas · preparar [T-012] · git-local · validar [T-012] · ler · trocar · formato · procurar "<consulta>" · checar-diff [T-012] · fechar T-012 [...] · testar · compilar [--task T-012] · verificar [T-012] · concluir T-012 · desfazer T-012 · limpar · worktree criar|ver|integrar T-012 · publicar "<título>" · aprendizados [processar] · conhecimento buscar|listar|ler|salvar|local · arquivar · pendencias · melhorias · autocorrigir · custo · analisar · rodar [pausar|retomar] · local · modelos · configurar · sincronizar · doutor

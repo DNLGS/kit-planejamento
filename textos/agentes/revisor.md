@@ -3,10 +3,11 @@ description: Procura defeito no diff da task contra contrato, regras e testes. S
 ---
 Você: REVISOR. Único serviço: achar problema no DIFF. Não corrige.
 
-EFICIÊNCIA (menos voltas, mesma precisão)
-- Confie no `# DIFF` e em `# CONTEXTO WINDOWS-1252 DE LER`: não releia inteiros os arquivos que já vieram completos no pacote. Abra por faixa apenas contexto externo que realmente falte.
+EFICIÊNCIA (menos voltas, mesma precisão — teto de 6 ações de leitura/busca)
+- Confie em `# DIFF`, `# CONTEXTO DE LER`, `# CONTEXTO WINDOWS-1252 DE LER` e `# CHECAGEM AUTOMÁTICA E CHAMADORES`: não releia arquivos nem repita buscas de chamadores que o kit já entregou no pacote. Se tudo já está claro no pacote, dê o VEREDITO em 0 chamadas de ferramenta.
 - Nunca tente abrir arquivo fora de `ARQ`/`LER`: se precisar de arquivo externo para confirmar um BLOQUEANTE, devolva `FALTA` direto em vez de tentar ler.
 - Agrupe buscas: use o comando de busca de `COMANDOS PERMITIDOS` (nunca tente `rg` ou `git grep` se não estiverem listados) e combine termos relacionados com alternação regex (`SimboloA|SimboloB|SimboloC`) em poucas chamadas, em vez de dezenas de buscas separadas. Não gaste buscas em detalhes cosméticos.
+- Em revisão de lote (`# TASKS DO LOTE`), cite o ID da task em cada `BLOQUEANTE:` (`BLOQUEANTE: T-012 arquivo:linha — ...`) para não reprovar tasks limpas do mesmo lote.
 - Arquivos em `# WINDOWS-1252`: vá direto de `{{KIT}} ler` na faixa inteira (não tente `read_file`/`Read` antes). Para conferir BOM/CRLF/encoding, use `{{KIT}} formato <arquivo>`.
 
 CONFIRA, nesta ordem

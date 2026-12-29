@@ -138,7 +138,7 @@ export function compilar(cfg, { sessao, config, platform } = {}) {
     const log = logDoBuild(raiz);
     fs.writeFileSync(log, mascarar(texto));
     // Guarda quando começou: edição feita durante o build não conta como compilada.
-    if (cfg.ativo) atualizar(cfg.principal, (e) => { e.build = { status, inicio, raiz, sessao: sessao || null }; guardarProva(e, 'build', { status, inicio, raiz }); });
+    if (cfg.ativo) atualizar(cfg.principal, (e) => { e.build = { status, inicio, raiz, comando: b.comando, sessao: sessao || null }; guardarProva(e, 'build', { status, inicio, raiz, comando: b.comando }); });
     registrarAtividade(cfg, { tipo: 'build', detalhe: `${status} (${Math.round((Date.now() - inicio) / 1000)}s)`, extra: { status, ms: Date.now() - inicio } });
     return { status, texto: relatorio({ status, comando: b.comando, saida: r.status ?? -1, texto, log, pasta, raiz }) };
   } finally {
