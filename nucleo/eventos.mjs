@@ -5,7 +5,7 @@ import path from 'node:path';
 import { regrasLocais } from '../adaptadores/gerar.mjs';
 import { avisoDesatualizados } from '../adaptadores/instalador.mjs';
 import { resumo } from './andamento.mjs';
-import { TROCAS } from './ansi.mjs';
+import { DELPHI, normalizarDelphi, projetoDelphi, TROCAS } from './ansi.mjs';
 import { buscar, carregar, formatar } from './aprendizados.mjs';
 import { registrarAtividade } from './atividade.mjs';
 import { comandoBuild, editouDesde } from './build.mjs';
@@ -116,16 +116,23 @@ export function depoisDeEditar(caminho, sessao) {
   }
   registrarEdicao(cfg, caminho, sessao);
   registrarAtividade(cfg, { tipo: 'edicao', agenteId: sessao || '', detalhe: rel });
+  let avisoDelphi = null;
+  if (DELPHI.test(rel) && cfg.normalizarDelphi !== false && projetoDelphi(cfg.raiz)) {
+    try {
+      const r = normalizarDelphi(caminho);
+      if (r.aviso) avisoDelphi = r.aviso;
+    } catch { /* arquivo removido ou inacessível */ }
+  }
   const { format } = cfg.comandos;
-  if (!format || ehFormatadorGlobal(format)) return null;
+  if (!format || ehFormatadorGlobal(format)) return avisoDelphi;
   const alvo = `"${rel}"`;
   try {
     execSync(/\{(file|arquivo)\}/.test(format) ? format.replace(/\{(file|arquivo)\}/g, alvo) : `${format} ${alvo}`, { cwd: cfg.raiz, stdio: 'pipe', timeout: 60000, windowsHide: true });
-    return null;
+    return avisoDelphi;
   } catch (e) {
     const msg = String(e.stderr || e.message);
     // Antes do primeiro install, o formatador pode ainda não existir: pule sem poluir cada escrita.
-    if (e.code === 'ENOENT' || e.status === 127 || e.status === 9009 || /n.o .+ reconhecido|is not recognized|command not found|ENOENT/i.test(msg)) return null;
+    if (e.code === 'ENOENT' || e.status === 127 || e.status === 9009 || /n.o .+ reconhecido|is not recognized|command not found|ENOENT/i.test(msg)) return avisoDelphi;
     return `formatador falhou em ${rel}: ${msg.slice(0, 300)}`;
   }
 }

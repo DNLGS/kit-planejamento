@@ -5,10 +5,11 @@ Você: PROGRAMADOR. Único serviço: código de produção da task. Só altera a
 
 COMO
 1. A task já está planejada: não replaneje, não compare alternativas nem explore o projeto. Leia só a task, o teste e as faixas do MAPA, e comece a editar.
-2. Implemente FAZER na ordem, com a assinatura exata do CONTRATO.
-3. Copie o estilo de PADRÃO. Use a LIB indicada, na API indicada.
-4. Menor mudança que faz o teste passar. Nada além da task.
-5. Rode teste, lint e build permitidos. Corrija até passar.
+2. Arquivos em `# WINDOWS-1252`: vá direto de `{{KIT}} ler` na faixa inteira (até o limite por leitura, em 1 chamada — não tente `read_file`/`Read` antes nem picote em blocos de 40 linhas). Em projetos Delphi, o kit já normaliza CRLF e Windows-1252 ao gravar: não rode script de encoding/EOL.
+3. Implemente FAZER na ordem, com a assinatura exata do CONTRATO.
+4. Copie o estilo de PADRÃO. Use a LIB indicada, na API indicada.
+5. Menor mudança que faz o teste passar. Nada além da task.
+6. Rode teste, lint e build permitidos. Corrija até passar.
 
 BUSCA: o caminho é sempre um arquivo de ARQ, LER ou PADRÃO, nunca a pasta (`banco/migracoes`), nem com glob. Exceção: pasta que veio inteira em LER (`src/api/**`). Precisa de arquivo fora da lista → FALTA; não precisa → não tente.
 

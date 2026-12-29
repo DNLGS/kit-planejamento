@@ -1,13 +1,15 @@
 // Antigravity: um único hook para todos os eventos. Traduz o payload camelCase, chama o núcleo e devolve o contrato protojson.
 import fs from 'node:fs';
 import path from 'node:path';
+import { travaDoBuild } from '../../nucleo/build.mjs';
 import { lerConfig } from '../../nucleo/config.mjs';
 import { encerrar, preparar, vincular } from '../../nucleo/despacho.mjs';
-import { emAndamento, lerEstado } from '../../nucleo/estado.mjs';
+import { perfilDe } from '../../nucleo/escopo.mjs';
+import { emAndamento, lerEstado, travaAtiva } from '../../nucleo/estado.mjs';
 import { antes, aoIniciar, aoPedir, depoisDeEditar, motivoFalha, pedirBuild, precisaTestar } from '../../nucleo/eventos.mjs';
 import { registrarErro } from '../../nucleo/melhorias.mjs';
 import { verificarModeloComando } from '../../nucleo/sessao.mjs';
-import { rodarSuite } from '../../nucleo/testes.mjs';
+import { rodarSuite, travaDosTestes } from '../../nucleo/testes.mjs';
 import { comandoCli, papelDe } from '../gerar.mjs';
 import { modeloSubagenteAntigravity } from '../modelos.mjs';
 
@@ -231,13 +233,20 @@ export function tratar(e) {
   }
 
   if (evento === 'Stop') {
+    if (e.continuationActive || e.fullyIdle === false) return { decision: 'allow' };
+    if (e.terminationReason && e.terminationReason !== 'NO_TOOL_CALL') return { decision: 'allow' };
     const v = acharSub(cfg, e);
     if (v) {
+      // Build ou suíte em segundo plano ainda rodando: o subagente pausou o turno esperando a notificação, não terminou sem veredito.
+      const base = perfilDe(v.agente).base;
+      const esperandoBg = !v.veredito && (
+        (base === 'construtor' && travaAtiva(travaDoBuild(v.worktree || cfg.raiz), 12 * 60e3))
+        || (base === 'verificador' && travaAtiva(travaDosTestes(cfg.principal), 12 * 60e3))
+      );
+      if (esperandoBg) return { decision: 'allow' };
       const r = encerrar(cfg, e.conversationId, ultimaRespostaDe(e.transcriptPath), { uso: usoDe(e.transcriptPath), cobrar: true });
       return r?.cobrar ? { decision: 'continue', reason: `[kit] ${r.cobrar.texto}` } : { decision: 'allow' };
     }
-    if (e.continuationActive || e.fullyIdle === false) return { decision: 'allow' };
-    if (e.terminationReason && e.terminationReason !== 'NO_TOOL_CALL') return { decision: 'allow' };
     const estado = lerEstado(cfg.principal);
     const vivos = Object.values(estado.agentes).some(emAndamento);
     if (vivos) return { decision: 'allow' };

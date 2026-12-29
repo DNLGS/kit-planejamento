@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { TROCAS } from './ansi.mjs';
 import { logDoBuild } from './build.mjs';
-import { barras, casa, contarLinhas, ehConfigDeLint, ehConfigDeTeste, ehDependencia, ehDocumento, ehManifesto, ehRelatorioTeste, ehTeste, mesmo, relativo } from './caminhos.mjs';
+import { barras, casa, contarLinhas, ehConfigDeLint, ehConfigDeTeste, ehDependencia, ehDocumento, ehManifesto, ehRelatorioTeste, ehTeste, mesmo, relativo, temGit, temRg } from './caminhos.mjs';
 import { comandoTocaSegredo, ehSegredo, perigo } from './seguranca.mjs';
 import { comandosDoPronto, ehFormatador, ehFormatadorEmMassa, META, semTestador, soConfereFormato } from './tarefas.mjs';
 
@@ -116,7 +116,10 @@ function ler(ctx, perfil) {
     ...(ehLogBuild ? [{ caminho: logBuild, faixa: null }] : []),
     ...(ehSaida ? [{ caminho: ctx.saida, faixa: null }] : []),
   ];
-  const solto = rel === null && soltos.find((l) => path.isAbsolute(l.caminho) && mesmo(path.resolve(l.caminho), abs));
+  const livreAbs = rel === null && Array.isArray(ctx.cfg.leituraLivre)
+    && ctx.cfg.leituraLivre.some((p) => p && path.isAbsolute(p) && casa(barras(p), barras(abs)));
+  const solto = rel === null && (soltos.find((l) => path.isAbsolute(l.caminho) && mesmo(path.resolve(l.caminho), abs))
+    || (livreAbs ? { caminho: barras(abs), faixa: null } : null));
   if (rel === null && !solto) {
     // Busca sem caminho cai no checkout principal. Se a pasta da worktree também seria recusada, já diz em quais arquivos buscar.
     const la = copia && ctx.acao === 'buscar' ? ler({ ...ctx, caminho: copia }, perfil) : null;
@@ -285,7 +288,11 @@ function ehBuscaLivreSegura(ctx, perfil, cmd) {
     if (/^\.\.(?:[\\/]|$)|[\\/]\.\.(?:[\\/]|$)|^~(?:[\\/]|$)/.test(t)) return false;
     if (gitGrep || FLAG_PADRAO.test(tokens[i - 1])) continue;
     if (/^[a-zA-Z]:[\\/]/.test(t) && process.platform !== 'win32') return false;
-    if ((/^[a-zA-Z]:[\\/]/.test(t) || /^\/[^/\s]/.test(t)) && relativo(raiz, path.resolve(ctx.dir || raiz, t)) === null) return false;
+    if (/^[a-zA-Z]:[\\/]/.test(t) || /^\/[^/\s]/.test(t)) {
+      const abs = path.resolve(ctx.dir || raiz, t);
+      const livreAbs = Array.isArray(ctx.cfg.leituraLivre) && ctx.cfg.leituraLivre.some((p) => p && path.isAbsolute(p) && casa(barras(p), barras(abs)));
+      if (relativo(raiz, abs) === null && !livreAbs) return false;
+    }
   }
   return true;
 }
@@ -370,14 +377,15 @@ function ehBuscaEscopadaSegura(ctx, perfil, cmd) {
   return true;
 }
 
-// "kit ler" e "kit trocar" seguem as mesmas travas das ferramentas de leitura e edição. undefined = não é um deles.
+// "kit ler", "kit trocar" e "kit formato" seguem as mesmas travas das ferramentas de leitura e edição. undefined = não é um deles.
 function rodarKit(ctx, perfil, cmd, dir) {
   const cli = ctx.cli && normal(ctx.cli);
-  const m = cli && cmd.startsWith(`${cli} `) && cmd.slice(cli.length + 1).match(/^(ler|trocar)\s+(?:"([^"$`\r\n]+)"|([^\s"'$`;&|<>(){}]+))(?:\s+(\d+)-(\d+))?$/);
+  const m = cli && cmd.startsWith(`${cli} `) && cmd.slice(cli.length + 1).match(/^(ler|trocar|formato)\s+(?:"([^"$`\r\n]+)"|([^\s"'$`;&|<>(){}]+))(?:\s+(\d+)-(\d+))?$/);
   if (!m) return undefined;
   const [, verbo, aspas, solto, ini, fim] = m;
   const alvo = { ...ctx, dir, caminho: aspas || solto };
   if (verbo === 'trocar') return escrever({ ...alvo, acao: 'editar' }, perfil);
+  if (verbo === 'formato') return ler({ ...alvo, acao: 'buscar' }, perfil);
   const pedido = { ...alvo, acao: 'ler', faixa: ini ? { ini: Number(ini) || 1, qtd: Math.max(1, fim - ini + 1) } : null };
   const motivo = ler(pedido, perfil);
   ctx.linhas = pedido.linhas;
@@ -424,7 +432,16 @@ function rodar(ctx, perfil) {
   }) || ehParteDoFormato(cmd, lista.map(normal))) return null;
   if (COPIA.test(cmd)) return `${perfil.base}: ${SEM_COPIA}`;
   const dicaBusca = perfil.busca || perfil.le === 'projeto'
-    ? ' Para busca/listagem no projeto inteiro, use um comando simples: git grep -n "<termo>" | git ls-files | rg | Select-String (sem ;, |, $ ou subexpressões).'
+    ? (() => {
+      const usaGit = temGit(ctx.worktree || ctx.cfg.raiz);
+      const usaRg = temRg();
+      const opcoes = usaGit
+        ? ['git grep -n "<termo>"', 'git ls-files', ...(usaRg ? ['rg'] : []), 'Select-String']
+        : process.platform === 'win32'
+          ? ['Select-String -Path "*.ext" -Pattern "<termo>"', 'Get-ChildItem', ...(usaRg ? ['rg'] : [])]
+          : [...(usaRg ? ['rg'] : []), 'grep -rn "<termo>" .'];
+      return ` Para busca/listagem no projeto inteiro, use um comando simples: ${opcoes.join(' | ')} (sem ;, |, $ ou subexpressões).`;
+    })()
     : '';
   const dicaExtras = ['teste', 'codigo'].includes(perfil.escreve)
     ? 'comando fixo do projeto entra em comandosExtras (lista ou por agente) no .kit/config.json'

@@ -35,7 +35,7 @@ test('worktree: caminho do checkout principal continua barrado, e a mensagem diz
 });
 
 test('escopo: faixa de docs em LER não impede o planejador de ler o resto do documento', (t) => {
-  const p = usar(t, { arquivos: { 'docs/tasks/nfe.md': linhas(350), 'docs/arquivo/velho.md': linhas(350) } });
+  const p = usar(t, { config: { limites: { linhasPorLeitura: 300 } }, arquivos: { 'docs/tasks/nfe.md': linhas(350), 'docs/arquivo/velho.md': linhas(350) } });
   const liberados = [{ caminho: 'docs/tasks/nfe.md', faixa: [1, 101] }, { caminho: 'src/grande.mjs', faixa: [1, 100] }, { caminho: 'docs/arquivo/velho.md', faixa: [1, 50] }];
   const d = (caminho, ini, qtd, extra) => decidir({ cfg: p.cfg, agente: 'planejador', acao: 'ler', caminho, faixa: { ini, qtd }, liberados, ...extra });
   assert.equal(d('docs/tasks/nfe.md', 200, 100), null);

@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 
 const VAZIO = { sujo: {}, editou: {}, semBuild: {}, cobrouBuild: {}, build: null, agentes: {}, rodadas: {}, reprocessos: {}, vereditos: {}, despachos: [], testes: null, provas: {} };
-const IGNORAR = 'estado.json\n*.lock\n*.tmp\nfila/\nrelatorio-testes.md\nerros.log\npendencias.json\npausar.flag\n';
+const IGNORAR = 'estado.json\n*.lock\n*.tmp\nfila/\nbase/\nrelatorio-testes.md\nerros.log\npendencias.json\npausar.flag\n';
 const pasta = (raiz) => path.join(raiz, '.kit');
 
 export function garantirPasta(raiz) {
@@ -103,6 +103,15 @@ function vencida(arquivo, velha) {
   const dono = donoDaTrava(arquivo);
   if (Date.now() - fs.statSync(arquivo).mtimeMs > velha) return true;
   return morreu(dono) && mesmoDono(dono, donoDaTrava(arquivo));
+}
+
+// Trava existe agora e ainda pertence a um processo vivo dentro do prazo?
+export function travaAtiva(arquivo, velha = 12 * 60e3) {
+  try {
+    return fs.existsSync(arquivo) && !vencida(arquivo, velha);
+  } catch {
+    return false;
+  }
 }
 
 // Um processo por vez retira trava vencida: dois juntos, o segundo apagaria a de quem acabou de entrar.

@@ -9,7 +9,7 @@ ESTADO
 META: `.kit/config.json` correto + `AGENTS.md` curto + `doutor` verde.
 
 1. `.claude/sdd.json` existe → rode `{{KIT}} migrar --simular`; sem erro, rode `{{KIT}} migrar` sem pedir OK.
-   Senão → `{{KIT}} iniciar $ARGUMENTS` (cria `.kit/config.json` e `.kit/.gitignore`; não sobrescreve).
+   Senão → `{{KIT}} iniciar $ARGUMENTS` (cria `.kit/config.json` e `.kit/.gitignore`; não sobrescreve. Se for cópia **SVN** sem `.git`, cria automaticamente um repositório **git local** com `.git/info/exclude` ignorando `.svn/`, binários e segredos, `core.autocrlf=false` e `publicarAoConcluir: false`, para liberar `git diff`, `git grep`, commits locais e worktrees sem tocar no SVN).
 2. Comandos: ache em manifesto, scripts, CI, README. Preencha `comandos` (test, testReport, lint, build, format, coverage, run).
    - format: só se formatar 1 arquivo por vez com `{file}` (ex.: `npx prettier --write {file}`). Nunca ponha script do projeto inteiro (como `npm run format` ou `prettier --write .`), pois reformataria docs e agentes a cada edição.
    - testReport: gera JUnit XML em `{dir}`. Ex.: `npx vitest run --reporter=junit --outputFile={dir}/r.xml` · `dotnet test --logger "junit;LogFilePath={dir}/r.xml"` · `pytest --junitxml={dir}/r.xml` · `node --test --test-reporter=junit --test-reporter-destination={dir}/r.xml`. Só se a ferramenta já estiver instalada.

@@ -6,8 +6,70 @@ import path from 'node:path';
 import { lerTexto } from './caminhos.mjs';
 
 export const TROCAS = '.trocas';
-const DELPHI = /\.(pas|dfm|dpr|dpk|inc)$/i;
+export const DELPHI = /\.(pas|dfm|dpr|dpk|inc)$/i;
 const BYTE = new Map(Array.from({ length: 256 }, (_, i) => [new TextDecoder('windows-1252').decode(Uint8Array.of(i)), i]));
+const temBom = (b) => b.length >= 3 && b[0] === 0xEF && b[1] === 0xBB && b[2] === 0xBF;
+
+// Projeto Delphi: raiz tem .dproj ou .dpr.
+export function projetoDelphi(raiz) {
+  try {
+    return fs.readdirSync(raiz).some((f) => /\.(dproj|dpr)$/i.test(f));
+  } catch {
+    return false;
+  }
+}
+
+// Normaliza arquivo fonte Delphi salvo por ferramenta (geralmente UTF-8 + LF) para CRLF + Windows-1252 (preservando UTF-8 BOM).
+export function normalizarDelphi(arquivo) {
+  const bytes = fs.readFileSync(arquivo);
+  if (!bytes.length || bytes.includes(0)) return { mudou: false, codificacao: 'binario', bom: false };
+  const bom = temBom(bytes);
+  let novo;
+  let codificacao;
+  let aviso = null;
+  if (bom) {
+    const corpo = bytes.subarray(3).toString('utf8').replace(/\r\n/g, '\n').replace(/\r/g, '\n').replace(/\n/g, '\r\n');
+    novo = Buffer.concat([Buffer.from([0xEF, 0xBB, 0xBF]), Buffer.from(corpo, 'utf8')]);
+    codificacao = 'UTF-8-BOM';
+  } else if (!isUtf8(bytes)) {
+    const texto = new TextDecoder('windows-1252').decode(bytes).replace(/\r\n/g, '\n').replace(/\r/g, '\n').replace(/\n/g, '\r\n');
+    novo = paraAnsi(texto);
+    codificacao = 'Windows-1252';
+  } else {
+    const texto = bytes.toString('utf8').replace(/\r\n/g, '\n').replace(/\r/g, '\n').replace(/\n/g, '\r\n');
+    const cabeAnsi = Array.from(texto).every((c) => BYTE.has(c));
+    if (cabeAnsi) {
+      novo = paraAnsi(texto);
+      codificacao = isAscii(novo) ? 'ASCII' : 'Windows-1252';
+    } else {
+      novo = Buffer.from(texto, 'utf8');
+      codificacao = 'UTF-8';
+      aviso = `${path.basename(arquivo)}: normalizado para CRLF, mas contém caractere fora de Windows-1252 (mantido em UTF-8)`;
+    }
+  }
+  const mudou = !bytes.equals(novo);
+  if (mudou) fs.writeFileSync(arquivo, novo);
+  return { mudou, codificacao, bom, eol: 'CRLF', aviso };
+}
+
+// Metadados somente leitura de codificação e quebra de linha (substitui scripts ad-hoc de BOM/CRLF).
+export function inspecionarFormato(arquivo) {
+  const bytes = fs.readFileSync(arquivo);
+  const bom = temBom(bytes);
+  let nonAscii = 0;
+  let crlf = 0;
+  let lf = 0;
+  for (let i = 0; i < bytes.length; i++) {
+    if (bytes[i] > 127) nonAscii++;
+    if (bytes[i] === 10) {
+      if (i > 0 && bytes[i - 1] === 13) crlf++;
+      else lf++;
+    }
+  }
+  const codificacao = bom ? 'UTF-8-BOM' : isAscii(bytes) ? 'ASCII' : isUtf8(bytes) ? 'UTF-8' : 'Windows-1252';
+  const eol = crlf && lf ? 'MISTO' : crlf ? 'CRLF' : lf ? 'LF' : 'NENHUM';
+  return { bytes: bytes.length, codificacao, bom, eol, crlf, lf, nonAscii };
+}
 
 export function ehAnsi(arquivo) {
   try {

@@ -62,7 +62,7 @@ export const PADRAO = {
     guiaLinguagem: true,
   },
   // minutosPorSessao: cada sessão do rodar e da autocorreção é encerrada ao passar disso (0 = sem limite).
-  limites: { linhasPorLeitura: 300, linhasPorTask: 1500, linhasLeitor: 6000, pacote: 8000, rodadas: 3, paralelo: 4, fila: 10, minutosPorSessao: 180, minutosTotaisRodar: 0, custoMaximoRodar: 0 },
+  limites: { linhasPorLeitura: 500, linhasPorTask: 1500, linhasLeitor: 6000, pacote: 8000, rodadas: 3, paralelo: 4, fila: 10, minutosPorSessao: 180, minutosTotaisRodar: 0, custoMaximoRodar: 0 },
   // Interrompe a execução quando o kit acumula erros, bloqueios repetidos, atritos ou reprocessos.
   // Bloqueio só entra em atritos se já foi dado como corrigido e voltou; sugestão não dispara o disjuntor;
   // erros e atritos contam nas últimas 24 h (e após a última instalação); bloqueiosRepetidos vale nas últimas 2 h.
@@ -78,6 +78,8 @@ export const PADRAO = {
   conhecimento: { buscaSemantica: false, modeloEmbedding: 'nomic-embed-text', timeoutMs: 2500 },
   testarAoEncerrar: true,
   compilarAoEncerrar: true,
+  // Em projetos Delphi (.dproj/.dpr), normaliza automaticamente CRLF e Windows-1252 ao gravar .pas/.dpr/.dfm/.dpk/.inc.
+  normalizarDelphi: true,
   // Com origin no GitHub/GitLab: PR/MR, merge e pull depois do commit.
   publicarAoConcluir: true,
   // false: sem CI no PR, ele fica aberto para o usuário (só documentos entra direto).

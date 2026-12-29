@@ -7,12 +7,12 @@ import { comandoCli, especialidades } from './adaptadores/gerar.mjs';
 import { IAS, instalar, remover, sincronizar } from './adaptadores/instalador.mjs';
 import { conferirModelo, doOpencode, ESFORCOS_ANTIGRAVITY, ESFORCOS_CLAUDE } from './adaptadores/modelos.mjs';
 import { concluir, desfazer, resumo } from './nucleo/andamento.mjs';
-import { lerFaixa, trocar } from './nucleo/ansi.mjs';
+import { inspecionarFormato, lerFaixa, normalizarDelphi, trocar } from './nucleo/ansi.mjs';
 import { buscar, carregar, formatar, lerFila, lerPendentes, migrar as migrarAprendizados, resolverPendentes } from './nucleo/aprendizados.mjs';
 import { arquivar, candidatos } from './nucleo/arquivo.mjs';
 import { autocorrigirKit } from './nucleo/autocorrigir.mjs';
 import { comandoBuild, compilar } from './nucleo/build.mjs';
-import { barras, mesmo } from './nucleo/caminhos.mjs';
+import { barras, mesmo, temGit, temSvn } from './nucleo/caminhos.mjs';
 import { gravarConfig, INSTALADO, lerConfig, lerJson, lerPadrao, normalizar, PADRAO, PAPEIS } from './nucleo/config.mjs';
 import { acharMarkitdown, converter, limparConvertidos } from './nucleo/converter.mjs';
 import { custos } from './nucleo/custo.mjs';
@@ -20,6 +20,7 @@ import { conferir, doKit } from './nucleo/despacho.mjs';
 import { buscarHibrido } from './nucleo/embeddings.mjs';
 import { atualizar, garantirPasta } from './nucleo/estado.mjs';
 import { depoisDeEditar, regrasDoLocal } from './nucleo/eventos.mjs';
+import { criarGitLocal } from './nucleo/git-local.mjs';
 import { LINGUAGENS, montarGuiaLinguagem, normalizarLinguagem } from './nucleo/guia-linguagem.mjs';
 import { limpar } from './nucleo/limpar.mjs';
 import { ajustarLocal, ambienteDoOllama, definirModeloLocal, destinosAtivos, executarLocal, ligarOllama, modeloDoPapel, modelosAusentes, montarPedidoLocal, statusLocal, statusOllama, usaLocal } from './nucleo/local.mjs';
@@ -39,6 +40,9 @@ const [cmd = 'ajuda', ...resto] = process.argv.slice(2);
 const COM_VALOR = new Set(['--forcar', '--ia', '--modelo', '--esforco', '--modelos', '--limite', '--minutos', '--minutos-total', '--custo-max', '--fonte', '--projeto', '--auto-aplicar', '--task', '--pasta', '--ler', '--fallback', '--max-passos', '--porta', '--tentativas', '--rodadas', '--casos', '--opcoes', '--salvar', '--contexto', '--chave-env', '--config', '--platform']);
 const OPCOES = {
   compilar: ['--config', '--platform'],
+  formato: ['--corrigir'],
+  preparar: [],
+  'git-local': ['--simular'],
   concluir: ['--forcar'],
   desfazer: ['--sem-git', '--simular'],
   limpar: ['--simular', '--worktrees', '--temp', '--logs', '--tudo'],
@@ -147,6 +151,58 @@ const COMANDOS = {
     dizer(`${args[0]}: ${r.trocas} troca(s) em ${r.codificacao}. Cópia de antes: ${r.copia}`);
     const aviso = depoisDeEditar(f, sessao);
     if (aviso) dizer(aviso);
+  },
+
+  formato() {
+    if (!args.length) throw new Error('uso: formato <arquivo...> [--corrigir]');
+    const corrigir = op('corrigir');
+    for (const a of args) {
+      const f = path.resolve(a);
+      if (corrigir) {
+        const r = normalizarDelphi(f);
+        dizer(`${a}: ${r.mudou ? 'normalizado' : 'ok'} · ${r.codificacao} · ${r.eol || '-'}${r.aviso ? ` · ${r.aviso}` : ''}`);
+      } else {
+        const m = inspecionarFormato(f);
+        dizer(`${a}: ${m.codificacao} · ${m.eol} (CRLF=${m.crlf}, LF=${m.lf}) · BOM=${m.bom ? 'sim' : 'nao'} · nonAscii=${m.nonAscii} · ${m.bytes}B`);
+      }
+    }
+  },
+
+  async preparar() {
+    const c = projeto();
+    if (temSvn(c.raiz) && !temGit(c.raiz)) {
+      const g = criarGitLocal(c.raiz);
+      if (g.criado) dizer('Git local criado sobre cópia SVN (.git/info/exclude; não versione .git no SVN).');
+    }
+    if (usaLocal(c)) {
+      const r = await ligarOllama(c);
+      if (!r.ok) throw new Error(`Ollama não ligou: ${r.erro || 'indisponível'}`);
+      dizer(`Local: ativo (${c.local.modelo})`);
+    }
+    const alvo = args.length
+      ? args.map((a) => acharTask(c, id(a)) || { id: a, sumiu: true })
+      : prontas(c);
+    if (!alvo.length) return dizer('Nenhuma task pronta para executar.');
+    let ruins = 0;
+    for (const t of alvo) {
+      const p = t.sumiu ? ['não existe'] : validar(c, t);
+      const imp = impeditivos(p);
+      if (imp.length) ruins++;
+      const loc = t.sumiu ? '' : ` · ${barras(path.relative(c.raiz, t.arquivo))}:${t.linha}`;
+      dizer(`${t.id} ${t.titulo || ''}${t.sumiu ? '' : ` · ${t.campos.TIPO || '?'} · risco ${t.campos.RISCO || '?'}`}${loc} · ${imp.length ? 'INVÁLIDA' : 'ok'}`);
+      for (const x of p) dizer(`  - ${x}`);
+    }
+    if (alvo.length > 1 && !args.length) dizer('Sem arquivo em comum: podem rodar em paralelo.');
+    const vcs = temGit(c.raiz) ? (temSvn(c.raiz) ? 'git local (sobre SVN)' : 'git') : 'sem git (sem worktree/commit/publicar)';
+    const buildTxt = comandoBuild(c) ? 'com build (construtor no fim do lote)' : 'sem build conhecido (pule o construtor)';
+    const lintTxt = c.comandos.lint ? 'com lint' : 'sem lint';
+    dizer(`Ambiente: ${vcs} · ${buildTxt} · ${lintTxt}`);
+    if (ruins) process.exitCode = 1;
+  },
+
+  'git-local'() {
+    const r = criarGitLocal(process.cwd(), { simular: op('simular') });
+    listar(r.passos, op('simular'));
   },
 
   testar() {
@@ -687,12 +743,17 @@ const COMANDOS = {
     const raiz = normalizar(process.cwd());
     const f = path.join(raiz, '.kit', 'config.json');
     if (fs.existsSync(path.join(raiz, '.claude', 'sdd.json')) && !fs.existsSync(f)) throw new Error('projeto do kit antigo: use migrar');
+    const svn = temSvn(raiz);
     if (fs.existsSync(f)) dizer('config já existe, mantida');
     else {
-      gravarConfig(raiz, { docsDir: args[0] || 'docs', comandos: PADRAO.comandos, coberturaMinima: PADRAO.coberturaMinima, ias: PADRAO.ias });
+      gravarConfig(raiz, { docsDir: args[0] || 'docs', comandos: PADRAO.comandos, coberturaMinima: PADRAO.coberturaMinima, ...(svn ? { publicarAoConcluir: false } : {}), ias: PADRAO.ias });
       dizer(`criado ${f}`);
     }
     garantirPasta(raiz);
+    if (svn && !temGit(raiz)) {
+      const g = criarGitLocal(raiz);
+      if (g.criado) dizer('criado repositório git local sobre cópia SVN (.git/info/exclude; não versione .git no SVN)');
+    }
   },
 
   // Só cria .kit/config.json a partir do sdd.json. Documentos ficam onde estão; nada é apagado.
@@ -816,9 +877,12 @@ const COMANDOS = {
 const AJUDA_CMD = {
   andamento: 'uso: andamento',
   proximas: 'uso: proximas',
+  preparar: 'uso: preparar [T-012 ...]',
+  'git-local': 'uso: git-local [--simular]',
   validar: 'uso: validar [T-012 ...]',
   ler: 'uso: ler <arquivo> [início-fim]',
   trocar: 'uso: trocar <arquivo>',
+  formato: 'uso: formato <arquivo...> [--corrigir]',
   testar: 'uso: testar',
   compilar: 'uso: compilar [--config Release] [--platform Win32]',
   concluir: 'uso: concluir T-012 [--forcar "<motivo>"]',

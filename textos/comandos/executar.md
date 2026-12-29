@@ -9,11 +9,10 @@ ALVO: $ARGUMENTS (vazio = as próximas acima)
 
 ## ANTES
 - Task validada já está planejada: NÃO replaneje, NÃO discuta arquitetura de novo, NÃO faça faxina em tasks fora do ALVO e NÃO invente regra de negócio ausente.
-- `{{KIT}} local ligar` (liga o Ollama se o agente local estiver ativo; senão, não faz nada). Repita antes de cada lote novo. Falhou → não execute nada, nem na nuvem: pare e mostre o motivo ao usuário. Não registre pendência.
-- Repositório com `origin` → `git pull --ff-only`. Falhou → siga: o passo 11 junta o que faltar.
-- `{{KIT}} validar <T-xxx>`. Problema → corrija com o planejador. Não execute task inválida.
-- 1 task → neste checkout, sem worktree.
-- 2+ em PROXIMAS → paralelo. Para cada uma: `{{KIT}} worktree criar T-012` → devolve o caminho (em `.worktrees/`, dentro do projeto); use em `PASTA:` de todos os pedidos da task. Saiu AVISO sobre a config de teste → aplique antes de seguir. Dispare os agentes das tasks juntos, no mesmo passo.
+- Rode `{{KIT}} preparar [T-xxx]` (um único comando: em cópia SVN sem `.git` cria o git local automaticamente, liga o Ollama se ativo, lista as próximas, valida as tasks e informa git/build/lint). Falhou no Ollama → não execute nada, nem na nuvem: pare e mostre o motivo ao usuário. Task inválida → corrija com o planejador antes de executar.
+- Repositório com `origin` (se `preparar` mostrou `git`) → `git pull --ff-only`. Falhou → siga: o passo 11 junta o que faltar.
+- 1 task (ou projeto sem git) → neste checkout, sem worktree.
+- 2+ em PROXIMAS (com git) → paralelo. Para cada uma: `{{KIT}} worktree criar T-012` → devolve o caminho (em `.worktrees/`, dentro do projeto); use em `PASTA:` de todos os pedidos da task. Saiu AVISO sobre a config de teste → aplique antes de seguir. Dispare os agentes das tasks juntos, no mesmo passo.
   - Recusou por mudança sem commit → sequência, neste checkout. Documento em docsDir não conta: não decida por conta própria, rode e veja.
   - Recusou por branch existente → outra sessão ou IA pegou a task. Escolha outra.
   - `worktree integrar` faz 1 commit local por task (sem push). Usuário pediu `sem commits` → sequência e pule o commit.
@@ -22,14 +21,14 @@ ALVO: $ARGUMENTS (vazio = as próximas acima)
 TASK DIRETA = plano com `NIVEL: direto` e RISCO baixo: só o passo 2. O programador escreve o teste e o código na mesma passada, e o kit não exige revisão para concluir. Nas outras, todos os passos.
 1. testador → testes falhando pelo motivo certo. TIPO infra/config ou `TESTES: nenhum` → pule.
 2. programador → testes passando. Ele roda só os testes novos ou afetados, não a suíte.
-3. revisor → APROVADO segue · REPROVADO volta ao passo 2 com os achados literais (defeito no teste → passo 1).
+3. revisor → APROVADO segue · REPROVADO volta ao passo 2 com os achados literais (defeito no teste → passo 1). Não releia arquivos inteiros nem rode scripts manuais de BOM/CRLF/Windows-1252 antes do revisor: em projetos Delphi o kit normaliza ao salvar (para conferir metadados use `{{KIT}} formato <arquivo>`).
 4. paralelo → `{{KIT}} worktree integrar T-012`.
 
 Task de exclusão, instalação de lib ou comando fora do kit: você faz. Só peça OK se não tem volta (dado ou arquivo sem cópia).
 
 ## POR LOTE
 5. PRONTO pede formatador do projeto inteiro (`npm run format`) → antes de tudo, rode você o formatador só nos arquivos de ARQ; agente não roda.
-   Build, suíte completa, lint e cobertura só aqui, 1 vez por lote. Tudo integrado, neste checkout: primeiro o construtor (sem PASTA; 1 task no lote → com `TASK:`), salvo se PROXIMAS disser que o projeto não tem build. Reprovou → passo 2. Depois: 1 task e projeto sem lint → `{{KIT}} testar` você mesmo. Senão → verificador, sem PASTA; 1 task no lote → com `TASK:`. Quer cobertura → peça no pedido. Serviço: suba e faça 1 chamada real.
+   Build, suíte completa, lint e cobertura só aqui, 1 vez por lote. **Não repita** teste da task nem build manualmente se o agente acabou de rodar com sucesso depois da última edição. Tudo integrado, neste checkout: primeiro o construtor (sem PASTA; 1 task no lote → com `TASK:`), salvo se `preparar` disse que o projeto não tem build. Reprovou → passo 2. Depois: 1 task e projeto sem lint → `{{KIT}} testar` você mesmo. Senão → verificador, sem PASTA; 1 task no lote → com `TASK:`. Quer cobertura → peça no pedido. Serviço: suba e faça 1 chamada real.
 6. `{{KIT}} concluir T-012`. Recusou → resolva o motivo. `--forcar` só se o motivo for falso positivo; diga qual no FIM.
 7. `{{KIT}} proximas` → se houver próximo lote no ALVO, faça o commit deste lote (passo 10, salvo `sem commits`) e siga para o próximo lote. PR só no fim, um para todo o ALVO.
 

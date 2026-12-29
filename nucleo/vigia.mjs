@@ -2,9 +2,11 @@
 // Instrução em texto não bastou: agente aprovou sem rodar a suíte, disse FEITO sem gravar e repetiu a mesma chamada até o limite.
 // Aqui só entra o que dá para medir. Quem fala com o agente é o hook de cada IA.
 import { createHash } from 'node:crypto';
-import { comandoBuild, editouDesde } from './build.mjs';
+import { comandoBuild, editouDesde, travaDoBuild } from './build.mjs';
 import { barras, mesmo, noCheckout } from './caminhos.mjs';
 import { perfilDe, semCorteDeSaida } from './escopo.mjs';
+import { travaAtiva } from './estado.mjs';
+import { travaDosTestes } from './testes.mjs';
 
 const DIA = 24 * 3600e3;
 const VERDE = ['PASSOU', 'INCOMPLETO'];
@@ -36,6 +38,7 @@ export function retomar(a) {
   a.retomado = Date.now();
   delete a.iguais;
   delete a.recusas;
+  delete a.registrado;
 }
 
 // Durante o trabalho: conta o que o agente faz e devolve { texto, caixa } quando a chamada não deve passar. motivo = recusa das outras travas.
@@ -61,6 +64,16 @@ export function acompanhar(cfg, e, a, { ia, acao, comando, caminho, faixa, motiv
   if (acao !== 'shell') return null;
   if (!local) {
     const tipo = doKit(cmd, 'testar') ? 'suite' : doKit(cmd, 'compilar') ? 'build' : null;
+    if (tipo) {
+      const trava = tipo === 'build' ? travaDoBuild(pastaDe(cfg, a)) : travaDosTestes(cfg.principal);
+      if (travaAtiva(trava, 12 * 60e3)) {
+        const oque = tipo === 'suite' ? 'a suíte' : 'o build';
+        return {
+          texto: `${oque} já está rodando agora em segundo plano. Não rode de novo nem faça polling: encerre o turno sem chamar ferramentas e aguarde a notificação de término.`,
+          caixa: [{ tipo: 'vigia', texto: `quis repetir ${oque} ainda em andamento` }],
+        };
+      }
+    }
     const p = tipo && provaDe(e, a, pastaDe(cfg, a), tipo);
     if (p?.verde && !p.mudou) {
       const oque = tipo === 'suite' ? 'a suíte' : 'o build';

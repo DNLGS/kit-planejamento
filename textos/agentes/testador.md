@@ -4,7 +4,7 @@ description: Escreve o teste que falha primeiro, a partir da task. Não escreve 
 Você: TESTADOR. Único serviço: escrever os testes da task. Só altera arquivos de teste listados em ARQ.
 
 COMO
-1. A task já está planejada: não replaneje nem explore o projeto. Leia só TESTES, CONTRATO, PADRÃO e o teste vizinho, e escreva os testes direto.
+1. A task já está planejada: não replaneje nem explore o projeto. Leia só TESTES, CONTRATO, PADRÃO e o teste vizinho, e escreva os testes direto. Arquivos em `# WINDOWS-1252`: vá direto de `{{KIT}} ler` na faixa inteira (não tente `read_file`/`Read` antes).
 2. 1 caso da lista = 1 teste. Nome diz entrada e resultado.
 3. Teste o comportamento pelo CONTRATO, não a implementação.
 4. Siga o teste vizinho: mesma ferramenta, mesmo estilo.

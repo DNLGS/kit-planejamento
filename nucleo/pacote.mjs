@@ -4,11 +4,11 @@ import { isUtf8 } from 'node:buffer';
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { ehAnsi, TROCAS } from './ansi.mjs';
+import { ehAnsi, projetoDelphi, TROCAS } from './ansi.mjs';
 import { buscar, carregar, formatar, pegarFila } from './aprendizados.mjs';
-import { comandoBuild } from './build.mjs';
+import { comandoBuild, logDoBuild } from './build.mjs';
 import { comandosDe, dicaSaidaLonga, emPedacos, jaExistem, juntarFaixas, perfilDe, tetoLeitura } from './escopo.mjs';
-import { barras, contarLinhas, ehTeste, lerTexto, MAX_LINHAS_MD } from './caminhos.mjs';
+import { barras, contarLinhas, ehTeste, lerTexto, MAX_LINHAS_MD, temGit, temRg } from './caminhos.mjs';
 import { mapa, textoDoMapa } from './mapa.mjs';
 import { comandosDoPronto, direta, ehFormatadorEmMassa, proximoId, semTestador } from './tarefas.mjs';
 
@@ -49,7 +49,74 @@ function testeVizinho(raiz, task) {
   return null;
 }
 
-function diff(raiz, arquivos) {
+// Em projetos sem Git (ex.: SVN), guarda cópia inicial dos arquivos de ARQ antes da 1ª edição para montar diff ao revisor.
+export function salvarBaseSemGit(cfg, task, raiz) {
+  if (!cfg?.ativo || !task?.id || !task.escrita?.length || temGit(raiz)) return;
+  const dirBase = path.join(cfg.principal, '.kit', 'base', task.id);
+  for (const a of task.escrita) {
+    if (!a?.caminho || /[*?]/.test(a.caminho)) continue;
+    const orig = path.resolve(raiz, a.caminho);
+    const copia = path.join(dirBase, a.caminho);
+    const ausente = `${copia}.ausente`;
+    if (fs.existsSync(copia) || fs.existsSync(ausente)) continue;
+    fs.mkdirSync(path.dirname(copia), { recursive: true });
+    if (fs.existsSync(orig) && fs.statSync(orig).isFile()) fs.copyFileSync(orig, copia);
+    else fs.writeFileSync(ausente, '');
+  }
+}
+
+// Diff unificado compacto entre dois textos (com 3 linhas de contexto), para projetos sem Git.
+function diffLinhas(rel, antes, depois) {
+  if (antes === depois) return '';
+  const a = antes.replace(/\r\n/g, '\n').split('\n');
+  const b = depois.replace(/\r\n/g, '\n').split('\n');
+  // Arquivos muito longos: recorta pelo prefixo/sufixo em comum para manter O(n) rápido.
+  let ini = 0;
+  while (ini < a.length && ini < b.length && a[ini] === b[ini]) ini++;
+  let fimA = a.length - 1;
+  let fimB = b.length - 1;
+  while (fimA >= ini && fimB >= ini && a[fimA] === b[fimB]) { fimA--; fimB--; }
+  const subA = a.slice(ini, fimA + 1);
+  const subB = b.slice(ini, fimB + 1);
+  const ctxAntes = a.slice(Math.max(0, ini - 3), ini);
+  const ctxDepois = a.slice(fimA + 1, Math.min(a.length, fimA + 4));
+  const corpo = [
+    ...ctxAntes.map((l) => ` ${l}`),
+    ...subA.map((l) => `-${l}`),
+    ...subB.map((l) => `+${l}`),
+    ...ctxDepois.map((l) => ` ${l}`),
+  ];
+  const linA = Math.max(1, ini - ctxAntes.length + 1);
+  const linB = Math.max(1, ini - ctxAntes.length + 1);
+  return `--- a/${rel}\n+++ b/${rel}\n@@ -${linA},${ctxAntes.length + subA.length + ctxDepois.length} +${linB},${ctxAntes.length + subB.length + ctxDepois.length} @@\n${corpo.join('\n')}\n`;
+}
+
+function diffSemGit(cfg, raiz, task, arquivos) {
+  if (!arquivos.length) return '';
+  const dirBase = cfg?.principal && task?.id ? path.join(cfg.principal, '.kit', 'base', task.id) : null;
+  const blocos = [];
+  for (const rel of arquivos) {
+    if (!rel || /[*?]/.test(rel)) continue;
+    const abs = path.resolve(raiz, rel);
+    const existe = fs.existsSync(abs) && fs.statSync(abs).isFile();
+    const copia = dirBase ? path.join(dirBase, rel) : null;
+    const ausente = copia ? `${copia}.ausente` : null;
+    if (copia && fs.existsSync(copia)) {
+      if (!existe) blocos.push(`--- removido: ${rel}\n`);
+      else {
+        const d = diffLinhas(rel, lerTexto(copia), lerTexto(abs));
+        if (d) blocos.push(d);
+      }
+    } else if (existe) {
+      const rotulo = ausente && fs.existsSync(ausente) ? 'novo' : 'arquivo (sem git)';
+      blocos.push(`--- ${rotulo}: ${rel}\n${lerTexto(abs).slice(0, 8000)}\n`);
+    }
+  }
+  return blocos.join('\n').trim();
+}
+
+function diff(raiz, arquivos, { cfg, task } = {}) {
+  if (!temGit(raiz)) return diffSemGit(cfg, raiz, task, arquivos);
   // O diff pode misturar arquivos UTF-8 e Windows-1252: decodifica linha a linha.
   const linha = (l) => { const b = Buffer.from(l, 'latin1'); return isUtf8(b) ? b.toString() : new TextDecoder('windows-1252').decode(b); };
   const git = (...a) => execFileSync('git', ['-C', raiz, ...a], { encoding: 'latin1', maxBuffer: 20e6, stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true }).split('\n').map(linha).join('\n');
@@ -60,7 +127,7 @@ function diff(raiz, arquivos) {
     if (texto.trim()) return texto;
     return git('show', '--format=%h %s', 'HEAD', ...alvo);
   } catch {
-    return '';
+    return diffSemGit(cfg, raiz, task, arquivos);
   }
 }
 
@@ -128,13 +195,16 @@ export function montar({ cfg, ia, agente, task, worktree, liberados = [], cli, n
     if (ansi.length && cli) {
       const editar = perfil.escreve === 'codigo' || perfil.escreve === 'teste'
         ? `\nAlterar: nunca com a ferramenta de edição. Crie <arquivo>${TROCAS} com um bloco por troca, em linhas inteiras:\n<<<<<<<\n<linhas atuais>\n=======\n<linhas novas>\n>>>>>>>\ne rode: ${cli} trocar <arquivo>` : '';
-      fixos.push(`# WINDOWS-1252: ${ansi.join(' · ')}\nLer, se a ferramenta recusar ou vier acento quebrado: ${cli} ler <arquivo> <início>-<fim>${editar}`);
+      fixos.push(`# WINDOWS-1252: ${ansi.join(' · ')}\nLer (vá direto por shell, NÃO tente read_file/Read antes; leia a faixa inteira de uma vez, até ${cfg.limites.linhasPorLeitura} linhas): ${cli} ler <arquivo> <início>-<fim>${editar}`);
+    }
+    if (['teste', 'codigo'].includes(perfil.escreve) && cfg.normalizarDelphi !== false && projetoDelphi(raiz)) {
+      fixos.push('DELPHI (CRLF/Windows-1252): o kit normaliza automaticamente ao gravar .pas/.dpr/.dfm/.dpk/.inc; não rode script para converter encoding/EOL.');
     }
   }
 
   if (perfil.base === 'construtor') {
     const dicaFaixa = { antigravity: 'StartLine e EndLine', ollama: 'inicio e fim' }[ia] || 'início e quantidade';
-    fixos.push(`LEITURA: até ${cfg.limites.linhasPorLeitura} linhas por vez. Arquivo ou build.log maior: informe ${dicaFaixa} (prefira o fim do log).`);
+    fixos.push(`LEITURA: até ${cfg.limites.linhasPorLeitura} linhas por vez. Arquivo ou build.log maior: informe ${dicaFaixa} (prefira o fim do log).\nLOG DO BUILD: ${barras(logDoBuild(raiz))}`);
   }
 
   // O pedido pode dizer "reescreva", e a task marcar (novo) o que a rodada anterior já criou: sem isto o agente recria e é barrado.
@@ -180,9 +250,21 @@ export function montar({ cfg, ia, agente, task, worktree, liberados = [], cli, n
   const comandos = Object.entries(comandosDe(perfil, { cfg, task, cli, agente })).map(([k, c]) => `${k}: ${c}`);
   const comandosDaTask = comandos.length;
   if (perfil.busca || perfil.le === 'projeto') {
-    const exemploBusca = worktree ? `git -C "${worktree}" grep -n "<termo>"` : 'git grep -n "<termo>"';
-    const exemploLista = worktree ? `git -C "${worktree}" ls-files` : 'git ls-files';
-    comandos.push(`busca: ${exemploBusca} · listar arquivos: ${exemploLista} (ou rg / rg --files / Select-String simples, sem ;, |, $ ou subexpressões)`);
+    const usaGit = temGit(raiz);
+    const usaRg = temRg();
+    if (usaGit) {
+      const exemploBusca = worktree ? `git -C "${worktree}" grep -n "<termo>"` : 'git grep -n "<termo>"';
+      const exemploLista = worktree ? `git -C "${worktree}" ls-files` : 'git ls-files';
+      const extras = [...(usaRg ? ['rg', 'rg --files'] : []), 'Select-String'].join(' / ');
+      comandos.push(`busca: ${exemploBusca} · listar arquivos: ${exemploLista} (ou ${extras} simples, sem ;, |, $ ou subexpressões)`);
+    } else if (process.platform === 'win32') {
+      const extras = usaRg ? ' (ou rg / rg --files)' : '';
+      comandos.push(`busca: Select-String -Path "*.ext" -Pattern "A|B" · listar arquivos: Get-ChildItem -Recurse -Name${extras} (projeto sem git; não use git grep${usaRg ? '' : ' nem rg'}; sem ;, |, $ ou subexpressões)`);
+    } else {
+      const exemploBusca = usaRg ? 'rg -n "<termo>"' : 'grep -rn "<termo>" .';
+      const exemploLista = usaRg ? 'rg --files' : 'find . -maxdepth 4';
+      comandos.push(`busca: ${exemploBusca} · listar arquivos: ${exemploLista} (projeto sem git; sem ;, |, $ ou subexpressões)`);
+    }
   }
   if (perfil.suite && cli && cfg.comandos.test) comandos.push(`"suíte" já roda ${cfg.comandos.test}: não rode à parte, mesmo que o pedido ou PRONTO cite.`);
   // O comando do Delphi é montado pelo kit e não aparece em PRONTO: não precisa do aviso.
@@ -219,8 +301,12 @@ export function montar({ cfg, ia, agente, task, worktree, liberados = [], cli, n
   let corpo = [inteiro, resto, fixo].filter(Boolean).join('\n\n');
 
   if (perfil.base === 'revisor') {
-    const d = diff(raiz, (task ? task.escrita : liberados).map((a) => a.caminho));
-    if (d) corpo += `\n\n# DIFF\n${d.slice(0, 24000)}${d.length > 24000 ? '\n… diff cortado; leia o resto por faixa nos arquivos do escopo' : ''}`;
+    const d = diff(raiz, (task ? task.escrita : liberados).map((a) => a.caminho), { cfg, task });
+    if (d) {
+      const cortado = d.length > 24000;
+      const cab = cortado ? '# DIFF' : '# DIFF (completo; não releia inteiros os arquivos já mostrados abaixo)';
+      corpo += `\n\n${cab}\n${d.slice(0, 24000)}${cortado ? '\n… diff cortado; leia o resto por faixa nos arquivos do escopo' : ''}`;
+    }
   }
   return corpo;
 }

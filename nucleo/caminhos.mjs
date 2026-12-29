@@ -1,6 +1,8 @@
 // Caminhos relativos, curingas e reconhecimento de arquivo de teste.
 import { isUtf8 } from 'node:buffer';
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 
 export const barras = (p) => String(p).replace(/\\/g, '/');
@@ -74,6 +76,46 @@ export function contarLinhas(arquivo) {
 // Fonte Delphi antigo costuma ser Windows-1252; lido como UTF-8 vira caractere inválido.
 export const textoDe = (b) => (isUtf8(b) ? b.toString('utf8') : new TextDecoder('windows-1252').decode(b));
 export const lerTexto = (arquivo) => textoDe(fs.readFileSync(arquivo));
+
+// Verifica se a pasta está dentro de um repositório Git (sem subir processo externo; para antes da home/temp).
+export function temGit(raiz) {
+  let d = path.resolve(raiz || '.');
+  const casa = path.resolve(os.homedir());
+  const tmp = path.resolve(os.tmpdir());
+  for (;;) {
+    if (mesmo(d, casa) || mesmo(d, tmp)) return false;
+    if (fs.existsSync(path.join(d, '.git'))) return true;
+    const pai = path.dirname(d);
+    if (pai === d) return false;
+    d = pai;
+  }
+}
+
+// Verifica se a pasta está dentro de uma cópia de trabalho SVN (.svn).
+export function temSvn(raiz) {
+  let d = path.resolve(raiz || '.');
+  const casa = path.resolve(os.homedir());
+  const tmp = path.resolve(os.tmpdir());
+  for (;;) {
+    if (mesmo(d, casa) || mesmo(d, tmp)) return false;
+    if (fs.existsSync(path.join(d, '.svn'))) return true;
+    const pai = path.dirname(d);
+    if (pai === d) return false;
+    d = pai;
+  }
+}
+
+let cacheRg = null;
+// Verifica uma vez por processo se ripgrep (rg) está instalado no PATH.
+export function temRg() {
+  if (cacheRg !== null) return cacheRg;
+  try {
+    cacheRg = spawnSync('rg', ['--version'], { stdio: 'ignore', windowsHide: true, timeout: 2000 }).status === 0;
+  } catch {
+    cacheRg = false;
+  }
+  return cacheRg;
+}
 
 // Interpreta uma lista "a.pas (novo, teste) · `b c.ts`:10-40 · src/x/**" → [{ caminho, faixa, novo, teste }]
 // Faixa sozinha repete o arquivo anterior: "a.sql:1-52 · :118-252".

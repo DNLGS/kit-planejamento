@@ -14,6 +14,7 @@ import { guardarProva } from './vigia.mjs';
 const pastaSaida = (raiz) => path.join(os.tmpdir(), 'kit-build', `${path.basename(raiz)}-${createHash('sha1').update(raiz.toLowerCase()).digest('hex').slice(0, 8)}`);
 
 export const logDoBuild = (raiz) => path.join(pastaSaida(raiz), 'build.log');
+export const travaDoBuild = (raiz) => path.join(pastaSaida(raiz), 'build.lock');
 
 // ProjectVersion mínimo do .dproj → pasta do Studio. Do XE6 ao Delphi 12.
 const STUDIO = [[20.1, '23.0'], [19.3, '22.0'], [19, '21.0'], [18.5, '20.0'], [18.3, '19.0'], [18.1, '18.0'], [18, '17.0'], [17, '16.0'], [16, '15.0'], [15.4, '14.0']];

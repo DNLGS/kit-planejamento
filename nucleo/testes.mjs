@@ -70,6 +70,7 @@ export function montarRelatorio({ raiz, comando, saida, testes, texto }) {
 }
 
 const VELHA = 12 * 60e3;
+export const travaDosTestes = (principal) => path.join(principal, '.kit', 'testes.lock');
 
 export function rodarSuite(cfg, { sessao, espera = 9 * 60e3 } = {}) {
   const { raiz } = cfg;

@@ -13,7 +13,7 @@ import { decidir, PERFIS, perfilDe } from './escopo.mjs';
 import { atualizar, emAndamento, lerEstado } from './estado.mjs';
 import { disjuntor, registrar } from './melhorias.mjs';
 import { vault } from './obsidian.mjs';
-import { montar } from './pacote.mjs';
+import { montar, salvarBaseSemGit } from './pacote.mjs';
 import { acharTask, impeditivos, validar } from './tarefas.mjs';
 import { acompanhar, conferirRelato, retomar } from './vigia.mjs';
 
@@ -101,6 +101,7 @@ function prepararPedido({ cfg, agente, prompt, ia, cli, sessao }) {
     id: randomBytes(4).toString('hex'), agente, ia, sessao: sessao || null, task: id || null, worktree: worktree || null, liberados,
     escreve: ['teste', 'codigo'].includes(perfil.escreve), quando: Date.now(),
   };
+  if (task && despacho.escreve) salvarBaseSemGit(cfg, task, worktree || cfg.raiz);
   const pacote = montar({ cfg, ia, agente, task, worktree, liberados, cli, nivel: campo(texto, 'NIVEL') });
   atualizar(cfg.principal, (e) => {
     e.despachos = [...e.despachos.filter((d) => Date.now() - d.quando < DIA), despacho];
@@ -187,10 +188,6 @@ export function encerrar(cfg, agenteId, resposta, extra = {}) {
   const v = lerEstado(cfg.principal).agentes[agenteId];
   if (!v) return null;
   const base = perfilDe(v.agente).base;
-  const notas = base === 'escriba' ? [] : colher(texto);
-  const itens = notas.filter((x) => x.tipo !== 'kit');
-  for (const x of notas) if (x.tipo === 'kit') registrar(cfg, { tipo: 'sugestao', texto: x.texto, ia: v.ia, agente: v.agente });
-  if (itens.length) enfileirar(cfg.principal, itens, { task: v.task, agente: v.agente, data: new Date().toISOString().slice(0, 10) });
   const julga = ['revisor', 'verificador', 'construtor'].includes(base);
   const achado = julga ? [...texto.matchAll(VEREDITO)].at(-1) : null;
   const lido = achado?.[1].toUpperCase() || null;
@@ -199,9 +196,13 @@ export function encerrar(cfg, agenteId, resposta, extra = {}) {
   let problema = null;
   let cobrar = false;
   let anotar = false;
+  let registrarAgora = false;
+  const notasBrutas = base === 'escriba' ? [] : colher(texto);
+  let notas = [];
   atualizar(cfg.principal, (e) => {
     const a = e.agentes[agenteId];
     if (!a) return;
+    const vereditoAntes = a.veredito || null;
     if (extra.gravou !== undefined) a.gravou = extra.gravou ? 1 : 0;
     problema = conferirRelato(cfg, e, a, { texto, veredito: lido, semVeredito });
     if (problema?.tipo === 'prova') {
@@ -217,6 +218,20 @@ export function encerrar(cfg, agenteId, resposta, extra = {}) {
       anotar = (cobrar || problema.tipo !== 'veredito') && !a.anotou.includes(problema.tipo);
       if (anotar) a.anotou.push(problema.tipo);
     }
+    if (notasBrutas.length) {
+      a.notasColhidas ||= [];
+      for (const n of notasBrutas) {
+        const k = `${n.tipo}:${n.texto}`;
+        if (!a.notasColhidas.includes(k)) {
+          a.notasColhidas.push(k);
+          notas.push(n);
+        }
+      }
+    }
+    const mudouVeredito = Boolean(veredito && veredito !== vereditoAntes);
+    // Só registra fim/custo uma vez por rodada (send_message + Stop não duplicam), ou quando um veredito novo chega depois.
+    registrarAgora = !a.registrado || mudouVeredito;
+    if (registrarAgora) a.registrado = true;
     // Falha de ambiente (banco, porta, variável) impede concluir, mas não é rodada do programador.
     const reprovadoAgora = veredito === 'REPROVADO' && !achado[2] && !a.contado;
     a.fim = Date.now();
@@ -228,14 +243,19 @@ export function encerrar(cfg, agenteId, resposta, extra = {}) {
       a.contado = true;
     }
   });
+  const itens = notas.filter((x) => x.tipo !== 'kit');
+  for (const x of notas) if (x.tipo === 'kit') registrar(cfg, { tipo: 'sugestao', texto: x.texto, ia: v.ia, agente: v.agente });
+  if (itens.length) enfileirar(cfg.principal, itens, { task: v.task, agente: v.agente, data: new Date().toISOString().slice(0, 10) });
   if (anotar) registrar(cfg, { tipo: problema.tipo === 'veredito' ? 'sem veredito' : 'vigia', texto: problema.caixa, alvo: v.task || '', ia: v.ia, agente: v.agente });
   if (problema) registrarAtividade(cfg, { tipo: 'vigia', ia: v.ia, agente: v.agente, agenteId, task: v.task || '', detalhe: problema.caixa });
-  registrarExecucao(cfg, v, { veredito, ambiente: Boolean(achado?.[2]), local: extra.local, uso: extra.uso });
-  registrarAtividade(cfg, {
-    tipo: 'fim', ia: v.ia, agente: v.agente, agenteId, task: v.task || '',
-    detalhe: veredito ? `VEREDITO: ${veredito}${achado?.[2] ? ' AMBIENTE' : ''}` : 'encerrado',
-    extra: { ms: Date.now() - v.inicio, veredito, ambiente: Boolean(achado?.[2]), ...(extra.local || {}) },
-  });
+  if (registrarAgora) {
+    registrarExecucao(cfg, v, { veredito, ambiente: Boolean(achado?.[2]), local: extra.local, uso: extra.uso });
+    registrarAtividade(cfg, {
+      tipo: 'fim', ia: v.ia, agente: v.agente, agenteId, task: v.task || '',
+      detalhe: veredito ? `VEREDITO: ${veredito}${achado?.[2] ? ' AMBIENTE' : ''}` : 'encerrado',
+      extra: { ms: Date.now() - v.inicio, veredito, ambiente: Boolean(achado?.[2]), ...(extra.local || {}) },
+    });
+  }
   // Por último: se o Obsidian falhar, o agente já está encerrado e a fila continua guardada.
   // Sem fila em uso é evento repetido. A fila só esvazia se veio anotação ou se ele disse que descartou todas.
   if (base === 'escriba' && filaEmUso(cfg.principal) && /^\W*VEREDITO\W+(APROVADO|OK)/im.test(texto)) {

@@ -241,7 +241,7 @@ const falar = (content) => ({ eval_count: 5, eval_duration: 1e8, message: { role
 const resultados = (c) => c.body.messages.filter((m) => m.role === 'tool').map((m) => m.content);
 
 test('agente local: ferramenta sem parâmetro devolve o formato certo, e faixa grande encolhe em vez de ser recusada', async (t) => {
-  const p = usar(t, { config: { local: LOCAL }, arquivos: { 'docs/planos/cfop.md': TASK.replace('src/grande.mjs:400-480', 'src/grande.mjs:1-900') } });
+  const p = usar(t, { config: { local: LOCAL, limites: { linhasPorLeitura: 300 } }, arquivos: { 'docs/planos/cfop.md': TASK.replace('src/grande.mjs:400-480', 'src/grande.mjs:1-900') } });
   const r = await rodarLocal(p, 'testador', [
     chamar('escrever_arquivo', {}),
     chamar('ler_arquivo', { caminho: 'src/grande.mjs', inicio: 1, fim: 321 }),

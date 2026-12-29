@@ -91,7 +91,7 @@ test('config: quebrada vale o padrão e avisa; sem projeto fica inativa; modelo 
   const p = usar(t, { arquivos: { '.kit/config.json': '{ruim' } });
   assert.equal(p.cfg.ativo, true);
   assert.match(p.cfg.erro, /config\.json/);
-  assert.equal(p.cfg.limites.linhasPorLeitura, 300);
+  assert.equal(p.cfg.limites.linhasPorLeitura, 500);
   assert.deepEqual(lerModelo('opencode-go/glm-5.4#high'), { modelo: 'opencode-go/glm-5.4', esforco: 'high' });
   assert.equal(lerModelo(''), null);
   fs.rmSync(path.join(p.raiz, '.kit'), { recursive: true });
@@ -988,7 +988,7 @@ test('pacote: o corte nunca tira comandos, formato nem limite de leitura', (t) =
   // A task passa do teto sozinha: vai inteira, com TESTES e PRONTO, e o que sobra para o resto tem limite.
   assert.ok(task.texto.length > 8000 && s.includes(task.texto));
   assert.ok(s.length < task.texto.length + 8000 / 4 + 1500, String(s.length));
-  assert.match(s, /até 300 linhas por vez[\s\S]*# COMANDOS PERMITIDOS[\s\S]*test: npm test\nbuild: npm run build/);
+  assert.match(s, /até 500 linhas por vez[\s\S]*# COMANDOS PERMITIDOS[\s\S]*test: npm test\nbuild: npm run build/);
   assert.match(montar({ cfg: p.cfg, agente: 'planejador', task, nivel: 'ENXUTO' }), /PRÓXIMO ID: T-013[\s\S]*MODELO ENXUTO/);
 });
 
@@ -1052,7 +1052,7 @@ test('PRONTO: texto não vira comando, aspas simples passam e o que a trava barr
 });
 
 test('escopo: conta só as linhas que existem até o fim do arquivo', (t) => {
-  const p = usar(t);
+  const p = usar(t, { config: { limites: { linhasPorLeitura: 300 } } });
   const ler = (faixa, linhasLidas = 0) => {
     const ctx = { cfg: p.cfg, agente: 'programador', liberados: [{ caminho: 'src/grande.mjs', faixa: [500, 900] }], linhasLidas, acao: 'ler', caminho: 'src/grande.mjs', faixa };
     return [decidir(ctx), ctx.linhas];
@@ -1127,7 +1127,7 @@ test('trava: dono morto sai na hora; dono vivo segura, e a mensagem diz quem é'
 });
 
 test('leitura: faixa da task maior que o limite já vem dividida, e cada pedaço passa', (t) => {
-  const p = usar(t, { arquivos: { 'docs/planos/cfop.md': TASK.replace('src/grande.mjs:400-480', 'src/grande.mjs:1-52 · :400-800') } });
+  const p = usar(t, { config: { limites: { linhasPorLeitura: 300 } }, arquivos: { 'docs/planos/cfop.md': TASK.replace('src/grande.mjs:400-480', 'src/grande.mjs:1-52 · :400-800') } });
   const task = acharTask(p.cfg, 'T-012');
   assert.match(montar({ cfg: p.cfg, ia: 'claude', agente: 'revisor', task }), /SÓ COM FAIXA[^:]*: src\/grande\.mjs \(900 linhas\): 1-52, 400-699, 700-800\n/);
   const ler = (ini, qtd) => decidir({ cfg: p.cfg, agente: 'revisor', task, acao: 'ler', caminho: 'src/grande.mjs', faixa: { ini, qtd } });
@@ -1149,7 +1149,7 @@ test('leitura: faixas da task que se encostam valem como um trecho só, sem libe
 });
 
 test('leitura: faixas juntas maiores que o limite continuam divididas', (t) => {
-  const p = usar(t, { arquivos: { 'docs/planos/cfop.md': TASK.replace('src/grande.mjs:400-480', 'src/grande.mjs:1-200 · :201-400') } });
+  const p = usar(t, { config: { limites: { linhasPorLeitura: 300 } }, arquivos: { 'docs/planos/cfop.md': TASK.replace('src/grande.mjs:400-480', 'src/grande.mjs:1-200 · :201-400') } });
   const task = acharTask(p.cfg, 'T-012');
   const ler = (ini, qtd) => decidir({ cfg: p.cfg, agente: 'programador', task, acao: 'ler', caminho: 'src/grande.mjs', faixa: { ini, qtd } });
   assert.match(ler(1, 400), /faixa de até 300/);
@@ -1158,7 +1158,7 @@ test('leitura: faixas juntas maiores que o limite continuam divididas', (t) => {
 });
 
 test('pacote: teste vizinho grande avisa o tamanho', (t) => {
-  const p = usar(t, { arquivos: { 'tests/outro.test.mjs': '// linha\n'.repeat(349) } });
+  const p = usar(t, { arquivos: { 'tests/outro.test.mjs': '// linha\n'.repeat(550) } });
   assert.match(montar({ cfg: p.cfg, agente: 'testador', task: acharTask(p.cfg, 'T-012') }), /TESTE VIZINHO.*tests\/outro\.test\.mjs \(\d+ linhas: se precisar de mais, só com faixa\)\n/);
 });
 
@@ -1333,7 +1333,7 @@ test('escopo e pacote: teto soma arquivos inteiros de ARQ+LER e pacote preserva 
   const taskGrande = TASK.replace('src/cfop.mjs (novo)', 'src/gerado.ts')
     .replace('src/grande.mjs:400-480 · src/cte.mjs', 'src/spec.yaml:1-300 · src/cte.mjs')
     .replace('  export function validarCfop(cfop, ufOrig, ufDest) // string', contratoLongo);
-  const p = usar(t, { arquivos: { 'docs/planos/cfop.md': `# Plano\n\n${taskGrande}\n\n### T-099: Outra\n- [ ] Concluída\n- TIPO: api\n`, 'src/gerado.ts': gerado, 'src/spec.yaml': spec } });
+  const p = usar(t, { config: { limites: { linhasPorLeitura: 300 } }, arquivos: { 'docs/planos/cfop.md': `# Plano\n\n${taskGrande}\n\n### T-099: Outra\n- [ ] Concluída\n- TIPO: api\n`, 'src/gerado.ts': gerado, 'src/spec.yaml': spec } });
   const task = acharTask(p.cfg, 'T-012');
   const teto = tetoLeitura(p.cfg, perfilDe('revisor'), { task, raiz: p.raiz });
   assert.ok(teto >= 1500 + 1900 + 300, String(teto));
@@ -1484,8 +1484,9 @@ test('disjuntor: interrompe delegacao e rodarFila com erros, bloqueios repetidos
 });
 
 test('escopo: comandosExtras alcança revisor, busca somente-leitura segura passa no revisor/leitor e faixa cita StartLine/EndLine no Antigravity', (t) => {
-  const grande = `${Array.from({ length: 350 }, (_, i) => `linha ${i + 1}`).join('\n')}\n`;
+  const grande = `${Array.from({ length: 550 }, (_, i) => `linha ${i + 1}`).join('\n')}\n`;
   const p = usar(t, {
+    git: true,
     config: {
       comandosExtras: {
         revisor: ['wsl docker run --rm --entrypoint grep donds-emissor:testes'],
@@ -1545,7 +1546,8 @@ test('escopo: comandosExtras alcança revisor, busca somente-leitura segura pass
   const pacPlan = preparar({ cfg: p.cfg, agente: 'planejador', prompt: 'Planeje X', ia: 'antigravity', cli: 'kit' }).prompt;
   assert.match(pacPlan, /Busca: docs\/ inteira \(exceto docs\/arquivo\/, que é arquivo morto\)/);
   const pacConst = preparar({ cfg: p.cfg, agente: 'construtor', prompt: 'Compile', ia: 'antigravity', cli: 'kit' }).prompt;
-  assert.match(pacConst, /LEITURA: até 300 linhas por vez.*build\.log.*StartLine e EndLine/);
+  assert.match(pacConst, /LEITURA: até 500 linhas por vez.*build\.log.*StartLine e EndLine/);
+  assert.match(pacConst, /LOG DO BUILD: .*build\.log/);
 });
 
 test('rodar: disjuntor chama a autocorreção e, liberado, retoma a fila', (t) => {
@@ -1581,7 +1583,7 @@ test('rodar: disjuntor chama a autocorreção e, liberado, retoma a fila', (t) =
 });
 
 test('escopo: manifesto em pasta de testes (sem (teste)), saída/junit fora do teto e busca escopada por shell', (t) => {
-  const longo = `${Array.from({ length: 400 }, (_, i) => `linha ${i + 1}`).join('\n')}\n`;
+  const longo = `${Array.from({ length: 550 }, (_, i) => `linha ${i + 1}`).join('\n')}\n`;
   const taskManif = TASK
     .replace('src/cfop.mjs (novo) · tests/cfop.test.mjs (novo, teste)', 'src/cfop.mjs (novo) · apps/emissor/testes/suite.lpi · apps/emissor/testes/so-testador.lpi (teste) · apps/emissor/testes/TesteCteMontar.pas');
   const p = usar(t, {
@@ -1751,7 +1753,7 @@ test('lista: faixa sozinha repete o arquivo anterior, e só ele', (t) => {
 });
 
 test('mensagens: faixa grande demais diz por onde começar; suíte não se repete; termo com cara de segredo segue barrado', (t) => {
-  const p = usar(t);
+  const p = usar(t, { config: { limites: { linhasPorLeitura: 300 } } });
   const ler = (faixa) => decidir({ cfg: p.cfg, agente: 'revisor', acao: 'ler', caminho: 'src/grande.mjs', faixa, liberados: lerLista('src/grande.mjs') });
   assert.match(ler({ ini: 290, qtd: 390 }), /até 300 \(pediu 390; comece por 290-589\)/);
   assert.equal(ler({ ini: 290, qtd: 300 }), null);
@@ -1877,7 +1879,7 @@ test('leitura: faixa em LER não tira o acesso a teste pronto; fora dos testes e
   const task = acharTask(p.cfg, 'T-012');
   const d = (caminho, faixa, extra) => decidir({ cfg: p.cfg, agente: 'testador', task, acao: 'ler', caminho, faixa, liberados: lerLista(`${caminho}:1-120`), ...extra });
   assert.equal(d('tests/pronto.test.mjs', { ini: 495, qtd: 20 }), null);
-  assert.match(d('tests/pronto.test.mjs', undefined), /700 linhas\. Leia por faixa de até 300/);
+  assert.match(d('tests/pronto.test.mjs', undefined), /700 linhas\. Leia por faixa de até 500/);
   assert.match(d('tests/pronto.test.mjs', { ini: 495, qtd: 20 }, { linhasLidas: 99999 }), /teto de/);
   assert.match(d('src/outro-grande.mjs', { ini: 495, qtd: 20 }, { liberados: [] }), /fora do escopo/);
   assert.match(decidir({ cfg: p.cfg, agente: 'testador', task, acao: 'ler', caminho: 'src/grande.mjs', faixa: { ini: 600, qtd: 20 } }), /leia só 400-480/);
