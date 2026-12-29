@@ -92,19 +92,19 @@ T-013:
 
 ### Quem faz o quê
 
-| Agente | Faz | Altera |
-|---|---|---|
-| orquestrador | conversa, pesquisa, decide e delega | config e git; não programa |
-| planejador | escreve documentos e tasks | só a pasta de documentos |
-| leitor | acha e resume código, com `arquivo:linha` | nada |
-| testador | escreve o teste que falha primeiro | só os testes da task |
-| programador | faz o teste passar | só o código da task |
-| revisor | procura defeito no diff | nada |
-| construtor | compila e relata | nada |
-| verificador | roda suíte, lint e cobertura | nada |
-| escriba | transforma anotações em aprendizados | nada; o kit grava no Obsidian |
+| Papel | Modo | Faz | Altera |
+|---|---|---|---|
+| orquestrador | LLM | conversa, pesquisa, decide e delega | config e git; não programa |
+| planejador | LLM | escreve documentos e tasks | só a pasta de documentos |
+| testador | LLM | escreve o teste que falha primeiro | só os testes da task |
+| programador | LLM | faz o teste passar | só o código da task |
+| revisor | LLM | procura defeito no diff | nada |
+| leitor | híbrido (CLI → LLM) | `kit procurar` resolve buscas objetivas sem LLM; agente `leitor` entra só para resumo/fluxo, arquivo >30 KB ou após `procurar` (gate no hook) | nada |
+| escriba | híbrido (CLI → LLM) | `kit aprendizados processar` descarta ruído/duplicatas/já no Obsidian e converte itens estruturados sem LLM; agente `escriba` entra só se sobrarem itens ambíguos (gate no hook) | nada; o kit grava no Obsidian |
+| build (`kit compilar`) | comando CLI (sem LLM) | compila, grava prova e veredito no estado (subagente LLM bloqueado) | nada |
+| verificação (`kit verificar`) | comando CLI (sem LLM) | roda suíte, lint, cobertura, `PRONTO` e formato, gravando prova e veredito (subagente LLM bloqueado) | nada |
 
-Cada papel pode usar um modelo diferente, na nuvem ou local: `/kit-configurar`. Em task direta, de infra ou de config, o programador escreve também o teste.
+Cada papel LLM pode usar um modelo diferente, na nuvem ou local: `/kit-configurar`. Em task direta, de infra ou de config, o programador escreve também o teste.
 
 ## Instalar
 
@@ -176,7 +176,7 @@ Leia antes de instalar: algumas travas valem em **todos** os projetos, e o `/kit
 
 **Em projeto com kit:**
 
-- Código editado e não compilado → a IA chama sozinha o construtor antes de encerrar, e `concluir` só aceita task com build verde. Ele acha o comando em Node (script `build`), .NET e Delphi (um `.dproj` na raiz); outro caso, preencha `comandos.build`. No Delphi o executável sai em `%TEMP%\kit-build`, sem tocar no do projeto.
+- Código editado e não compilado → a IA roda sozinha `kit compilar` antes de encerrar (sem gastar subagente LLM), e `concluir` só aceita task com build verde. Ele acha o comando em Node (script `build`), .NET e Delphi (um `.dproj` na raiz); outro caso, preencha `comandos.build`. No Delphi o executável sai em `%TEMP%\kit-build`, sem tocar no do projeto.
 - A suíte roda quando a IA encerra a resposta depois de editar código. Com várias sessões no mesmo projeto, só a que editou é avisada da falha.
 - Tasks em paralelo usam worktrees em `.worktrees/`, dentro do projeto e ignoradas pelo git só neste clone. Com Vitest ou Jest, exclua essa pasta na config de teste.
 - Arquivo Windows-1252 (Delphi antigo): os agentes leem e alteram por `cli.mjs ler <arquivo> <início-fim>` e `cli.mjs trocar <arquivo>`, que mantêm acento e quebra de linha. A cópia de antes fica em `%TEMP%\kit-edicoes`.
@@ -330,7 +330,10 @@ Depois de instalar, o comando global `kit` fica disponível em `~/.local/bin` (o
 - `painel [--porta 4789] [--abrir]`: sobe um servidor local (`http://127.0.0.1:4789`) para acompanhar ao vivo todos os projetos e modelos (Claude, Antigravity, OpenCode e Ollama), incluindo o texto e o pensamento do modelo local enquanto o painel estiver aberto, sem interferir na execução e sem gastar tokens extras
 - `custo [T-012] [--todos]`: tempo, tokens, custo estimado (USD) e revisões reprovadas, por task, agente e modelo local
 - `validar [T-012]`: confere as tasks sem usar IA
-- `compilar`: faz o build e mostra só os erros; funciona também em pasta sem kit
+- `compilar [--task T-012] [--pasta <dir>]`: faz o build sem LLM, mostra só os erros e grava prova/veredito; funciona também em pasta sem kit
+- `verificar [T-012] [--pasta <dir>] [--cobertura]`: roda suíte, lint, cobertura, `PRONTO` e checagem de formato sem LLM e grava o veredito
+- `procurar "<consulta>" [--pasta <dir>] [--ler "<caminhos>"]`: busca determinística por índice AST/mapa + busca exata + BM25; devolve `RESOLVIDO SEM LLM` ou libera o agente `leitor`
+- `aprendizados processar`: triagem determinística da fila (descarta ruído/duplicatas/já no Obsidian e converte itens estruturados sem LLM), deixando só itens ambíguos para o `escriba`
 
 **Publicar e desfazer**
 

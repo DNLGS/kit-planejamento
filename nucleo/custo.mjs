@@ -14,9 +14,9 @@ const PRECOS = [
   [/opus/i, [15, 75, 1.5]],
   [/sonnet/i, [3, 15, 0.3]],
   [/haiku/i, [0.8, 4, 0.08]],
-  [/gemini.*pro|\bpro\b/i, [1.25, 10, 0.31]],
-  [/flash[_-]?lite/i, [0.075, 0.3, 0.02]],
-  [/flash/i, [0.3, 2.5, 0.075]],
+  [/gemini.*(neon|carbon|pro)|(?:^|[\s()._-])(neon|carbon|argon|orchestrator|pro)(?:$|[\s()._-])/i, [1.25, 10, 0.31]],
+  [/flash[_-]?lite|(?:^|[\s()._-])lite(?:$|[\s()._-])/i, [0.075, 0.3, 0.02]],
+  [/gemini.*(helium|hydrogen|flash)|(?:^|[\s()._-])(helium|hydrogen|flash)(?:$|[\s()._-])/i, [0.3, 2.5, 0.075]],
   [/gpt-5|o3/i, [2, 8, 0.5]],
   [/gpt-4o/i, [2.5, 10, 1.25]],
   [/deepseek[-_]?flash/i, [0.22, 0.90, 0.005]],
@@ -97,13 +97,16 @@ export function registrarExecucao(cfg, v, { veredito, ambiente, local, uso } = {
 }
 
 // O fim do mesmo agente pode chegar mais de uma vez: vale o último tempo e o último veredito informado.
-function lerExecucoes() {
+export function lerExecucoes() {
   const porId = new Map();
   for (const linha of fs.existsSync(arquivo()) ? fs.readFileSync(arquivo(), 'utf8').split('\n') : []) {
     try {
       const x = JSON.parse(linha);
       const antes = porId.get(x.id);
-      porId.set(x.id, x.veredito || !antes ? x : { ...x, veredito: antes.veredito, ambiente: antes.ambiente, tokens: x.tokens || antes.tokens, custoUsd: x.custoUsd ?? antes.custoUsd });
+      const mesclado = x.veredito || !antes
+        ? { ...x, modelo: x.modelo || antes?.modelo, tokens: x.tokens || antes?.tokens, custoUsd: x.custoUsd ?? antes?.custoUsd }
+        : { ...x, veredito: antes.veredito, ambiente: antes.ambiente, modelo: x.modelo || antes.modelo, tokens: x.tokens || antes.tokens, custoUsd: x.custoUsd ?? antes.custoUsd };
+      porId.set(x.id, mesclado);
     } catch { /* linha vazia ou cortada */ }
   }
   return [...porId.values()].sort((a, b) => a.quando.localeCompare(b.quando));

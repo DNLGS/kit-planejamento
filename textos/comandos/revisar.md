@@ -8,9 +8,8 @@ MUDOU
 ALVO: $ARGUMENTS (vazio = tudo que mudou)
 
 1. Em paralelo:
-   - revisor: com `TASK:` se for task; com `LER: <arquivos>` se for caminho; sem nada = diff atual.
-   - verificador: suíte, lint.
-   - construtor: build, depois do verificador (os dois compilando juntos podem se atrapalhar).
+   - revisor (LLM): com `TASK:` se for task; com `LER: <arquivos>` se for caminho; sem nada = diff atual.
+   - verificação direta (sem LLM): `{{KIT}} verificar [T-xxx]` (suíte, lint, PRONTO) e, depois dele, `{{KIT}} compilar [--task T-xxx]` (build, em sequência para os dois não compilarem juntos).
 2. Diff grande (10+ arquivos) → 1 revisor por módulo, cada um com seu `LER:`.
 3. Confira cada BLOQUEANTE lendo o trecho. Não se sustenta → descarte e diga.
 

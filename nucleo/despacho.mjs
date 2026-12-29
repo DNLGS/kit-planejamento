@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { anotarPendentes, colher, concluirFila, enfileirar, filaEmUso, lerDoEscriba } from './aprendizados.mjs';
+import { anotarPendentes, colher, concluirFila, enfileirar, filaEmUso, hashFila, lerDoEscriba, lerFila, processarFila } from './aprendizados.mjs';
 import { registrarAtividade } from './atividade.mjs';
 import { barras, lerLista, mesmo } from './caminhos.mjs';
 import { raizPrincipal } from './config.mjs';
@@ -14,6 +14,7 @@ import { atualizar, emAndamento, lerEstado } from './estado.mjs';
 import { disjuntor, registrar } from './melhorias.mjs';
 import { vault } from './obsidian.mjs';
 import { montar, salvarBaseSemGit } from './pacote.mjs';
+import { decidirGateLeitor } from './procurar.mjs';
 import { acharTask, impeditivos, validar } from './tarefas.mjs';
 import { acompanhar, conferirRelato, retomar } from './vigia.mjs';
 
@@ -50,15 +51,27 @@ export function preparar(pedido) {
   return r;
 }
 
+const AGENTES_SEM_LLM = new Set(['construtor', 'verificador']);
+const agentesLlm = () => Object.keys(PERFIS).filter((p) => !AGENTES_SEM_LLM.has(p));
+
 function prepararPedido({ cfg, agente, prompt, ia, cli, sessao }) {
   const texto = String(prompt || '');
   if (!doKit(agente) && !proprio(cfg, agente)) {
     return cfg.agentesLiberados.includes(agente) ? { prompt: texto }
-      : { negar: `agente "${agente}" não é do kit. Use: ${Object.keys(PERFIS).join(', ')}. Para achar ou resumir código: leitor` };
+      : { negar: `agente "${agente}" não é do kit. Use: ${agentesLlm().join(', ')}. Para build/verificação: ${cli || 'kit'} compilar / ${cli || 'kit'} verificar. Para busca objetiva: ${cli || 'kit'} procurar` };
   }
   const perfil = perfilDe(agente);
-  if (perfil.base === 'escriba' && vault(cfg).erro) return { negar: `${vault(cfg).erro}. A fila fica guardada até lá` };
   const id = campo(texto, 'TASK')?.match(/T-\d+[a-z]?/)?.[0];
+  const pastaBruta = campo(texto, 'PASTA')?.replace(/^["'`]|["'`]$/g, '');
+  if (ia !== 'ollama' && AGENTES_SEM_LLM.has(perfil.base)) {
+    const cmd = cli || 'kit';
+    const pastaOpt = pastaBruta ? ` --pasta "${pastaBruta}"` : '';
+    if (perfil.base === 'construtor') {
+      return { negar: `construtor não usa mais subagente LLM: rode diretamente \`${cmd} compilar${id ? ` --task ${id}` : ''}${pastaOpt}\` (compila, grava a prova no estado e devolve o veredito)` };
+    }
+    return { negar: `verificador não usa mais subagente LLM: rode diretamente \`${cmd} verificar${id ? ` ${id}` : ''}${pastaOpt}\` (roda suíte, lint, cobertura e PRONTO, e grava o veredito)` };
+  }
+  if (perfil.base === 'escriba' && vault(cfg).erro) return { negar: `${vault(cfg).erro}. A fila fica guardada até lá` };
   const task = id ? acharTask(cfg, id) : null;
   if (id && !task) return { negar: `${id} não existe em ${cfg.docsDir}/` };
   if (!task && ['teste', 'codigo'].includes(perfil.escreve)) return { negar: `${perfil.base} só trabalha com task. Comece o pedido com "TASK: T-xxx" (crie a task antes, mesmo em correção pequena)` };
@@ -76,6 +89,17 @@ function prepararPedido({ cfg, agente, prompt, ia, cli, sessao }) {
   const estado = lerEstado(cfg.principal);
   const parada = disjuntor(cfg, { taskId: id, estado });
   if (parada) return { negar: parada.texto, disjuntor: true };
+  if (ia !== 'ollama' && perfil.base === 'escriba') {
+    const filaAtual = lerFila(cfg.principal);
+    if (!filaAtual.length) return { negar: 'fila de aprendizados está vazia; não chame o agente escriba' };
+    if (estado.filaTriada?.hash !== hashFila(filaAtual)) {
+      const tri = processarFila(cfg);
+      if (tri.erro) return { negar: `${tri.erro}. A fila fica guardada até lá` };
+      if (!tri.precisaLlm) {
+        return { negar: `fila de aprendizados resolvida sem LLM (${tri.pendentes} pendente(s), ${tri.descartados} descartado(s), 0 restante(s)): não é necessário chamar o agente escriba. Confira com \`${cli || 'kit'} aprendizados\`` };
+      }
+    }
+  }
   if (task && ['teste', 'codigo'].includes(perfil.escreve)) {
     const p = impeditivos(validar(cfg, task));
     if (p.length) return { negar: `${id} não está pronta para executar:\n- ${p.join('\n- ')}\nCorrija a task e tente de novo` };
@@ -84,7 +108,7 @@ function prepararPedido({ cfg, agente, prompt, ia, cli, sessao }) {
     if (n >= 2 && agente === 'programador' && cfg.ias[ia]?.['programar.forte']) return { negar: `${id}: ${n} rodadas reprovadas. Use o agente programador-forte` };
   }
 
-  let worktree = campo(texto, 'PASTA')?.replace(/^["'`]|["'`]$/g, '');
+  let worktree = pastaBruta;
   if (worktree) {
     worktree = path.resolve(cfg.raiz, worktree);
     if (mesmo(worktree, cfg.raiz)) worktree = null;
@@ -96,13 +120,23 @@ function prepararPedido({ cfg, agente, prompt, ia, cli, sessao }) {
   }
 
   let liberados = lerLista(campo(texto, 'LER'));
+  let gateLeitor = null;
+  if (ia !== 'ollama' && perfil.base === 'leitor') {
+    gateLeitor = decidirGateLeitor({ cfg, prompt: texto, liberados, worktree, cli: cli || 'kit', estado });
+    if (!gateLeitor.permitir) return { negar: gateLeitor.motivo };
+  }
   if (perfil.base === 'revisor' && !task && !liberados.length) liberados = alterados(worktree || cfg.raiz);
   const despacho = {
     id: randomBytes(4).toString('hex'), agente, ia, sessao: sessao || null, task: id || null, worktree: worktree || null, liberados,
     escreve: ['teste', 'codigo'].includes(perfil.escreve), quando: Date.now(),
   };
   if (task && despacho.escreve) salvarBaseSemGit(cfg, task, worktree || cfg.raiz);
-  const pacote = montar({ cfg, ia, agente, task, worktree, liberados, cli, nivel: campo(texto, 'NIVEL') });
+  const pacote = montar({
+    cfg, ia, agente, task, worktree, liberados, cli, nivel: campo(texto, 'NIVEL'),
+    buscaPrevia: gateLeitor?.buscaPrevia || null,
+    rodarPreviaLeitor: Boolean(gateLeitor?.rodarPrevia),
+    consultaLeitor: perfil.base === 'leitor' ? texto : '',
+  });
   atualizar(cfg.principal, (e) => {
     e.despachos = [...e.despachos.filter((d) => Date.now() - d.quando < DIA), despacho];
     if (id && despacho.escreve) {
@@ -167,7 +201,7 @@ export function conferir(pedido) {
     atualizar(cfg.principal, (e) => {
       const a = e.agentes[agenteId];
       if (!a) return;
-      if (a.fim && acao !== 'outra') { delete a.fim; delete a.contado; retomar(a); }
+      if (a.fim && acao !== 'outra') { delete a.fim; delete a.contado; delete a.registrado; delete a.usoRegistrado; retomar(a); }
       if (!motivo) a.linhas += ctx.linhas || 0;
       parou = acompanhar(cfg, e, a, { ia, acao, comando, caminho, faixa, motivo });
     });
@@ -197,6 +231,8 @@ export function encerrar(cfg, agenteId, resposta, extra = {}) {
   let cobrar = false;
   let anotar = false;
   let registrarAgora = false;
+  let registrarUso = false;
+  const temUso = Boolean(extra.uso && (extra.uso.entrada || extra.uso.saida || extra.uso.cache || extra.uso.custoUsd));
   const notasBrutas = base === 'escriba' ? [] : colher(texto);
   let notas = [];
   atualizar(cfg.principal, (e) => {
@@ -231,7 +267,9 @@ export function encerrar(cfg, agenteId, resposta, extra = {}) {
     const mudouVeredito = Boolean(veredito && veredito !== vereditoAntes);
     // Só registra fim/custo uma vez por rodada (send_message + Stop não duplicam), ou quando um veredito novo chega depois.
     registrarAgora = !a.registrado || mudouVeredito;
+    registrarUso = Boolean(temUso && !a.usoRegistrado);
     if (registrarAgora) a.registrado = true;
+    if (registrarUso) a.usoRegistrado = true;
     // Falha de ambiente (banco, porta, variável) impede concluir, mas não é rodada do programador.
     const reprovadoAgora = veredito === 'REPROVADO' && !achado[2] && !a.contado;
     a.fim = Date.now();
@@ -248,8 +286,10 @@ export function encerrar(cfg, agenteId, resposta, extra = {}) {
   if (itens.length) enfileirar(cfg.principal, itens, { task: v.task, agente: v.agente, data: new Date().toISOString().slice(0, 10) });
   if (anotar) registrar(cfg, { tipo: problema.tipo === 'veredito' ? 'sem veredito' : 'vigia', texto: problema.caixa, alvo: v.task || '', ia: v.ia, agente: v.agente });
   if (problema) registrarAtividade(cfg, { tipo: 'vigia', ia: v.ia, agente: v.agente, agenteId, task: v.task || '', detalhe: problema.caixa });
+  if (registrarAgora || registrarUso) {
+    registrarExecucao(cfg, v, { veredito: veredito || v.veredito, ambiente: Boolean(achado?.[2]), local: extra.local, uso: extra.uso });
+  }
   if (registrarAgora) {
-    registrarExecucao(cfg, v, { veredito, ambiente: Boolean(achado?.[2]), local: extra.local, uso: extra.uso });
     registrarAtividade(cfg, {
       tipo: 'fim', ia: v.ia, agente: v.agente, agenteId, task: v.task || '',
       detalhe: veredito ? `VEREDITO: ${veredito}${achado?.[2] ? ' AMBIENTE' : ''}` : 'encerrado',

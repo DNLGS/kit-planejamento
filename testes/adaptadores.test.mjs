@@ -83,9 +83,13 @@ test('instalar: simula sem escrever, preserva o que é do usuário, é repetíve
   assert.equal(fs.existsSync(c.p('.claude/skills/kit-entregar/SKILL.md')), false);
   assert.equal(fs.existsSync(c.p('.config/opencode/commands/kit-entregar.md')), false);
   assert.equal(fs.existsSync(c.p('.gemini/config/plugins/kit-agentes/skills/kit-entregar/SKILL.md')), false);
-  assert.equal(arvore(c.p('.gemini/config/plugins/kit-agentes/agents')).length, 8);
-  assert.match(ler(c.p('.claude/agents/construtor.md')), /tools: Read, Grep, Glob, Bash, PowerShell[\s\S]*cli\.mjs"? compilar/);
-  assert.match(ler(c.p('.config/opencode/agents/construtor.md')), /action: shell/);
+  assert.equal(arvore(c.p('.gemini/config/plugins/kit-agentes/agents')).length, 6);
+  assert.equal(fs.existsSync(c.p('.claude/agents/construtor.md')), false);
+  assert.equal(fs.existsSync(c.p('.claude/agents/verificador.md')), false);
+  assert.equal(fs.existsSync(c.p('.config/opencode/agents/construtor.md')), false);
+  assert.equal(fs.existsSync(c.p('.config/opencode/agents/verificador.md')), false);
+  assert.match(ler(c.p('.claude/agents/programador.md')), /tools: Read, Grep, Glob, Edit, Write, Bash, PowerShell/);
+  assert.match(ler(c.p('.config/opencode/agents/programador.md')), /action: shell/);
   assert.ok(arvore(c.p('.config/opencode/agents')).includes('orquestrador.md'));
   assert.ok(fs.existsSync(c.p('.gemini/config/plugins/kit-agentes/plugin.json')));
   assert.ok(fs.existsSync(c.p('.gemini/config/plugins/kit-agentes/hooks.json')));
@@ -397,7 +401,7 @@ test('hook do Claude: suíte roda ao encerrar só quando precisa, e falha segura
   assert.equal(parar(), null);
 });
 
-test('ao encerrar com código editado sem build, o kit manda chamar o construtor, no Claude e no Antigravity', (t) => {
+test('ao encerrar com código editado sem build, o kit manda rodar compilar direto (e bloqueia subagente construtor), no Claude e no Antigravity', (t) => {
   const c = casa(t);
   const p = projeto({ arquivos: { 'ok.js': '' }, config: { comandos: { test: 'node ok.js', build: 'node ok.js' } } });
   t.after(p.fim);
@@ -407,11 +411,13 @@ test('ao encerrar com código editado sem build, o kit manda chamar o construtor
   h('PostToolUse', { tool_name: 'Edit', tool_input: { file_path: f } });
   const r = h('Stop');
   assert.equal(r.decision, 'block');
-  assert.match(r.reason, /agente construtor/);
+  assert.match(r.reason, /compilar/);
   assert.match(r.systemMessage, /Testes: PASSOU/);
   assert.equal(h('Stop'), null);
-  // Sem task: o construtor não depende dela, e o veredito é cobrado como o dos outros.
-  assert.match(h('PreToolUse', { tool_name: 'Agent', tool_input: { subagent_type: 'construtor', prompt: 'Compile.' } }).hookSpecificOutput.updatedInput.prompt, /build: node .*cli\.mjs"? compilar/);
+  // Delegar ao subagente construtor é barrado pelo kit, orientando rodar compilar direto.
+  const negC = h('PreToolUse', { tool_name: 'Agent', tool_input: { subagent_type: 'construtor', prompt: 'Compile.' } }).hookSpecificOutput;
+  assert.equal(negC.permissionDecision, 'deny');
+  assert.match(negC.permissionDecisionReason, /construtor não usa mais subagente LLM[\s\S]*compilar/);
   assert.match(c.rodar(p.raiz, 'compilar').tudo, /Build: PASSOU/);
   assert.equal(JSON.parse(ler(path.join(p.raiz, '.kit/estado.json'))).build.status, 'PASSOU');
 
@@ -420,7 +426,7 @@ test('ao encerrar com código editado sem build, o kit manda chamar o construtor
   const parar = () => agy({ hookEventName: 'Stop', terminationReason: 'NO_TOOL_CALL', fullyIdle: true, continuationActive: false });
   const s = parar();
   assert.equal(s.decision, 'continue');
-  assert.match(s.reason, /agente construtor/);
+  assert.match(s.reason, /compilar/);
   assert.deepEqual(parar(), { decision: 'allow' });
 });
 
@@ -444,19 +450,14 @@ test('hook do Claude: falha não segura outra sessão, veredito ausente é cobra
   assert.equal(fim('VEREDITO: APROVADO'), null);
   assert.equal(JSON.parse(ler(path.join(p.raiz, '.kit/estado.json'))).vereditos['T-012'].revisor.veredito, 'APROVADO');
 
-  // Verificador que aprova sem rodar a suíte: não grava, é cobrado, e o orquestrador é avisado se ele insistir.
-  const ve = h('A', 'PreToolUse', { tool_name: 'Agent', tool_input: { subagent_type: 'verificador', prompt: 'TASK: T-012' } }).hookSpecificOutput.updatedInput.prompt;
-  const tv = c.p('v1.jsonl');
-  fs.writeFileSync(tv, JSON.stringify({ message: { content: ve } }));
-  const fimV = (texto, extra) => h('A', 'SubagentStop', { agent_id: 'v1', agent_type: 'verificador', agent_transcript_path: tv, last_assistant_message: texto, ...extra });
-  const semProva = fimV('SUITE: tudo certo\nVEREDITO: APROVADO');
-  assert.equal(semProva.decision, 'block');
-  assert.match(semProva.reason, /não foi gravado: suíte não rodou/);
-  assert.equal(fimV('VEREDITO: APROVADO', { stop_hook_active: true }), null);
-  assert.equal(JSON.parse(ler(path.join(p.raiz, '.kit/estado.json'))).vereditos['T-012'].verificador, undefined);
-  const volta = h('A', 'PostToolUse', { tool_name: 'Agent', tool_input: { subagent_type: 'verificador', prompt: ve }, tool_response: { agentId: 'v1' } });
-  assert.match(volta.hookSpecificOutput.additionalContext, /APROVADO do verificador não foi gravado/);
-  assert.match(c.rodar(p.raiz, 'melhorias').stdout, /vigia · 1x[^\n]*verificador[^\n]*\n {2}aprovou sem prova: suíte não rodou/);
+  // Verificador como subagente LLM é bloqueado; verificação roda direto via CLI `verificar`.
+  const negV = h('A', 'PreToolUse', { tool_name: 'Agent', tool_input: { subagent_type: 'verificador', prompt: 'TASK: T-012' } }).hookSpecificOutput;
+  assert.equal(negV.permissionDecision, 'deny');
+  assert.match(negV.permissionDecisionReason, /verificador não usa mais subagente LLM[\s\S]*verificar T-012/);
+  const verCli = c.rodar(p.raiz, 'verificar', 'T-012');
+  assert.equal(verCli.status, 1);
+  assert.match(verCli.stdout, /VEREDITO: REPROVADO/);
+  assert.equal(JSON.parse(ler(path.join(p.raiz, '.kit/estado.json'))).vereditos['T-012'].verificador.veredito, 'REPROVADO');
 
   // CLAUDE_PROJECT_DIR no checkout principal, sessão numa worktree: o planejador lê e escreve na worktree.
   const wt = path.join(p.raiz, '.claude/worktrees/x');

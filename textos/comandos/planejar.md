@@ -9,7 +9,7 @@ PEDIDO: $ARGUMENTS
 
 ## 1. ENTENDER
 - Obsidian primeiro: `{{KIT}} conhecimento buscar "<termos do pedido>" --todos`. Já foi tratado? O que achar vai para o DOSSIE, com o nome da nota.
-- Leitor: onde isso vive hoje, quem usa, teste existente. 1 pedido por área.
+- Localização: rode `{{KIT}} procurar "<termos/símbolo>"` (sem LLM) para achar onde vive, quem usa e teste existente; acione o agente `leitor` só quando precisar de resumo/explicação de fluxo ou se `procurar` escalar. 1 pedido por área.
 - Bug: ache a causa antes de planejar. Sem causa → a 1ª task é reproduzir.
 
 ## 2. TRIAGEM (sugira, com motivo)

@@ -10,13 +10,14 @@ PEDIDO: $ARGUMENTS
 
 REGRA: este comando SEMPRE grava na configuração global da máquina (`~/.kit-agentes/padrao.json`), usando `--maquina` em todo `configurar` abaixo. Nunca altere `.kit/config.json` do projeto atual.
 
-PAPEIS: orquestrar · planejar · ler · testar · programar · programar.forte · revisar · verificar · construir · anotar
+PAPEIS: orquestrar · planejar · ler · testar · programar · programar.forte · revisar · anotar
+(build e verificação rodam direto pelo CLI — `kit compilar` e `kit verificar` — sem LLM.)
 O papel `planejar` também define o modelo exigido pela trava de `/kit-planejar`, `/kit-novo` e `/kit-investigar` e usado automaticamente ao iniciar pelo terminal (`kit planejar`, `kit novo`, `kit investigar`).
 
 1. PEDIDO completo (`antigravity planejar "Gemini Neon (High)"`, `programar sonnet#medium`, `local programar qwen3.5:9b`) → aplique direto com o passo 4 ou 5, sempre com `--maquina`.
 2. Senão → `{{KIT}} modelos` (modelos reais, preço, esforços aceitos). Mostre tabela: papel · atual global · sugestão · motivo.
    CRITÉRIO (por preço e esforço; qualidade não foi medida, diga isso)
-   - ler, verificar, construir, anotar: barato, esforço baixo
+   - ler, anotar: barato, esforço baixo (só escalam para LLM quando `procurar` / `aprendizados processar` não bastam)
    - testar, programar: intermediário, esforço baixo ou médio (task já vem planejada)
    - orquestrar (usado no /rodar e `kit executar`): intermediário, esforço baixo ou médio
    - planejar, revisar, programar.forte: melhor disponível, esforço alto
@@ -27,7 +28,7 @@ O papel `planejar` também define o modelo exigido pela trava de `/kit-planejar`
 5. Ollama, só se PEDIDO falar dele (não ligue nem desligue por conta própria): `{{KIT}} configurar --maquina local <chave> <valor>`
    - `ativo sim|nao` · `modelo <m>` · `fallback <m>`
    - `<papel> <m>`: modelo próprio · `<papel> -`: usa o principal · `<papel> nuvem`: sai do Ollama
-   - Aceita ler, verificar, construir, anotar, testar e programar. Instalados: `{{KIT}} local status`.
+   - Aceita ler, anotar, testar e programar. Instalados: `{{KIT}} local status`.
 6. Diga: reabrir a sessão para carregar os agentes globais atualizados (ou iniciar direto pelo terminal com `kit planejar`, `kit novo`, `kit executar`).
 
 FIM: tabela global final · avisos do kit, literais.

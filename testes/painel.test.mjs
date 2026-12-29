@@ -68,7 +68,7 @@ test('painel: sobe em 127.0.0.1, responde HTML e /api/estado, envia SSE ao vivo 
   t.after(p.fim);
   const cfg = lerConfig(p.raiz);
 
-  const prep = preparar({ cfg, agente: 'leitor', prompt: 'LER: src/cte.mjs\nVeja cte', ia: 'claude', cli: 'kit' });
+  const prep = preparar({ cfg, agente: 'leitor', prompt: 'LER: src/cte.mjs\nResuma como funciona cte', ia: 'claude', cli: 'kit' });
   vincular(cfg, 'ag-live', 'leitor', prep.prompt);
 
   assert.equal(painelAtivo({ forcar: true }), false);

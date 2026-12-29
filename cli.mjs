@@ -6,14 +6,15 @@ import path from 'node:path';
 import { comandoCli, especialidades } from './adaptadores/gerar.mjs';
 import { IAS, instalar, remover, sincronizar } from './adaptadores/instalador.mjs';
 import { conferirModelo, doOpencode, ESFORCOS_ANTIGRAVITY, ESFORCOS_CLAUDE } from './adaptadores/modelos.mjs';
+import { analisarMetricas, formatarAnalise } from './nucleo/analisar.mjs';
 import { concluir, desfazer, resumo } from './nucleo/andamento.mjs';
 import { inspecionarFormato, lerFaixa, normalizarDelphi, trocar } from './nucleo/ansi.mjs';
-import { buscar, carregar, formatar, lerFila, lerPendentes, migrar as migrarAprendizados, resolverPendentes } from './nucleo/aprendizados.mjs';
+import { buscar, carregar, formatar, lerFila, lerPendentes, migrar as migrarAprendizados, processarFila, resolverPendentes } from './nucleo/aprendizados.mjs';
 import { arquivar, candidatos } from './nucleo/arquivo.mjs';
 import { autocorrigirKit } from './nucleo/autocorrigir.mjs';
 import { comandoBuild, compilar } from './nucleo/build.mjs';
-import { barras, mesmo, temGit, temSvn } from './nucleo/caminhos.mjs';
-import { gravarConfig, INSTALADO, lerConfig, lerJson, lerPadrao, normalizar, PADRAO, PAPEIS } from './nucleo/config.mjs';
+import { barras, lerLista, mesmo, temGit, temSvn } from './nucleo/caminhos.mjs';
+import { gravarConfig, INSTALADO, lerConfig, lerJson, lerPadrao, normalizar, PADRAO, PAPEIS, PAPEIS_SEM_LLM } from './nucleo/config.mjs';
 import { acharMarkitdown, converter, limparConvertidos } from './nucleo/converter.mjs';
 import { custos } from './nucleo/custo.mjs';
 import { conferir, doKit } from './nucleo/despacho.mjs';
@@ -30,16 +31,21 @@ import { cheia, listarMelhorias, registrar, resolverMelhorias } from './nucleo/m
 import { ativarConhecimentoLocal, definirVault, gravarNota, listarNotas, pastas, semFrente, vault } from './nucleo/obsidian.mjs';
 import { iniciarServidorPainel } from './nucleo/painel.mjs';
 import { avisoRunner, criar, descartar, integrar, ver } from './nucleo/paralelo.mjs';
+import { procurarDireto } from './nucleo/procurar.mjs';
 import { publicar } from './nucleo/publicar.mjs';
 import { detectarIa, executarSessaoCli, lerPendencias, pausarRodar, registrarPendencia, removerPendencia, rodarFila, verificarIa } from './nucleo/rodar.mjs';
 import { iniciarSessaoInterativa } from './nucleo/sessao.mjs';
 import { acharTask, impeditivos, listarTasks, prontas, validar } from './nucleo/tarefas.mjs';
 import { rodarSuite } from './nucleo/testes.mjs';
+import { executarBuildDireto, executarVerificacaoDireta } from './nucleo/verificar.mjs';
 
 const [cmd = 'ajuda', ...resto] = process.argv.slice(2);
-const COM_VALOR = new Set(['--forcar', '--ia', '--modelo', '--esforco', '--modelos', '--limite', '--minutos', '--minutos-total', '--custo-max', '--fonte', '--projeto', '--auto-aplicar', '--task', '--pasta', '--ler', '--fallback', '--max-passos', '--porta', '--tentativas', '--rodadas', '--casos', '--opcoes', '--salvar', '--contexto', '--chave-env', '--config', '--platform']);
+const COM_VALOR = new Set(['--forcar', '--ia', '--modelo', '--esforco', '--modelos', '--limite', '--minutos', '--minutos-total', '--custo-max', '--fonte', '--projeto', '--auto-aplicar', '--task', '--pasta', '--ler', '--fallback', '--max-passos', '--porta', '--tentativas', '--rodadas', '--casos', '--opcoes', '--salvar', '--contexto', '--chave-env', '--config', '--platform', '--extra', '--max', '--dias', '--desde']);
 const OPCOES = {
-  compilar: ['--config', '--platform'],
+  analisar: ['--todos', '--projeto', '--dias', '--desde', '--json'],
+  compilar: ['--config', '--platform', '--task', '--pasta'],
+  verificar: ['--pasta', '--cobertura', '--extra'],
+  procurar: ['--pasta', '--ler', '--max'],
   formato: ['--corrigir'],
   preparar: [],
   'git-local': ['--simular'],
@@ -122,7 +128,7 @@ const COMANDOS = {
       dizer(`${t.id} ${t.titulo} · ${t.campos.TIPO || '?'} · risco ${t.campos.RISCO || '?'} · ${barras(path.relative(c.raiz, t.arquivo))}:${t.linha}${p.length ? `\n  INVÁLIDA: ${p.join('; ')}` : ''}`);
     }
     if (lote.length > 1) dizer('Sem arquivo em comum: podem rodar em paralelo.');
-    dizer(comandoBuild(c) ? 'Projeto com build: construtor em todo lote.' : 'Projeto sem build conhecido: pule o construtor.');
+    dizer(comandoBuild(c) ? 'Projeto com build: rode kit compilar em todo lote.' : 'Projeto sem build conhecido: pule o build.');
   },
 
   validar() {
@@ -194,7 +200,7 @@ const COMANDOS = {
     }
     if (alvo.length > 1 && !args.length) dizer('Sem arquivo em comum: podem rodar em paralelo.');
     const vcs = temGit(c.raiz) ? (temSvn(c.raiz) ? 'git local (sobre SVN)' : 'git') : 'sem git (sem worktree/commit/publicar)';
-    const buildTxt = comandoBuild(c) ? 'com build (construtor no fim do lote)' : 'sem build conhecido (pule o construtor)';
+    const buildTxt = comandoBuild(c) ? 'com build (kit compilar no fim do lote)' : 'sem build conhecido (pule o build)';
     const lintTxt = c.comandos.lint ? 'com lint' : 'sem lint';
     dizer(`Ambiente: ${vcs} · ${buildTxt} · ${lintTxt}`);
     if (ruins) process.exitCode = 1;
@@ -212,9 +218,49 @@ const COMANDOS = {
   },
 
   compilar() {
-    const r = compilar(lerConfig(process.cwd()), { sessao, config: valorDe('config'), platform: valorDe('platform') });
+    const c = lerConfig(process.cwd());
+    const taskId = valorDe('task') ? id(valorDe('task')) : '';
+    const pasta = valorDe('pasta');
+    if (taskId || pasta) {
+      const r = executarBuildDireto(c, { taskId, pasta, sessao, config: valorDe('config'), platform: valorDe('platform') });
+      dizer(r.texto);
+      if (r.status !== 'PASSOU') process.exitCode = 1;
+      return;
+    }
+    const r = compilar(c, { sessao, config: valorDe('config'), platform: valorDe('platform') });
     dizer(r.texto);
     if (r.status !== 'PASSOU') process.exitCode = 1;
+  },
+
+  verificar() {
+    const c = projeto();
+    const taskId = args[0] ? id(args[0]) : '';
+    const extra = valorDe('extra');
+    const r = executarVerificacaoDireta(c, {
+      taskId,
+      pasta: valorDe('pasta'),
+      cobertura: op('cobertura'),
+      extras: extra ? [extra] : [],
+      sessao,
+      cli: comandoCli(),
+    });
+    dizer(r.texto);
+    if (r.veredito !== 'APROVADO') process.exitCode = 1;
+  },
+
+  procurar() {
+    const c = lerConfig(process.cwd());
+    const consulta = args.join(' ').trim();
+    if (!consulta) throw new Error('uso: procurar "<o que localizar>" [--pasta <dir>] [--ler "<caminhos>"] [--max N]');
+    const max = valorDe('max') ? Number(valorDe('max')) : 8;
+    if (!Number.isInteger(max) || max < 1 || max > 30) throw new Error('--max precisa ser um inteiro entre 1 e 30');
+    const r = procurarDireto(c, {
+      consulta,
+      dir: valorDe('pasta'),
+      liberados: lerLista(valorDe('ler')),
+      max,
+    });
+    dizer(r.texto);
   },
 
   concluir: () => dizer(concluir(projeto(), id(args[0]), { forcar: valorDe('forcar') })),
@@ -249,6 +295,11 @@ const COMANDOS = {
 
   aprendizados() {
     const c = projeto();
+    if (args[0] === 'processar') {
+      const r = processarFila(c);
+      if (r.erro) throw new Error(r.erro);
+      return dizer(r.texto);
+    }
     const v = vault(c);
     if (v.erro) throw new Error(v.erro);
     if (args.length) {
@@ -385,6 +436,16 @@ const COMANDOS = {
     if (!lista.length) return dizer('Nenhuma falha ou sugestão sobre o kit.');
     dizer(lista.map((g) => `[${g.chave}] ${[g.voltou && `VOLTOU (corrigido em ${g.voltou.slice(0, 10)})`, g.normal && 'NORMAL (trava já avaliada)', g.tipo, `${g.vezes}x`, g.projetos.join(', '), g.agente, g.ia, g.quando.slice(0, 10), g.kit && `kit ${g.kit}`].filter(Boolean).join(' · ')}\n  ${g.texto}${g.alvo ? `\n  em: ${g.alvo}` : ''}`).join('\n'));
     if (cheia()) dizer('AVISO: caixa cheia, bloqueios novos não são guardados até você resolver itens');
+  },
+
+  // Análise consolidada de métricas do kit (sem LLM): custo, aprovação, atrito, bloqueios e tendência.
+  analisar() {
+    const dias = valorDe('dias') ? Number(valorDe('dias')) : 0;
+    if (valorDe('dias') && (!Number.isFinite(dias) || dias <= 0)) throw new Error('--dias precisa ser um número positivo');
+    const c = (op('todos') || valorDe('projeto')) ? null : lerConfig(process.cwd());
+    const proj = valorDe('projeto') || (c?.ativo ? path.basename(c.principal) : '');
+    const dados = analisarMetricas({ projeto: proj, dias, desde: valorDe('desde') });
+    dizer(op('json') ? JSON.stringify(dados, null, 2) : formatarAnalise(dados));
   },
 
   // Tempo, tokens, custo estimado e revisões reprovadas por task e por agente.
@@ -638,6 +699,9 @@ const COMANDOS = {
     const maquina = forcarMaquina || op('maquina') || op('global') || args[0] === 'global' || (!ia && !lerConfig(process.cwd()).ativo);
     const c = maquina ? lerPadrao() : projeto();
     if (ia) {
+      if (papel && PAPEIS_SEM_LLM.includes(papel) && (ia === 'local' || IAS[ia])) {
+        throw new Error(`"${papel}" não usa mais LLM: roda direto pelo CLI (${papel === 'construir' ? 'kit compilar' : 'kit verificar'})`);
+      }
       const ehProvedor = ia === 'local' && papel === 'provedor';
       if (!(ehProvedor ? (valor && extraValor) : ((ia === 'local' || (IAS[ia] && PAPEIS.includes(papel))) && papel && valor))) {
         throw new Error(`use: configurar [--maquina] <${Object.keys(IAS).join('|')}> <${PAPEIS.join('|')}> <modelo#esforço ou ->, ou configurar [--maquina] local <ativo|modelo|fallback|papel> <valor>, ou configurar [--maquina] local provedor <nome> <url|-> [--chave-env VAR] [--contexto N] [--sem-partes]`);
@@ -875,6 +939,7 @@ const COMANDOS = {
 };
 
 const AJUDA_CMD = {
+  analisar: 'uso: analisar [--todos] [--projeto <nome>] [--dias N] [--desde ISO] [--json]',
   andamento: 'uso: andamento',
   proximas: 'uso: proximas',
   preparar: 'uso: preparar [T-012 ...]',
@@ -884,14 +949,16 @@ const AJUDA_CMD = {
   trocar: 'uso: trocar <arquivo>',
   formato: 'uso: formato <arquivo...> [--corrigir]',
   testar: 'uso: testar',
-  compilar: 'uso: compilar [--config Release] [--platform Win32]',
+  compilar: 'uso: compilar [--task T-012] [--pasta <dir>] [--config Release] [--platform Win32]',
+  verificar: 'uso: verificar [T-012] [--pasta <dir>] [--cobertura] [--extra "<comando>"]',
+  procurar: 'uso: procurar "<o que localizar>" [--pasta <dir>] [--ler "<caminhos>"] [--max N]',
   concluir: 'uso: concluir T-012 [--forcar "<motivo>"]',
   desfazer: 'uso: desfazer T-012 [--sem-git] [--simular]',
   limpar: 'uso: limpar [--simular] [--worktrees] [--temp] [--logs] [--tudo]',
   rodadas: 'uso: rodadas T-012 --zerar',
   worktree: 'uso: worktree criar|ver|integrar|descartar T-012 [--sim] [--forcar "<motivo>"]',
   publicar: 'uso: publicar ["<título do PR>"]',
-  aprendizados: 'uso: aprendizados [aprovar 1,3] [descartar 2]',
+  aprendizados: 'uso: aprendizados [processar | aprovar 1,3 [descartar 2]]',
   conhecimento: 'uso: conhecimento listar|buscar|ler|converter|salvar|limpar|migrar|vault|local [...]',
   arquivar: 'uso: arquivar [nome ...]',
   pendencias: 'uso: pendencias [registrar T-012 "<motivo>" ["<rec>"] | resolver T-012|todas | limpar]',

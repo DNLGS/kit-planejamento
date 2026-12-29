@@ -37,7 +37,7 @@ function leituraGrande(caminho, faixa) {
   if (kb * 1024 <= GRANDE) return null;
   // Só o início informado: vale o que falta até o fim do arquivo, não o tamanho dele inteiro.
   if (faixa?.ini > 1 && !faixa.qtd && bytesDesde(caminho, faixa.ini) <= GRANDE) return null;
-  return `${path.basename(caminho)}: ${kb} KB. Não leia inteiro aqui. Entender ou extrair → agente leitor, com "LER: ${caminho}" e o que procurar. Editar → ache com busca e leia só a faixa (até 1500 linhas)`;
+  return `${path.basename(caminho)}: ${kb} KB. Não leia inteiro aqui. Entender ou extrair → agente leitor, com "LER: ${caminho}" e o que procurar (para busca objetiva em arquivos menores, use kit procurar). Editar → ache com busca e leia só a faixa (até 1500 linhas)`;
 }
 
 function alvoDo(comando) {
@@ -166,7 +166,7 @@ export function precisaTestar(cfg, sessao) {
   return edicoesDe(e, sessao).flatMap(Object.entries).some(([f, q]) => (vermelhaDeOutra || q >= (e.testes?.inicio || 0)) && noCheckout(cfg.raiz, f));
 }
 
-// Esta sessão editou código e ninguém compilou depois? Devolve o pedido para chamar o construtor.
+// Esta sessão editou código e ninguém compilou depois? Devolve o pedido para rodar o build direto.
 // Cobra uma vez por leva de edição: build que não dá para consertar não pode prender a sessão.
 export function pedirBuild(cfg, sessao, cli) {
   if (!cfg.ativo || !cfg.compilarAoEncerrar || !comandoBuild(cfg)) return null;
@@ -175,7 +175,7 @@ export function pedirBuild(cfg, sessao, cli) {
   const compilado = e.build && mesmo(e.build.raiz, cfg.raiz) ? e.build.inicio : 0;
   if (!editouDesde(cfg.raiz, edicoesDe(e, sessao, e.semBuild), Math.max(compilado, (e.cobrouBuild[quem] || 0) + 1))) return null;
   atualizar(cfg.principal, (x) => { x.cobrouBuild[quem] = Date.now(); });
-  return `Código editado e ainda não compilado. Chame agora o agente construtor, sem perguntar ao usuário (agente indisponível → rode ${cli} compilar). Reprovou por causa do que esta sessão mudou → corrija e chame de novo. Falha só em arquivo de outra sessão ou de ambiente → não mexa: diga em 1 linha e encerre.`;
+  return `Código editado e ainda não compilado. Rode agora \`${cli} compilar\`, sem perguntar ao usuário (não chame subagente construtor: o comando compila e grava a prova direto). Reprovou por causa do que esta sessão mudou → corrija e rode \`${cli} compilar\` de novo. Falha só em arquivo de outra sessão ou de ambiente → não mexa: diga em 1 linha e encerre.`;
 }
 
 export const motivoFalha = (texto) => `A suíte falhou depois das últimas edições. Falha ligada ao que esta sessão mudou → corrija a causa, sem alterar o teste para passar. Falha só em arquivo de outra sessão ou de ambiente → não mexa: diga em 1 linha e encerre.\n\n${texto.slice(0, 4000)}`;

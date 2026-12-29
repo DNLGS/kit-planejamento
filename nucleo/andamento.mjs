@@ -32,7 +32,7 @@ export function resumo(cfg, { curto = false } = {}) {
   if (vivos.length) l.push(`Em andamento: ${vivos.map((a) => `${a.agente}${a.task ? ` ${a.task}` : ''} (${a.ia})`).join(' · ')}`);
   const fila = lerFila(cfg.principal).length;
   const pend = lerPendentes(cfg).length;
-  if (fila >= cfg.limites.fila) l.push(`Fila de aprendizados: ${fila}. Acione o escriba`);
+  if (fila >= cfg.limites.fila) l.push(`Fila de aprendizados: ${fila}. Rode kit aprendizados processar`);
   else if (fila && !curto) l.push(`Fila de aprendizados: ${fila}`);
   if (pend) l.push(`Aprendizados esperando aprovação: ${pend} (kit aprendizados)`);
   const v = vault(cfg);
@@ -75,7 +75,14 @@ export function faltasDe(cfg, t) {
   const e = lerEstado(cfg.principal);
   const faltas = faltaVerde(cfg);
   const ruim = Object.entries(e.vereditos[t.id] || {}).find(([, v]) => v.veredito === 'REPROVADO');
-  if (ruim) faltas.push(`${ruim[0]} reprovou (resolva e delegue a ele de novo com "TASK: ${t.id}")`);
+  if (ruim) {
+    const como = ruim[0] === 'verificador'
+      ? `rode kit verificar ${t.id}`
+      : ruim[0] === 'construtor'
+        ? `rode kit compilar --task ${t.id}`
+        : `delegue a ele de novo com "TASK: ${t.id}"`;
+    faltas.push(`${ruim[0]} reprovou (resolva e ${como})`);
+  }
   if (!e.vereditos[t.id]?.revisor && !direta(t)) faltas.push('sem revisão');
   return faltas;
 }

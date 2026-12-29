@@ -5,8 +5,13 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { barras, ehDependencia, ehTeste, lerLista, lerTexto, relativo } from './caminhos.mjs';
 import { acharTs } from './checar.mjs';
+import { atualizar } from './estado.mjs';
 import { mapa } from './mapa.mjs';
 import { ehSegredo } from './seguranca.mjs';
+
+const JANELA_BUSCA_MS = 15 * 60e3;
+const GRANDE_LEITOR_BYTES = 30 * 1024;
+const PEDIDO_SEMANTICO = /\b(resum\w*|expliq\w*|como funciona\w*|fluxo\w*|arquitetura|vis[aã]o geral|mapa por m[oó]dulo|entend\w*|compar\w*|diferen[cç]a|impacto|por que|porque|analis\w*|depend[eê]ncia entre|regras? de)\b/i;
 
 const BINARIO = /\.(png|jpe?g|gif|webp|ico|bmp|pdf|zip|gz|7z|rar|exe|dll|so|dylib|res|dcu|o|ppu|woff2?|ttf|otf|eot|mp[34]|mov|avi|docx?|xlsx?|pptx?|db|sqlite|map|snap)$/i;
 const SEM_VALOR = /(^|\/)(package-lock\.json|yarn\.lock|pnpm-lock\.yaml|composer\.lock|cargo\.lock|poetry\.lock)$|\.min\.(js|css)$|(^|\/)(\.git|\.kit|\.worktrees|dist|build|\.next|coverage)\//i;
@@ -374,4 +379,189 @@ export async function procurar({ dir, pedido, perguntar, contexto = 8192, podeLe
     blocos.push(`${perguntas.length > 1 ? `## ${pergunta}\n` : ''}${linhas.join('\n')}`);
   }
   return `${blocos.join('\n\n')}\n\nCONFERIDO PELO KIT: arquivo, linha e trecho existem. A conclusão é do modelo; "NÃO ACHEI" quer dizer que não estava no que foi olhado, não que não existe.${arquivos.length > MAX_ARQUIVOS ? ` Projeto grande: só entraram ${MAX_ARQUIVOS} de ${arquivos.length} arquivos; cite a pasta em LER.` : ''}`;
+}
+
+export const consultaSemantica = (texto) => PEDIDO_SEMANTICO.test(String(texto || ''));
+
+function temArquivoGrandeOuFora(dir, liberados, arquivos) {
+  for (const l of liberados || []) {
+    if (!l?.caminho || /[*?]/.test(l.caminho)) continue;
+    const abs = path.resolve(dir, l.caminho);
+    let st;
+    try { st = fs.statSync(abs); } catch { continue; }
+    if (!st.isFile()) continue;
+    if (st.size > GRANDE_LEITOR_BYTES) return true;
+    const rel = relativo(dir, abs);
+    if (rel === null || !arquivos.includes(barras(rel))) return true;
+  }
+  return false;
+}
+
+const limparConsulta = (pedido) => String(pedido || '')
+  .split(/\r?\n/)
+  .filter((l) => !/^[\s>*_-]*(TASK|PASTA|LER|NIVEL)[*_]*:/i.test(l))
+  .join('\n')
+  .trim();
+
+function trechoCurto(item, pergunta) {
+  const linhas = item.corpo.split('\n');
+  const busca = new Set(termos(pergunta).flatMap(raizes));
+  const melhor = linhas
+    .map((l, i) => ({ i, n: termos(l).flatMap(raizes).filter((r) => busca.has(r)).length }))
+    .sort((a, b) => b.n - a.n || a.i - b.i)[0];
+  const ini = melhor && melhor.n > 0 ? Math.max(0, melhor.i - 1) : 0;
+  return linhas.slice(ini, ini + 4).map((l, k) => `  ${item.linha + ini + k}: ${l.slice(0, 180)}`).join('\n');
+}
+
+// Busca determinística (sem LLM): índice AST/mapa + busca exata + BM25. Registra recibo no estado para o gate do leitor.
+export function procurarDireto(cfg, { consulta, dir = '', liberados = [], max = 8, podeLer = () => true, registrarNoEstado = true } = {}) {
+  const raiz = dir ? path.resolve(cfg?.raiz || process.cwd(), dir) : (cfg?.raiz || process.cwd());
+  const textoLimpo = limparConsulta(consulta);
+  if (!textoLimpo) throw new Error('informe o que procurar (ex.: kit procurar "validarCfop")');
+  const arquivos = listarArquivos(raiz).filter(podeLer);
+  const textoLugares = `${consulta}\n${(liberados || []).map((l) => l.caminho).join(' ')}`;
+  const pedidos = lugaresPedidos(raiz, textoLugares, arquivos);
+  const fora = temArquivoGrandeOuFora(raiz, liberados, arquivos) || foraDoIndice(raiz, consulta, arquivos);
+  const semantica = consultaSemantica(textoLimpo);
+  const perguntas = separarPerguntas(textoLimpo);
+  const porArquivo = new Map();
+  const indiceDe = (lista) => {
+    const faltam = lista.slice(0, MAX_ARQUIVOS).filter((f) => !porArquivo.has(f));
+    if (faltam.length) {
+      for (const f of faltam) porArquivo.set(f, []);
+      for (const item of indexar(raiz, faltam)) porArquivo.get(item.rel)?.push(item);
+    }
+    return lista.slice(0, MAX_ARQUIVOS).flatMap((f) => porArquivo.get(f) || []);
+  };
+
+  const blocos = [];
+  const topArquivos = new Set();
+  const todosNomes = new Set();
+  let totalExatos = 0;
+  let melhorNota = 0;
+  let totalAchados = 0;
+  const listaBase = pedidos.length ? pedidos : arquivos;
+  const itensBase = indiceDe(listaBase);
+
+  for (const pergunta of perguntas) {
+    const linhas = [];
+    const nomes = nomesCitados(pergunta);
+    const exatos = new Map();
+    for (const nome of nomes) {
+      todosNomes.add(nome);
+      const o = ocorrencias(raiz, arquivos, nome);
+      if (o.length) {
+        totalExatos += o.length;
+        for (const hit of o) {
+          const idx = hit.lastIndexOf(':');
+          const rel = hit.slice(0, idx);
+          const n = Number(hit.slice(idx + 1));
+          topArquivos.add(rel);
+          if (!exatos.has(rel)) exatos.set(rel, []);
+          exatos.get(rel).push(n);
+        }
+      }
+      linhas.push(o.length
+        ? `BUSCA EXATA: ${nome} → ${o.length} linha(s): ${o.slice(0, MAX_OCORRENCIAS).join(', ')}${o.length > MAX_OCORRENCIAS ? ', …' : ''}`
+        : `BUSCA EXATA: ${nome} → não aparece em nenhum dos ${arquivos.length} arquivos do projeto`);
+    }
+    let ordem = ordenar(itensBase, pergunta, { exatos: exatos.size ? exatos : null }).filter((o) => o.nota > 0);
+    if (!ordem.length && pedidos.length && !(nomes.length && !totalExatos)) {
+      ordem = ordenar(indiceDe(arquivos), pergunta, { exatos: exatos.size ? exatos : null }).filter((o) => o.nota > 0);
+    }
+    const escolhidos = ordem.slice(0, max);
+    if (escolhidos[0]?.nota > melhorNota) melhorNota = escolhidos[0].nota;
+    totalAchados += escolhidos.length;
+    for (const { item } of escolhidos) {
+      topArquivos.add(item.rel);
+      linhas.push(`ONDE: ${item.rel}:${item.linha}-${item.fim} — ${item.nome}${item.nota ? ` (${item.nota})` : ''}\n${trechoCurto(item, pergunta)}`);
+    }
+    if (!escolhidos.length && !totalExatos) linhas.push(`NÃO ACHEI: ${pergunta}`);
+    blocos.push(`${perguntas.length > 1 ? `## ${pergunta}\n` : ''}${linhas.join('\n')}`);
+  }
+
+  let precisaLlm = false;
+  let motivoLlm = '';
+  if (fora) {
+    precisaLlm = true;
+    motivoLlm = 'arquivo grande (>30 KB) ou fora do índice';
+  } else if (semantica) {
+    precisaLlm = true;
+    motivoLlm = 'consulta pede resumo, explicação ou análise de fluxo';
+  } else if (!totalAchados && !totalExatos) {
+    // Se citou símbolos literais e nenhum existe no projeto inteiro, o fato já está provado sem LLM.
+    if (todosNomes.size && termos(textoLimpo).length <= todosNomes.size * 2) {
+      precisaLlm = false;
+    } else {
+      precisaLlm = true;
+      motivoLlm = 'busca direta não encontrou trecho claro';
+    }
+  } else if (!totalExatos && topArquivos.size > 6 && melhorNota < 3.5) {
+    precisaLlm = true;
+    motivoLlm = 'resultados dispersos em muitos arquivos';
+  }
+
+  const modoLinha = precisaLlm
+    ? `MODO: ESCALAR PARA LEITOR LLM (${motivoLlm}) — se os trechos acima não bastarem, delegue ao agente leitor (já liberado pelo kit)`
+    : 'MODO: RESOLVIDO SEM LLM (busca estrutural/exata suficiente; não precisa chamar o agente leitor)';
+  const corpo = blocos.join('\n\n');
+  const texto = `${corpo}\n\n${modoLinha}`;
+
+  if (registrarNoEstado && cfg?.ativo) {
+    const agora = Date.now();
+    const registro = {
+      consulta: textoLimpo.slice(0, 240),
+      termos: [...new Set(termos(textoLimpo))].slice(0, 20),
+      nomes: [...todosNomes],
+      quando: agora,
+      precisaLlm,
+      motivoLlm,
+      arquivos: [...topArquivos].slice(0, 10),
+      resumo: corpo.slice(0, 1800),
+    };
+    atualizar(cfg.principal, (e) => {
+      const recentes = (e.buscas || []).filter((b) => agora - b.quando < JANELA_BUSCA_MS);
+      e.buscas = [...recentes.slice(-19), registro];
+    });
+  }
+
+  return {
+    precisaLlm,
+    motivoLlm,
+    arquivos: [...topArquivos],
+    totalExatos,
+    totalAchados,
+    texto,
+    resumo: corpo,
+  };
+}
+
+// Gate gerenciado em código para o agente leitor: exige `kit procurar` antes em buscas objetivas; libera direto se for semântica, arquivo grande/fora do índice ou se `kit procurar` já rodou.
+export function decidirGateLeitor({ cfg, prompt, liberados = [], worktree = null, cli = 'kit', estado = null }) {
+  const raiz = worktree || cfg.raiz;
+  const consulta = limparConsulta(prompt);
+  const arquivos = listarArquivos(raiz);
+  if (temArquivoGrandeOuFora(raiz, liberados, arquivos) || foraDoIndice(raiz, prompt, arquivos)) {
+    return { permitir: true, motivo: 'arquivo grande ou fora do índice' };
+  }
+  const agora = Date.now();
+  const recentes = (estado?.buscas || []).filter((b) => agora - b.quando < JANELA_BUSCA_MS);
+  const tPedido = new Set(termos(consulta));
+  const nPedido = new Set(nomesCitados(consulta));
+  const previa = [...recentes].reverse().find((b) => {
+    if ((b.nomes || []).some((n) => nPedido.has(n))) return true;
+    if (tPedido.size && (b.termos || []).some((t) => tPedido.has(t))) return true;
+    return !tPedido.size && agora - b.quando < 5 * 60e3;
+  });
+  if (previa) {
+    return { permitir: true, motivo: 'busca direta já realizada', buscaPrevia: previa };
+  }
+  if (consultaSemantica(consulta)) {
+    return { permitir: true, motivo: 'consulta semântica (resumo/explicação/fluxo)', rodarPrevia: true };
+  }
+  const curta = consulta.replace(/\s+/g, ' ').replace(/"/g, "'").slice(0, 120) || 'termo';
+  return {
+    permitir: false,
+    motivo: `leitor LLM bloqueado para busca objetiva: rode primeiro \`${cli} procurar "${curta}"\` (determinístico, sem LLM). Se não bastar ou exigir análise semântica, o kit libera o leitor LLM na chamada seguinte`,
+  };
 }

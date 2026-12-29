@@ -79,9 +79,9 @@ export const editouDesde = (raiz, mapas, desde) => mapas.flatMap(Object.entries)
 // O que falta para o build valer como prova do código atual. Vazio = verde.
 export function faltaBuild(cfg, e) {
   if (!comandoBuild(cfg)) return '';
-  if (e.build?.status !== 'PASSOU') return `build não está verde (${e.build?.status || 'não rodou'}): chame o construtor`;
-  if (!mesmo(e.build.raiz, cfg.raiz)) return `build verde foi em ${e.build.raiz}: chame o construtor aqui, já com tudo integrado`;
-  return editouDesde(cfg.raiz, Object.values(e.semBuild), e.build.inicio) ? 'houve edição depois do último build: chame o construtor' : '';
+  if (e.build?.status !== 'PASSOU') return `build não está verde (${e.build?.status || 'não rodou'}): rode kit compilar`;
+  if (!mesmo(e.build.raiz, cfg.raiz)) return `build verde foi em ${e.build.raiz}: rode kit compilar aqui, já com tudo integrado`;
+  return editouDesde(cfg.raiz, Object.values(e.semBuild), e.build.inicio) ? 'houve edição depois do último build: rode kit compilar' : '';
 }
 
 // Quando o build gera o artefato fora da pasta temporária (ex.: dotnet/MSBuild ou FPC/Lazarus), extrai o caminho da saída.

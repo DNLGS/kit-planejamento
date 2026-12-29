@@ -37,7 +37,11 @@ const FALTA = 'Não contorne. Devolva ao orquestrador: FALTA: <arquivo> — <mot
 // No agente local o kit já devolve só o fim da saída, e o corte trocaria o código de saída do comando pelo do "tail".
 const SAIDA_LONGA = 'Saída longa: só "2>&1 | tail -60" no fim (PowerShell: "| Select-Object -Last 60"), sem grep.';
 export const dicaSaidaLonga = (ia) => (ia === 'ollama' ? 'Rode o comando puro, sem "| tail" nem "| Select-Object": a saída longa já vem cortada, com o fim.' : SAIDA_LONGA);
-export const semCorteDeSaida = (comando) => String(comando || '').trim().replace(/\s*(2>&1)?\s*(\|\s*((tail|head)\s+(-n\s*)?-?|Select-Object\s+-(First|Last)\s+)\d+)?\s*$/i, '');
+// Sufixo inofensivo de PowerShell/shell que só imprime o código de saída ($LASTEXITCODE / $?), sem encadear outro comando.
+const SUFIXO_EXIT = /\s*;\s*(?:Write-Output|Write-Host|echo)\s+(?:"[^"$`;&|<>()]*(?:\$LASTEXITCODE|\$\?)[^"$`;&|<>()]*"|'[^'`;&|<>()]*'|\$LASTEXITCODE|\$\?)\s*$/i;
+export const semCorteDeSaida = (comando) => String(comando || '').trim()
+  .replace(SUFIXO_EXIT, '')
+  .replace(/\s*(2>&1)?\s*(\|\s*((tail|head)\s+(-n\s*)?-?|Select-Object\s+-(First|Last)\s+)\d+)?\s*$/i, '');
 
 function permitidos(ctx) {
   const propria = [];

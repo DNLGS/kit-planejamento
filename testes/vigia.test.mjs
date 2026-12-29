@@ -28,9 +28,12 @@ function usar(t, { config, arquivos, ...resto } = {}) {
   let n = 0;
   p.agente = (agente, pedido = 'TASK: T-012') => {
     const id = `${agente}-${n++}`;
-    const r = preparar({ cfg: p.cfg, agente, prompt: pedido, ia: 'claude', cli: CLI });
+    // construtor/verificador são bloqueados como subagente LLM na nuvem; para testar o vigia defensivo, vincula via ollama e marca ia='claude'.
+    const semLlm = ['verificador', 'construtor'].includes(agente);
+    const r = preparar({ cfg: p.cfg, agente, prompt: pedido, ia: semLlm ? 'ollama' : 'claude', cli: CLI });
     assert.ok(r.prompt, r.negar);
     vincular(p.cfg, id, agente, r.prompt);
+    if (semLlm) atualizar(p.raiz, (e) => { if (e.agentes[id]) e.agentes[id].ia = 'claude'; });
     const age = (acao, extra) => conferir({ cfg: p.cfg, ia: 'claude', agenteId: id, agente, acao, dir: p.raiz, cli: CLI, ...extra });
     return {
       id, age,
@@ -131,7 +134,7 @@ test('vigia: FEITO sem gravar é cobrado; ARQ: nenhum, FALTA e quem gravou não 
   const g = p.agente('programador');
   assert.equal(g.grava('src/cfop.mjs'), null);
   assert.equal(g.fim('FEITO: validarCfop\nARQ: src/cfop.mjs\nFALTA: nenhuma').cobrar, null);
-  assert.equal(p.agente('leitor', 'ache x').fim('FEITO: x').cobrar, null);
+  assert.equal(p.agente('leitor', 'Resuma como funciona x').fim('FEITO: x').cobrar, null);
 });
 
 test('vigia: resultado de teste relatado sem rodar comando é cobrado', (t) => {

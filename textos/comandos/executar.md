@@ -28,13 +28,13 @@ Task de exclusão, instalação de lib ou comando fora do kit: você faz. Só pe
 
 ## POR LOTE
 5. PRONTO pede formatador do projeto inteiro (`npm run format`) → antes de tudo, rode você o formatador só nos arquivos de ARQ; agente não roda.
-   Build, suíte completa, lint e cobertura só aqui, 1 vez por lote. **Não repita** teste da task nem build manualmente se o agente acabou de rodar com sucesso depois da última edição. Tudo integrado, neste checkout: primeiro o construtor (sem PASTA; 1 task no lote → com `TASK:`), salvo se `preparar` disse que o projeto não tem build. Reprovou → passo 2. Depois: 1 task e projeto sem lint → `{{KIT}} testar` você mesmo. Senão → verificador, sem PASTA; 1 task no lote → com `TASK:`. Quer cobertura → peça no pedido. Serviço: suba e faça 1 chamada real.
+   Build, suíte completa, lint e cobertura só aqui, 1 vez por lote, direto pelo CLI (sem LLM). **Não repita** teste da task nem build manualmente se já rodou verde depois da última edição. Tudo integrado, neste checkout: primeiro `{{KIT}} compilar` (com `--task T-xxx` se houver 1 task no lote), salvo se `preparar` disse que o projeto não tem build. Reprovou → passo 2. Depois: `{{KIT}} verificar [T-xxx]` (com `--cobertura` se precisar de cobertura); ele roda suíte, lint, cobertura e comandos de `PRONTO` e grava o veredito. Se devolver `FORMATAR:`, rode o formatador nos arquivos indicados. Serviço: suba e faça 1 chamada real.
 6. `{{KIT}} concluir T-012`. Recusou → resolva o motivo. `--forcar` só se o motivo for falso positivo; diga qual no FIM.
 7. `{{KIT}} proximas` → se houver próximo lote no ALVO, faça o commit deste lote (passo 10, salvo `sem commits`) e siga para o próximo lote. PR só no fim, um para todo o ALVO.
 
 ## FECHAR E COMMITAR (assim que o ALVO ficar pronto)
 8. APRENDIZADOS
-   - Fila com item → escriba.
+   - Fila com item → `{{KIT}} aprendizados processar`. Se devolver `ESCALAR PARA ESCRIBA LLM`, acione o `escriba`; se devolver `RESOLVIDO SEM LLM`, siga direto.
    - `{{KIT}} aprendizados` → você decide: aprove o que tem causa confirmada e serve a outra tarefa, descarte o resto. Tudo num comando só, porque a numeração muda depois: `{{KIT}} aprendizados aprovar 1,3 descartar 2`. Liste o que fez no FIM.
    - Aprovado vira nota no Obsidian: `GERAL: sim` vale para todos os projetos; o resto, só para este. Sem vault → a fila fica guardada; avise no FIM.
 9. ARQUIVAR: plano 100% concluído → `{{KIT}} arquivar <nome>`. Pendência → não arquive, diga qual.

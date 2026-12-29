@@ -308,7 +308,8 @@ test('custo: soma tempo por task, ignora fim repetido e ambiente, e cobra a repr
   const p = usar(t);
   const roda = (agente, ...respostas) => {
     const id = `c-${agente}-${Math.random()}`;
-    vincular(p.cfg, id, agente, pedir(p, agente, 'TASK: T-012').prompt);
+    const ia = agente === 'verificador' ? 'ollama' : 'claude';
+    vincular(p.cfg, id, agente, preparar({ cfg: p.cfg, agente, prompt: 'TASK: T-012', ia, cli: 'kit' }).prompt);
     for (const r of respostas) encerrar(p.cfg, id, r);
   };
   roda('testador', 'FEITO: x');
@@ -417,13 +418,14 @@ test('obsidian: acha o vault único do aplicativo; com vários ou nenhum, não a
 test('escriba: o kit grava no Obsidian o que ele devolve, uma vez só', (t) => {
   const p = usar(t);
   p.nota('Kit/Geral/NCM.md', '## NCM vazio na emissão\nPreencher NCM antes de emitir o CT-e, senão rejeita.\n');
-  enfileirar(p.raiz, [{ tipo: 'bug', texto: 'NCM vazio na emissão rejeita' }, { tipo: 'bug', texto: 'CFOP sem UF quebra' }], { task: 'T-012' });
+  enfileirar(p.raiz, [{ tipo: 'bug', texto: 'NCM vazio na emissão rejeita' }, { tipo: 'bug', texto: 'CFOP sem UF quebra ao emitir CT-e com NCM divergente' }], { task: 'T-012' });
   const r = pedir(p, 'escriba', 'organize');
+  assert.doesNotMatch(r.prompt, /NCM vazio na emissão rejeita/);
   assert.match(r.prompt, /JÁ NO OBSIDIAN[\s\S]*Preencher NCM/);
   vincular(p.cfg, 'e1', 'escriba', r.prompt);
-  encerrar(p.cfg, 'e1', 'PENDENTES: 1\nVEREDITO: OK'); // disse que tem, mas não mandou: a fila fica
-  assert.equal(lerFila(p.raiz).length, 2);
-  const resposta = 'PENDENTES: 1\nDESCARTADOS: 1\nVEREDITO: OK\n\n## CFOP sem UF quebra\n**TIPO:** bug\n- CAUSA: UF vazia\nSOLUÇÃO: validar UF\n  antes de emitir\nGERAL: nao\n\nResumo final do agente.';
+  encerrar(p.cfg, 'e1', 'PENDENTES: 1\nVEREDITO: OK'); // disse que tem, mas não mandou: a fila fica (só o item que sobrou após triagem)
+  assert.equal(lerFila(p.raiz).length, 1);
+  const resposta = 'PENDENTES: 1\nDESCARTADOS: 0\nVEREDITO: OK\n\n## CFOP sem UF quebra\n**TIPO:** bug\n- CAUSA: UF vazia\nSOLUÇÃO: validar UF\n  antes de emitir\nGERAL: nao\n\nResumo final do agente.';
   encerrar(p.cfg, 'e1', resposta);
   assert.deepEqual(lerPendentes(p.cfg), ['## CFOP sem UF quebra\nTIPO: bug\nCAUSA: UF vazia\nSOLUCAO: validar UF antes de emitir\nGERAL: nao']);
   assert.equal(lerFila(p.raiz).length, 0);
@@ -528,7 +530,7 @@ test('despacho: sem marca, só vincula quando não há dúvida', (t) => {
   pedir(p, 'revisor', 'TASK: T-012');
   pedir(p, 'revisor', 'TASK: T-012');
   assert.equal(vincular(p.cfg, 'x', 'revisor', ''), null);
-  pedir(p, 'leitor', 'ache emitir');
+  pedir(p, 'leitor', 'Resuma como funciona emitir');
   assert.equal(vincular(p.cfg, 'y', 'leitor', '').agente, 'leitor');
 });
 
@@ -802,7 +804,8 @@ test('veredito: aceita variações de escrita, recusa pedido sem TASK e avisa qu
   const julgar = (resposta, agente = 'revisor', pedido = 'TASK: T-012') => {
     atualizar(p.raiz, (e) => { e.vereditos = {}; e.rodadas = {}; });
     const id = `v${n++}`;
-    vincular(p.cfg, id, agente, pedir(p, agente, pedido).prompt);
+    const ia = agente === 'verificador' ? 'ollama' : 'claude';
+    vincular(p.cfg, id, agente, preparar({ cfg: p.cfg, agente, prompt: pedido, ia, cli: 'kit' }).prompt);
     const r = encerrar(p.cfg, id, resposta);
     const e = lerEstado(p.raiz);
     return [e.vereditos['T-012']?.[agente]?.veredito, e.rodadas['T-012'] || 0, r.semVeredito];
@@ -850,7 +853,8 @@ test('testes: sem JUnit o relatório traz o resumo do runner; verificador recebe
   const r = rodarSuite(p.cfg);
   assert.equal(r.status, 'PASSOU');
   assert.match(r.texto, /459 passed/);
-  assert.match(pedir(p, 'verificador', 'TASK: T-012').prompt, /COBERTURA MÍNIMA: 70%/);
+  assert.match(pedir(p, 'verificador', 'TASK: T-012').negar, /kit verificar T-012/);
+  assert.match(montar({ cfg: p.cfg, ia: 'claude', agente: 'verificador', task: acharTask(p.cfg, 'T-012'), cli: 'kit' }), /COBERTURA MÍNIMA: 70%/);
 });
 
 test('suíte ao encerrar: só segura a sessão que editou', (t) => {
@@ -959,7 +963,7 @@ test('build ao encerrar: chama o construtor uma vez por leva de edição, só na
   editar('tests/a.test.mjs', 'A');
   assert.equal(pede('A'), false); // teste não entra no build
   editar('src/cte.mjs', 'A');
-  assert.match(pedirBuild(p.cfg, 'A', 'kit'), /agente construtor.*kit compilar/);
+  assert.match(pedirBuild(p.cfg, 'A', 'kit'), /kit compilar/);
   assert.deepEqual([pede('A'), pede('B')], [false, false]);
   envelhecer();
   editar('src/cte.mjs', 'A');
@@ -1545,7 +1549,8 @@ test('escopo: comandosExtras alcança revisor, busca somente-leitura segura pass
   assert.match(pacRev, /busca: git grep -n.*listar arquivos: git ls-files/);
   const pacPlan = preparar({ cfg: p.cfg, agente: 'planejador', prompt: 'Planeje X', ia: 'antigravity', cli: 'kit' }).prompt;
   assert.match(pacPlan, /Busca: docs\/ inteira \(exceto docs\/arquivo\/, que é arquivo morto\)/);
-  const pacConst = preparar({ cfg: p.cfg, agente: 'construtor', prompt: 'Compile', ia: 'antigravity', cli: 'kit' }).prompt;
+  assert.match(preparar({ cfg: p.cfg, agente: 'construtor', prompt: 'Compile', ia: 'antigravity', cli: 'kit' }).negar, /kit compilar/);
+  const pacConst = montar({ cfg: p.cfg, ia: 'antigravity', agente: 'construtor', cli: 'kit' });
   assert.match(pacConst, /LEITURA: até 500 linhas por vez.*build\.log.*StartLine e EndLine/);
   assert.match(pacConst, /LOG DO BUILD: .*build\.log/);
 });
@@ -1693,10 +1698,11 @@ test('escopo e despacho: Set-Location no PowerShell, configs de lint somente lei
   }
   assert.match(d('programador', 'ler', '.env'), /segredo/);
 
-  // 3) verificador citando uma única task aberta sem TASK: é recusado; lote com 2 tasks ou sem task passa; com TASK: recebe PRONTO.
-  assert.match(pedir(p, 'verificador', 'Verifique a T-012 e rode node scripts/repetir.mjs').negar, /TASK: T-012/);
-  assert.ok(pedir(p, 'verificador', 'Verifique o lote T-012 e T-013').prompt);
-  assert.ok(pedir(p, 'verificador', 'Rode suíte e lint').prompt);
+  // 3) verificador na nuvem é bloqueado (roda via kit verificar); no local, citando uma única task aberta sem TASK: é recusado.
+  assert.match(pedir(p, 'verificador', 'Verifique a T-012 e rode node scripts/repetir.mjs').negar, /kit verificar/);
+  assert.match(preparar({ cfg: p.cfg, agente: 'verificador', prompt: 'Verifique a T-012 e rode node scripts/repetir.mjs', ia: 'ollama', cli: 'kit' }).negar, /TASK: T-012/);
+  assert.ok(preparar({ cfg: p.cfg, agente: 'verificador', prompt: 'Verifique o lote T-012 e T-013', ia: 'ollama', cli: 'kit' }).prompt);
+  assert.ok(preparar({ cfg: p.cfg, agente: 'verificador', prompt: 'Rode suíte e lint', ia: 'ollama', cli: 'kit' }).prompt);
   assert.equal(d('verificador', 'shell', null, { comando: 'node scripts/repetir.mjs', cli: 'kit' }), null);
 
   // 4) Dica de comandosExtras para revisor/verificador indica a chave do perfil (não lista simples).

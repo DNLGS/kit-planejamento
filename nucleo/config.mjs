@@ -7,7 +7,8 @@ import path from 'node:path';
 export const CASA = () => process.env.KIT_CASA || os.homedir();
 export const INSTALADO = () => path.join(CASA(), '.kit-agentes');
 
-export const PAPEIS = ['orquestrar', 'planejar', 'ler', 'testar', 'programar', 'programar.forte', 'revisar', 'verificar', 'construir', 'anotar'];
+export const PAPEIS_SEM_LLM = ['verificar', 'construir'];
+export const PAPEIS = ['orquestrar', 'planejar', 'ler', 'testar', 'programar', 'programar.forte', 'revisar', 'anotar'];
 
 export const PADRAO = {
   docsDir: 'docs',
@@ -33,7 +34,7 @@ export const PADRAO = {
     // Medido em 5 tasks de programação, 2 voltas, placa de 8 GB: qwen3.5:9b 7 de 10 e ornith-1.5:9b 6 de 10, cada um acertando tasks que o outro errou.
     modelo: 'qwen3.5:9b',
     fallback: 'ornith-1.5:9b',
-    papeis: ['ler', 'verificar', 'construir', 'anotar', 'testar', 'programar'],
+    papeis: ['ler', 'anotar', 'testar', 'programar'],
     modelosPorPapel: {},
     contexto: 16384,
     maxPassos: 18,

@@ -11,7 +11,7 @@ META: encontrar e provar a causa raiz com evidência concreta, **sem alterar có
 
 ## 1. HISTÓRICO E CONTEXTO
 - Conhecimento primeiro: `{{KIT}} conhecimento buscar "<termos do sintoma>" --todos`. Já aconteceu antes ou há nota de armadilha ligada a isso?
-- Leitor: localize onde o sintoma nasce e quem chama esse fluxo (entrada, validação, persistência, integração). Um pedido por área.
+- Localização: rode `{{KIT}} procurar "<termos/símbolo>"` (sem LLM) para localizar onde o sintoma nasce e quem chama esse fluxo; acione o agente `leitor` se precisar de análise semântica ou resumo do fluxo completo. Um pedido por área.
 
 ## 2. REPRODUZIR COM EVIDÊNCIA
 - Confirme o erro rodando o comando ou teste existente mais próximo do cenário (ou descreva o passo mínimo de reprodução se depender de ambiente externo).

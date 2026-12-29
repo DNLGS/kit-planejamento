@@ -7,12 +7,11 @@ import https from 'node:https';
 import path from 'node:path';
 import { especialidades, lerMd, PAPEL_AGENTE } from '../adaptadores/gerar.mjs';
 import { ehAnsi, gravarTrocas, lerFaixa, prepararTrocas, separarTrocas } from './ansi.mjs';
-import { lerFila } from './aprendizados.mjs';
+import { lerFila, processarFila } from './aprendizados.mjs';
 import { painelAtivo, registrarAtividade } from './atividade.mjs';
-import { compilar } from './build.mjs';
 import { barras, contarLinhas, ehTeste, lerTexto, relativo, textoDe } from './caminhos.mjs';
 import { acharTs, checar, consertarImports, textoDosErros } from './checar.mjs';
-import { INSTALADO, lerConfig, lerJson, lerPadrao, PADRAO } from './config.mjs';
+import { INSTALADO, lerConfig, lerJson, lerPadrao, PADRAO, PAPEIS_SEM_LLM } from './config.mjs';
 import { corrigirPeloTeste, ehFalhaDeAmbiente, FOLGA, quantasFalhas, semCor, trechoDaFalha } from './corrigir.mjs';
 import { encerrar, preparar, vincular } from './despacho.mjs';
 import { comandosDe, perfilDe, semCorteDeSaida } from './escopo.mjs';
@@ -26,7 +25,9 @@ import { procurar } from './procurar.mjs';
 import { chamarOpenAI, ehProvedorOpenAI, resolverDestinoLocal, statusOpenAI } from './provedor-local.mjs';
 import { ehSegredo } from './seguranca.mjs';
 import { acharTask, comandosDoPronto, ehFormatador, ehFormatadorEmMassa, soConfereFormato } from './tarefas.mjs';
-import { rodarSuite } from './testes.mjs';
+import { conferirFormatoComandos, executarBuildDireto, executarVerificacaoDireta, percentualDeCobertura } from './verificar.mjs';
+
+export { percentualDeCobertura };
 
 const TEXTOS = path.join(import.meta.dirname, '..', 'textos');
 const IGNORAR = new Set(['.git', 'node_modules', '.worktrees', 'dist', 'build', '.next', 'coverage']);
@@ -59,17 +60,19 @@ const BYTE_ANSI = new Map(Array.from({ length: 256 }, (_, i) => [new TextDecoder
 // "compilar" e "testar" do kit têm o próprio limite (9 min): cortar antes daria como falha um build que só é demorado.
 export const prazoDoComando = (comando) => (/cli\.mjs["']?\s+(compilar|testar)\b/.test(comando) ? 10 * 60e3 : 120e3);
 
+const PAPEL_AGENTE_TODOS = { ...PAPEL_AGENTE, verificar: 'verificador', construir: 'construtor' };
+
 export function resolverAgenteLocal(nome) {
   const limpo = String(nome || '').trim().toLowerCase();
   if (!limpo) return '';
-  if (PAPEL_AGENTE[limpo]) return PAPEL_AGENTE[limpo];
+  if (PAPEL_AGENTE_TODOS[limpo]) return PAPEL_AGENTE_TODOS[limpo];
   return limpo;
 }
 
 export function papelDoAgenteLocal(agente) {
   const base = perfilDe(agente).base;
-  return Object.keys(PAPEL_AGENTE).find((p) => PAPEL_AGENTE[p] === agente)
-    || Object.keys(PAPEL_AGENTE).find((p) => PAPEL_AGENTE[p] === base)
+  return Object.keys(PAPEL_AGENTE_TODOS).find((p) => PAPEL_AGENTE_TODOS[p] === agente)
+    || Object.keys(PAPEL_AGENTE_TODOS).find((p) => PAPEL_AGENTE_TODOS[p] === base)
     || base;
 }
 
@@ -521,19 +524,7 @@ function rodarTestes(ctx, task) {
 
 // Formatação reprovada é do orquestrador (FORMATAR), não defeito do código: não entra na correção pelo teste.
 function conferirFormato(ctx, task, arquivos) {
-  const linhas = [];
-  const formatar = new Set();
-  for (const comando of comandosDoPronto(task).livres.filter((c) => soConfereFormato(c) && !ehFormatadorEmMassa(c, ctx.cfg))) {
-    const saida = barras(executarFerramenta(ctx, 'executar_comando', { comando }));
-    const ruins = arquivos.filter((a) => saida.split(/[\s'"]+/).includes(a));
-    if (saida.startsWith('exit=0\n')) linhas.push(`- \`${comando}\`: passou`);
-    else if (saida.startsWith('exit=1\n') && ruins.length) {
-      linhas.push(`- \`${comando}\`: só a formatação reprovou`);
-      for (const a of ruins) formatar.add(a);
-    } else linhas.push(`- \`${comando}\`: não conferiu a formatação\n${saida.slice(-600)}`);
-  }
-  if (formatar.size) linhas.push(`FORMATAR: ${[...formatar].join(' · ')}`);
-  return linhas;
+  return conferirFormatoComandos(ctx.cfg, task, arquivos, (comando) => executarFerramenta(ctx, 'executar_comando', { comando }));
 }
 
 // Import de arquivo de ARQ que outra delegação ainda vai criar: na edição pronta, é ordem de trabalho, não defeito dela.
@@ -1460,93 +1451,35 @@ const peloMapa = (ex) => procurar({
   },
 }).catch((e) => { if (e.formato) return `FALTA: ${e.message}`; throw e; });
 
-// Construtor local não precisa do modelo para rodar "compilar": executa direto em ~1s, grava estado e devolve VEREDITO.
+// Construtor e verificador não usam modelo: reutilizam o executor determinístico de nucleo/verificar.mjs.
 function construirDireto(ex) {
   ex.modo = 'direto';
-  const r = compilar({ ...ex.cfg, raiz: ex.dirTrabalho }, { sessao: ex.sessao || ex.ctx.agenteId });
-  ex.log(`[local] construtor: compilar direto (${r.status})`);
-  const linhas = [`BUILD: ${r.status}`];
-  const gerado = r.texto.match(/^Gerado:\s*(.+)$/m)?.[1]?.trim();
-  if (gerado) linhas.push(`GERADO: ${gerado}`);
-  const log = r.texto.match(/^Log inteiro:\s*(.+)$/m)?.[1]?.trim();
-  if (r.status === 'PASSOU') {
-    linhas.push('VEREDITO: APROVADO');
-    return linhas.join('\n');
-  }
-  const ambiente = ['SEM COMANDO', 'OCUPADO'].includes(r.status)
-    || /n.o .+ reconhecido|is not recognized|command not found|ENOENT|usado por outro processo|being used by another process/i.test(r.texto);
-  const erros = r.texto.match(/## Erros\n([\s\S]*?)(?=\n## |$)/)?.[1]?.trim();
-  if (erros) linhas.push(`ERROS:\n${erros}`);
-  else if (r.texto.trim()) linhas.push(r.texto.trim().slice(0, 1500));
-  if (log && r.status === 'FALHOU') linhas.push(`LOG: ${log}`);
-  linhas.push(`VEREDITO: REPROVADO${ambiente ? ' - AMBIENTE' : ''}`);
-  return linhas.join('\n');
-}
-
-// Total de linhas de cobertura de cada ferramenta: istanbul/vitest/node ("All files | 85.3"), pytest ("TOTAL … 85%"), go ("coverage: 85.3%").
-export function percentualDeCobertura(saida) {
-  const s = semCor(saida);
-  const m = s.match(/^\W*all files\s*\|\s*([\d.]+)/im) || s.match(/^\s*TOTAL\b.*?([\d.]+)%/m) || s.match(/\bcoverage:\s*([\d.]+)%/i) || s.match(/^\s*(?:Lines|Statements)\s*:\s*([\d.]+)%/im);
-  return m ? Number(m[1]) : null;
+  return executarBuildDireto(ex.cfg, {
+    pasta: ex.dirTrabalho,
+    sessao: ex.sessao || ex.ctx.agenteId,
+    gravarVeredito: false,
+    log: (m) => ex.log(m.replace(/^\[kit\]/, '[local] construtor:')),
+  }).texto;
 }
 
 const PRAZO_VERIFICAR = 9 * 60e3;
 
-// Verificador local não decide nada que o kit não saiba medir: o modelo aprovou task sem rodar a suíte e reprovou com ela verde 7 vezes.
 function verificarDireto(ex) {
   ex.modo = 'direto';
-  const { cfg, task, perfil, instrucao, log } = ex;
   const ctx = { ...ex.ctx, prazo: PRAZO_VERIFICAR };
-  const reprovou = [];
-  const semProva = [];
-  let ambiente = false;
-  let rodou = 0;
-  const falhou = (nome, saida, doAmbiente) => { reprovou.push(nome); ambiente ||= doAmbiente; return String(saida).trim(); };
-
-  const s = rodarSuite({ ...cfg, raiz: ex.dirTrabalho }, { sessao: ex.sessao || ex.ctx.agenteId });
-  log(`[local] verificador: suíte direto (${s.status})`);
-  const resumo = s.texto.match(/^Total .+$/m)?.[0] || 'sem totais';
-  const linhas = [`SUITE: ${s.status}${s.status === 'SEM COMANDO' ? '' : ` · ${resumo}`}`];
-  if (s.status === 'SEM COMANDO') semProva.push('suíte: nenhum comando de teste em .kit/config.json');
-  else rodou++;
-  if (s.status === 'INCOMPLETO') semProva.push(`testes pulados:\n${s.texto.match(/## Pulados[\s\S]*?(?=\n## (?!#)|$)/)?.[0].slice(0, 1500) || ''}`);
-  if (['FALHOU', 'OCUPADO'].includes(s.status)) {
-    const trecho = s.texto.match(/## (?:Falhas|Fim da saída)[\s\S]*?(?=\n## (?!#)|$)/)?.[0] || s.texto;
-    linhas.push(`FALHAS:\n${falhou('suíte', trecho.slice(0, 4000), s.status === 'OCUPADO' || ehFalhaDeAmbiente(trecho))}`);
-  }
-
-  const comandos = Object.entries(comandosDe(perfil, { cfg, task, cli: ex.cli, agente: ex.nomeAgente })).filter(([k]) => k !== 'suíte');
-  const querCobertura = /cobertura|coverage/i.test(instrucao);
-  for (const [chave, comando] of comandos) {
-    const ehCobertura = /^coverage\d*$/.test(chave); // comando encadeado vira coverage1, coverage2
-    if (ehCobertura && !querCobertura) continue;
-    // Extra é opcional: só o que o pedido cita. Formatação é do orquestrador e sai em FORMATAR, abaixo.
-    if ((chave.startsWith('extra') && !instrucao.includes(comando)) || soConfereFormato(comando)) continue;
-    const saida = executarFerramenta(ctx, 'executar_comando', { comando });
-    const passou = saida.startsWith('exit=0\n');
-    rodou++;
-    log(`[local] verificador: ${comando} (${passou ? 'passou' : 'falhou'})`);
-    const rotulo = chave.startsWith('lint') ? 'LINT' : ehCobertura ? 'COBERTURA' : `\`${comando}\``;
-    if (!passou) { linhas.push(`${rotulo}: falhou\n${falhou(rotulo, saida.slice(-2500), ehFalhaDeAmbiente(saida))}`); continue; }
-    if (!ehCobertura) { linhas.push(`${rotulo}: ok`); continue; }
-    const pct = percentualDeCobertura(saida);
-    linhas.push(`COBERTURA: ${pct ?? '?'}% (mínimo ${cfg.coberturaMinima}%)`);
-    if (pct === null) semProva.push('cobertura: o comando passou, mas não achei o percentual na saída');
-    else if (pct < cfg.coberturaMinima) reprovou.push('cobertura abaixo do mínimo');
-  }
-  const formato = conferirFormato(ctx, task, (task?.escrita || []).map((a) => barras(a.caminho)));
-  linhas.push(...formato);
-
-  const { livres, barrados } = comandosDoPronto(task);
-  for (const c of [...barrados, ...livres.filter((x) => ehFormatadorEmMassa(x, cfg))]) semProva.push(`\`${c}\`: o kit não roda este comando`);
-  if (/\bmanual\b/i.test(task?.campos.PRONTO || '')) semProva.push('item manual de PRONTO');
-  if (!rodou) { reprovou.push('nenhum comando para rodar'); ambiente = true; }
-  if (semProva.length) linhas.push(`NAO VERIFICADO: ${semProva.join(' · ')}`);
-  linhas.push(reprovou.length ? `VEREDITO: REPROVADO${ambiente ? ' - AMBIENTE' : ''}` : 'VEREDITO: APROVADO');
-  return linhas.join('\n');
+  return executarVerificacaoDireta(ex.cfg, {
+    task: ex.task,
+    pasta: ex.dirTrabalho,
+    instrucao: ex.instrucao,
+    sessao: ex.sessao || ex.ctx.agenteId,
+    cli: ex.cli,
+    gravarVeredito: false,
+    executarCmd: (comando) => executarFerramenta(ctx, 'executar_comando', { comando }),
+    log: (m) => ex.log(m.replace(/^\[kit\]/, '[local] verificador:')),
+  }).texto;
 }
 
-// Escolhe o caminho (construtor e verificador diretos, edição pronta, por partes, mapa ou conversa) e devolve a resposta do agente.
+// Escolhe o caminho (construtor e verificador diretos, triagem do escriba, edição pronta, por partes, mapa ou conversa) e devolve a resposta do agente.
 async function responder(ex, prontas, promptUsuario) {
   const { task, perfil, localCfg, instrucao } = ex;
   let resposta = '';
@@ -1678,6 +1611,24 @@ export async function executarLocal({
   let task = null;
 
   if (cfg.ativo) {
+    if (perfil.base === 'escriba' && lerFila(cfg.principal).length) {
+      const tri = processarFila(cfg);
+      if (!tri.erro && !tri.precisaLlm) {
+        const resposta = `PENDENTES: ${tri.pendentes}\nDESCARTADOS: ${tri.descartados} (resolvido sem LLM)\nVEREDITO: OK`;
+        return {
+          agente: nomeAgente,
+          modelo: modeloAtivo,
+          usouFallback: false,
+          tentativas: 1,
+          passos: 0,
+          duracaoMs: 0,
+          tokPorSeg: null,
+          picoContexto: 0,
+          resposta,
+          encerrado: null,
+        };
+      }
+    }
     const prep = preparar({ cfg, agente: nomeAgente, prompt: promptUsuario, ia: 'ollama', cli, sessao });
     if (prep.negar) throw new Error(`[kit] ${prep.negar}`);
     promptUsuario = prep.prompt;
@@ -1903,6 +1854,8 @@ export function ajustarLocal(bruto, efetivo, chave, valor) {
     const { [chave]: _, [PAPEL_AGENTE[chave]]: __, ...outros } = local.modelosPorPapel || {};
     local.modelosPorPapel = fica && valor !== '-' ? { ...outros, [chave]: valor } : outros;
     if (!Object.keys(local.modelosPorPapel).length) delete local.modelosPorPapel;
+  } else if (PAPEIS_SEM_LLM.includes(chave)) {
+    throw new Error(`"${chave}" não usa mais LLM: roda direto pelo CLI (${chave === 'construir' ? 'kit compilar' : 'kit verificar'})`);
   } else {
     throw new Error(`"${chave}" não roda no agente local. Use: ativo, modelo, fallback, ${PADRAO.local.papeis.join(', ')}`);
   }

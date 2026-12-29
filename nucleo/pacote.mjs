@@ -4,12 +4,13 @@ import { isUtf8 } from 'node:buffer';
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { ehAnsi, projetoDelphi, TROCAS } from './ansi.mjs';
+import { ehAnsi, lerFaixa, projetoDelphi, TROCAS } from './ansi.mjs';
 import { buscar, carregar, formatar, pegarFila } from './aprendizados.mjs';
 import { comandoBuild, logDoBuild } from './build.mjs';
 import { comandosDe, dicaSaidaLonga, emPedacos, jaExistem, juntarFaixas, perfilDe, tetoLeitura } from './escopo.mjs';
 import { barras, contarLinhas, ehTeste, lerTexto, MAX_LINHAS_MD, temGit, temRg } from './caminhos.mjs';
 import { mapa, textoDoMapa } from './mapa.mjs';
+import { procurarDireto } from './procurar.mjs';
 import { comandosDoPronto, direta, ehFormatadorEmMassa, proximoId, semTestador } from './tarefas.mjs';
 
 const MODELOS = path.join(import.meta.dirname, '..', 'textos', 'modelos');
@@ -154,7 +155,42 @@ function quaseCheios(cfg) {
     .map((f) => [`${cfg.docsDir}/${f}`, contarLinhas(path.join(d, f))]).filter(([, n]) => n >= MAX_LINHAS_MD * 0.9).map(([f, n]) => `${f} (${n})`);
 }
 
-export function montar({ cfg, ia, agente, task, worktree, liberados = [], cli, nivel }) {
+// Pré-injeta trechos de arquivos Windows-1252 já decodificados em UTF-8 para agentes sem shell (ex.: planejador) ou revisor.
+function trechosAnsi(raiz, itens, { maxLinhas = 500, maxChars = 10000 } = {}) {
+  const porArquivo = new Map();
+  for (const item of itens) {
+    if (!item?.caminho || /[*?]/.test(item.caminho)) continue;
+    const abs = path.resolve(raiz, item.caminho);
+    if (!fs.existsSync(abs) || !fs.statSync(abs).isFile() || !ehAnsi(abs)) continue;
+    const lista = porArquivo.get(item.caminho) || [];
+    if (item.faixa) lista.push(item.faixa);
+    porArquivo.set(item.caminho, lista);
+  }
+  const blocos = [];
+  let total = 0;
+  for (const [caminho, faixasBrutas] of porArquivo) {
+    const abs = path.resolve(raiz, caminho);
+    const totalLinhas = contarLinhas(abs);
+    const faixas = faixasBrutas.length ? juntarFaixas(faixasBrutas) : [[1, Math.min(totalLinhas, maxLinhas)]];
+    const cortadoPorTamanho = !faixasBrutas.length && totalLinhas > maxLinhas;
+    for (const [ini, fimOriginal] of faixas) {
+      const fim = Math.min(fimOriginal, ini + maxLinhas - 1, totalLinhas);
+      const corpo = lerFaixa(abs, ini, fim);
+      const aviso = (fim < fimOriginal || cortadoPorTamanho)
+        ? `\n… arquivo tem ${totalLinhas} linhas; se precisar de outro trecho, peça FALTA: ${caminho}:<ini>-<fim>`
+        : '';
+      const bloco = `## ${caminho}:${ini}-${fim}\n${corpo}${aviso}`;
+      const sobra = maxChars - total;
+      if (sobra < 300) break;
+      const final = bloco.length > sobra ? `${bloco.slice(0, sobra - 30)}\n… trecho cortado pelo teto` : bloco;
+      blocos.push(final);
+      total += final.length + 2;
+    }
+  }
+  return blocos.join('\n\n');
+}
+
+export function montar({ cfg, ia, agente, task, worktree, liberados = [], cli, nivel, buscaPrevia = null, rodarPreviaLeitor = false, consultaLeitor = '' }) {
   const perfil = perfilDe(agente);
   const raiz = worktree || cfg.raiz;
   const teto = cfg.limites.pacote;
@@ -191,14 +227,40 @@ export function montar({ cfg, ia, agente, task, worktree, liberados = [], cli, n
     const dicaFaixa = { antigravity: 'StartLine e EndLine', ollama: 'inicio e fim' }[ia] || 'início e quantidade';
     const lista = grandes(raiz, [...(task ? [...task.leitura, ...task.escrita] : []), ...liberados], cfg.limites.linhasPorLeitura);
     fixos.push(`LEITURA: até ${cfg.limites.linhasPorLeitura} linhas por vez, mesmo com faixa (teto: ${tetoLinhas}). Arquivo maior: informe ${dicaFaixa}.${lista.length ? `\nSÓ COM FAIXA (uma por vez): ${lista.join(' · ')}` : ''}${perfil.le === 'task' && !perfil.busca ? '\nBusca: um arquivo do escopo por vez, não pasta, nem com glob.' : ''}${perfil.base === 'planejador' ? `\nBusca: ${cfg.docsDir}/ inteira (exceto ${cfg.docsDir}/arquivo/, que é arquivo morto); fora dela, só os arquivos de LER, um por vez, não pasta. Outro arquivo → FALTA, todos de uma vez.` : ''}`);
-    const ansi = [...new Set([...(task ? [...task.leitura, ...task.escrita] : []), ...liberados].map((a) => a.caminho))].filter((f) => ehAnsi(path.resolve(raiz, f)));
-    if (ansi.length && cli) {
-      const editar = perfil.escreve === 'codigo' || perfil.escreve === 'teste'
-        ? `\nAlterar: nunca com a ferramenta de edição. Crie <arquivo>${TROCAS} com um bloco por troca, em linhas inteiras:\n<<<<<<<\n<linhas atuais>\n=======\n<linhas novas>\n>>>>>>>\ne rode: ${cli} trocar <arquivo>` : '';
-      fixos.push(`# WINDOWS-1252: ${ansi.join(' · ')}\nLer (vá direto por shell, NÃO tente read_file/Read antes; leia a faixa inteira de uma vez, até ${cfg.limites.linhasPorLeitura} linhas): ${cli} ler <arquivo> <início>-<fim>${editar}`);
+    const itensEscopo = [...(task ? [...task.leitura, ...task.escrita] : []), ...liberados];
+    const ansi = [...new Set(itensEscopo.map((a) => a.caminho))].filter((f) => ehAnsi(path.resolve(raiz, f)));
+    const agenteTemShell = Boolean(perfil.build || perfil.shell.length > 0 || (ia === 'antigravity' && perfil.le !== 'docs'));
+    if (ansi.length) {
+      if (!agenteTemShell) {
+        const pre = trechosAnsi(raiz, itensEscopo, { maxLinhas: cfg.limites.linhasPorLeitura, maxChars: Math.min(10000, Math.floor(teto * 0.35)) });
+        if (pre) partes.push(`# WINDOWS-1252 (já decodificado em UTF-8; você não tem shell e read_file recusa CP1252)\n${pre}`);
+        fixos.push(`# WINDOWS-1252: ${ansi.join(' · ')}\nOs trechos no escopo já foram decodificados acima em UTF-8. NÃO tente read_file/Read neles; se faltar outra faixa, devolva: FALTA: <arquivo>:<início>-<fim> — <motivo>`);
+      } else if (cli) {
+        const editar = perfil.escreve === 'codigo' || perfil.escreve === 'teste'
+          ? `\nAlterar: nunca com a ferramenta de edição. Crie <arquivo>${TROCAS} com um bloco por troca, em linhas inteiras:\n<<<<<<<\n<linhas atuais>\n=======\n<linhas novas>\n>>>>>>>\ne rode: ${cli} trocar <arquivo>` : '';
+        fixos.push(`# WINDOWS-1252: ${ansi.join(' · ')}\nLer (vá direto por shell, NÃO tente read_file/Read antes; leia a faixa inteira de uma vez, até ${cfg.limites.linhasPorLeitura} linhas): ${cli} ler <arquivo> <início>-<fim>${editar}`);
+        if (perfil.base === 'revisor') {
+          const leituraAnsi = [...(task ? task.leitura : []), ...liberados];
+          const preRev = trechosAnsi(raiz, leituraAnsi, { maxLinhas: Math.min(200, cfg.limites.linhasPorLeitura), maxChars: 6000 });
+          if (preRev) partes.push(`# CONTEXTO WINDOWS-1252 DE LER (já decodificado; só use "${cli} ler" se precisar de outra faixa)\n${preRev}`);
+        }
+      }
     }
     if (['teste', 'codigo'].includes(perfil.escreve) && cfg.normalizarDelphi !== false && projetoDelphi(raiz)) {
       fixos.push('DELPHI (CRLF/Windows-1252): o kit normaliza automaticamente ao gravar .pas/.dpr/.dfm/.dpk/.inc; não rode script para converter encoding/EOL.');
+    }
+  }
+
+  if (perfil.base === 'leitor') {
+    let resumoPrevia = buscaPrevia?.resumo || '';
+    if (!resumoPrevia && rodarPreviaLeitor && consultaLeitor) {
+      try {
+        const previa = procurarDireto(cfg, { consulta: consultaLeitor, dir: raiz, liberados, max: 6, registrarNoEstado: false });
+        if (previa.totalAchados || previa.totalExatos) resumoPrevia = previa.resumo.slice(0, 1800);
+      } catch { /* segue sem prévia */ }
+    }
+    if (resumoPrevia) {
+      partes.push(`# BUSCA PRÉVIA DO KIT (arquivo:linha já localizados sem LLM; comece por eles)\n${resumoPrevia}`);
     }
   }
 
@@ -250,7 +312,7 @@ export function montar({ cfg, ia, agente, task, worktree, liberados = [], cli, n
   const comandos = Object.entries(comandosDe(perfil, { cfg, task, cli, agente })).map(([k, c]) => `${k}: ${c}`);
   const comandosDaTask = comandos.length;
   if (perfil.busca || perfil.le === 'projeto') {
-    const usaGit = temGit(raiz);
+    const usaGit = Boolean(worktree) || temGit(raiz);
     const usaRg = temRg();
     if (usaGit) {
       const exemploBusca = worktree ? `git -C "${worktree}" grep -n "<termo>"` : 'git grep -n "<termo>"';

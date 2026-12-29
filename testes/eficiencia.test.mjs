@@ -32,8 +32,9 @@ test('antigravity Stop: não cobra nem encerra subagente enquanto build/suíte r
   t.after(p.fim);
   const base = { cwd: p.raiz, workspacePaths: [p.raiz] };
   const cli = 'node C:/kit/cli.mjs';
-  const prep = preparar({ cfg: p.cfg, agente: 'construtor', prompt: 'TASK: T-012\nCompile.', ia: 'antigravity', cli, sessao: 'main' });
+  const prep = preparar({ cfg: p.cfg, agente: 'construtor', prompt: 'TASK: T-012\nCompile.', ia: 'ollama', cli, sessao: 'main' });
   vincular(p.cfg, 'sub-c1', 'construtor', prep.prompt);
+  atualizar(p.raiz, (e) => { e.agentes['sub-c1'].ia = 'antigravity'; });
 
   // 1) fullyIdle: false ou continuationActive: true → allow sem cobrar vigia.
   assert.deepEqual(tratarAgy({ ...base, conversationId: 'sub-c1', hookEventName: 'Stop', fullyIdle: false }), { decision: 'allow' });
@@ -51,8 +52,9 @@ test('antigravity Stop: não cobra nem encerra subagente enquanto build/suíte r
   soltarB();
 
   // 3) Mesmo para verificador com testes.lock ativo.
-  const prepV = preparar({ cfg: p.cfg, agente: 'verificador', prompt: 'TASK: T-012\nVerifique.', ia: 'antigravity', cli, sessao: 'main' });
+  const prepV = preparar({ cfg: p.cfg, agente: 'verificador', prompt: 'TASK: T-012\nVerifique.', ia: 'ollama', cli, sessao: 'main' });
   vincular(p.cfg, 'sub-v1', 'verificador', prepV.prompt);
+  atualizar(p.raiz, (e) => { e.agentes['sub-v1'].ia = 'antigravity'; });
   const travaT = travaDosTestes(p.raiz);
   fs.mkdirSync(path.dirname(travaT), { recursive: true });
   const soltarT = travar(travaT);

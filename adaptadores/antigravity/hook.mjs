@@ -101,11 +101,16 @@ function usoDe(arquivo) {
       let j;
       try { j = JSON.parse(l); } catch { continue; }
       if (j?.model) modelo = String(j.model);
-      const u = j?.usage || j?.tokenUsage || j?.metadata?.usage;
+      // Antigravity grava input_tokens/output_tokens/cache_read_tokens no nível raiz; aceita também usage/tokenUsage aninhados.
+      const u = j?.usage || j?.tokenUsage || j?.metadata?.usage || j;
       if (!u || typeof u !== 'object') continue;
-      entrada += Number(u.inputTokens ?? u.input_tokens ?? u.promptTokenCount ?? 0);
-      saida += Number(u.outputTokens ?? u.output_tokens ?? u.candidatesTokenCount ?? 0);
-      cache += Number(u.cachedContentTokenCount ?? u.cache_read_input_tokens ?? 0);
+      const e = Number(u.inputTokens ?? u.input_tokens ?? u.promptTokenCount ?? 0);
+      const s = Number(u.outputTokens ?? u.output_tokens ?? u.candidatesTokenCount ?? 0);
+      const c = Number(u.cache_read_tokens ?? u.cachedContentTokenCount ?? u.cache_read_input_tokens ?? u.cacheReadTokens ?? 0);
+      if (!e && !s && !c) continue;
+      entrada += e;
+      saida += s;
+      cache += c;
     }
   } catch { return null; }
   return (entrada || saida || cache) ? { modelo, entrada, saida, cache } : null;
@@ -200,7 +205,7 @@ export function tratar(e) {
     if (call.name === 'send_message' && !e.error && cfg.ativo) {
       const v = acharSub(cfg, e);
       const msg = String(args.Message || args.message || '');
-      if (v && msg) encerrar(cfg, e.conversationId, msg);
+      if (v && msg) encerrar(cfg, e.conversationId, msg, { uso: usoDe(e.transcriptPath) });
       return {};
     }
     const f = extrairCaminho(args);

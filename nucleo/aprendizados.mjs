@@ -1,10 +1,11 @@
 // Aprendizados: agente só escreve "ANOTAR: ...", o hook põe na fila, o escriba organiza, o usuário aprova.
 // Só o que foi aprovado volta como contexto. Fica tudo no Obsidian; no projeto só existe a fila, que é temporária.
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { conferirAlcance } from './alcance.mjs';
 import { barras } from './caminhos.mjs';
-import { garantirPasta } from './estado.mjs';
+import { atualizar, garantirPasta } from './estado.mjs';
 import { gravarNota, listarNotas, nomeProjeto, nomeSeguro, pastas, semFrente, vault } from './obsidian.mjs';
 import { mascarar } from './seguranca.mjs';
 
@@ -209,4 +210,144 @@ export function porMigrar(cfg) {
 export function migrar(cfg) {
   const { aprovados, pendentes } = porMigrar(cfg);
   return { aprovados: aprovar(cfg, aprovados), pendentes: anotarPendentes(cfg, pendentes) };
+}
+
+const RUIDO_KIT = /\b(fora de arq|fora do escopo da task|bloqueado pelo kit|trava do kit|n[ãa]o altera teste|sem pacote do kit)\b/i;
+const normalizarTexto = (s) => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
+
+export function hashFila(itens) {
+  return createHash('sha1').update(JSON.stringify((itens || []).map((x) => [x.tipo, x.texto, x.task || '']))).digest('hex').slice(0, 12);
+}
+
+// Item que já chega estruturado (com CAUSA: e SOLUCAO: explícitas) vira pendente direto, sem gastar LLM.
+function estruturarItem(item) {
+  const texto = String(item.texto || '').trim();
+  if (!/\bcausa\s*:/i.test(texto) || !/\bsolu[cç][aã]o\s*:/i.test(texto)) return null;
+  const partes = texto.split(/\s*[|;\n]\s*/).map((p) => p.trim()).filter(Boolean);
+  const campos = {};
+  let cabecalho = '';
+  for (const p of partes) {
+    const m = p.match(/^(t[ií]tulo|sintoma|causa|solu[cç][aã]o|onde|geral)\s*:\s*(.+)$/i);
+    if (m) {
+      const k = m[1].toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+      campos[k] = m[2].trim();
+    } else if (!cabecalho) {
+      cabecalho = p;
+    }
+  }
+  if (!campos.causa || !campos.solucao) return null;
+  const titulo = (campos.titulo || cabecalho || campos.sintoma || campos.causa).slice(0, 90);
+  const sintoma = campos.sintoma || cabecalho || titulo;
+  const tipo = ['bug', 'decisao', 'padrao', 'falha'].includes(item.tipo) ? item.tipo : 'falha';
+  const origem = [item.task, item.data].filter(Boolean).join(' · ') || 'fila';
+  const geral = /^sim\b/i.test(campos.geral || '') ? 'sim' : 'nao';
+  return mascarar([
+    `## ${titulo}`,
+    `TIPO: ${tipo}`,
+    `SINTOMA: ${sintoma}`,
+    `CAUSA: ${campos.causa}`,
+    `SOLUCAO: ${campos.solucao}`,
+    `ONDE: ${campos.onde || 'projeto'}`,
+    `ORIGEM: ${origem}`,
+    `GERAL: ${geral}`,
+  ].join('\n'));
+}
+
+function sobreposicao(a, b) {
+  if (!a.length || !b.length) return 0;
+  const setB = new Set(b);
+  const iguais = a.filter((t) => setB.has(t)).length;
+  return iguais / a.length;
+}
+
+// Triagem determinística da fila (sem LLM): descarta ruído de trava do kit, duplicatas e itens já no Obsidian;
+// converte direto itens já estruturados (causa + solucao); deixa na fila só os livres/ambíguos para o escriba LLM.
+export function processarFila(cfg) {
+  const raiz = cfg.principal || cfg.raiz;
+  const itens = lerFila(raiz);
+  if (!itens.length) {
+    concluirFila(raiz);
+    if (cfg.ativo) atualizar(raiz, (e) => { e.filaTriada = null; });
+    return {
+      total: 0,
+      pendentes: 0,
+      descartados: 0,
+      restantes: 0,
+      precisaLlm: false,
+      detalhes: [],
+      texto: 'Fila de aprendizados vazia.\nMODO: RESOLVIDO SEM LLM (não precisa chamar o agente escriba)',
+    };
+  }
+  const v = vault(cfg);
+  if (v.erro) return { erro: v.erro };
+
+  const pendentesAtuais = lerPendentes(cfg).map((s) => ({ texto: s, termos: termos(s) }));
+  const blocosExistentes = [...carregar(cfg), ...pendentesAtuais];
+  const vistosNorm = new Set();
+  const vistosTermos = [];
+  const diretos = [];
+  const restantes = [];
+  const detalhes = [];
+  let descartados = 0;
+
+  for (const item of itens) {
+    if (item.tipo === 'kit' || RUIDO_KIT.test(item.texto)) {
+      descartados++;
+      detalhes.push(`descartado (ruído do kit): ${item.texto.slice(0, 80)}`);
+      continue;
+    }
+    const norm = normalizarTexto(item.texto);
+    const tItem = [...new Set(termos(item.texto))];
+    if (vistosNorm.has(norm) || (tItem.length >= 3 && vistosTermos.some((vt) => sobreposicao(tItem, vt) >= 0.85 && sobreposicao(vt, tItem) >= 0.85))) {
+      descartados++;
+      detalhes.push(`descartado (duplicado): ${item.texto.slice(0, 80)}`);
+      continue;
+    }
+    vistosNorm.add(norm);
+    vistosTermos.push(tItem);
+
+    const achado = tItem.length >= 3 ? buscar(item.texto, blocosExistentes, 1, { amplo: true })[0] : null;
+    if (achado && sobreposicao(tItem, achado.termos) >= 0.8) {
+      descartados++;
+      detalhes.push(`descartado (já no Obsidian): ${item.texto.slice(0, 80)}`);
+      continue;
+    }
+
+    const pronto = estruturarItem(item);
+    if (pronto) {
+      diretos.push(pronto);
+      detalhes.push(`convertido direto: ${pronto.split('\n')[0].replace(/^##\s*/, '')}`);
+      continue;
+    }
+
+    restantes.push(item);
+  }
+
+  const pendentes = diretos.length ? anotarPendentes(cfg, diretos) : 0;
+  // Regrava a fila limpa só com o que realmente precisa de análise semântica do escriba.
+  concluirFila(raiz);
+  if (restantes.length) {
+    garantirPasta(raiz);
+    fs.mkdirSync(path.dirname(arquivoFila(raiz)), { recursive: true });
+    fs.writeFileSync(arquivoFila(raiz), restantes.map((x) => `${JSON.stringify(x)}\n`).join(''));
+  } else {
+    fs.rmSync(arquivoFila(raiz), { force: true });
+  }
+
+  const precisaLlm = restantes.length > 0;
+  if (cfg.ativo) {
+    atualizar(raiz, (e) => {
+      e.filaTriada = precisaLlm ? { hash: hashFila(restantes), quando: Date.now(), restantes: restantes.length } : null;
+    });
+  }
+
+  const linhas = [
+    `Triagem da fila: ${itens.length} lido(s) · ${pendentes} pendente(s) novo(s) · ${descartados} descartado(s) · ${restantes.length} restante(s)`,
+    ...detalhes.slice(0, 12).map((d) => `- ${d}`),
+    ...(detalhes.length > 12 ? [`- … +${detalhes.length - 12} itens`] : []),
+    precisaLlm
+      ? `MODO: ESCALAR PARA ESCRIBA LLM (${restantes.length} item(ns) livre(s)/ambíguo(s) precisam de síntese semântica — agente escriba liberado)`
+      : 'MODO: RESOLVIDO SEM LLM (fila zerada; não precisa chamar o agente escriba. Confira com kit aprendizados)',
+  ];
+  return { total: itens.length, pendentes, descartados, restantes: restantes.length, precisaLlm, detalhes, texto: linhas.join('\n') };
 }

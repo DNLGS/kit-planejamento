@@ -11,9 +11,10 @@ const PKG = JSON.parse(fs.readFileSync(path.join(import.meta.dirname, '..', 'pac
 export const MARCA = 'gerado pelo kit';
 export const PREFIXO_COMANDO = 'kit-';
 export const nomeComando = (nome) => `${PREFIXO_COMANDO}${nome}`;
+export const AGENTES_SEM_LLM = new Set(['construtor', 'verificador']);
 export const PAPEL_AGENTE = {
   orquestrar: 'orquestrador', planejar: 'planejador', ler: 'leitor', testar: 'testador', programar: 'programador',
-  'programar.forte': 'programador-forte', revisar: 'revisor', verificar: 'verificador', construir: 'construtor', anotar: 'escriba',
+  'programar.forte': 'programador-forte', revisar: 'revisor', anotar: 'escriba',
 };
 export const papelDe = (agente) => Object.keys(PAPEL_AGENTE).find((p) => PAPEL_AGENTE[p] === agente)
   || Object.keys(PAPEL_AGENTE).find((p) => PAPEL_AGENTE[p] === perfilDe(agente).base);
@@ -115,7 +116,7 @@ function comando(ia, nome) {
   if (ia === 'antigravity') {
     const corpoAgy = texto(corpo).replace(/^!`([^`]+)`$/gm, 'Rode primeiro via `run_command`: `$1`');
     if (semOrq) return `${yaml({ name: cmdNome, description: meta.description })}<!-- ${MARCA} -->\n# /${cmdNome}\n${corpoAgy}\n`;
-    const delegacaoAgy = 'No Antigravity: delegue com `invoke_subagent` (`TypeName`: `leitor`, `planejador`, `testador`, `programador`, `revisor`, `verificador`, `construtor` ou `escriba`), colocando `TASK:`, `PASTA:` e `LER:` nas primeiras linhas de `Prompt`.';
+    const delegacaoAgy = `No Antigravity: delegue agentes LLM com \`invoke_subagent\` (\`TypeName\`: \`leitor\`, \`planejador\`, \`testador\`, \`programador\`, \`revisor\` ou \`escriba\`), colocando \`TASK:\`, \`PASTA:\` e \`LER:\` nas primeiras linhas de \`Prompt\`. Build (\`compilar\`), verificação (\`verificar\`), busca objetiva (\`procurar\`) e triagem de aprendizados (\`aprendizados processar\`) rodam direto via \`run_command\` com \`${comandoCli()}\`.`;
     return `${yaml({ name: cmdNome, description: meta.description })}<!-- ${MARCA} -->\n${corpoAgente('orquestrador').corpo}\n\n${delegacaoAgy}\n\n# /${cmdNome}\n${corpoAgy}\n`;
   }
   // No Claude a sessão principal é o orquestrador: o texto dele vai junto do comando (exceto comandos disparadores).
@@ -130,7 +131,7 @@ function comando(ia, nome) {
 // Arquivos globais de uma IA: { caminho relativo à pasta de config: conteúdo }.
 export function globais(ia, ias = {}) {
   const r = {};
-  const agentes = [...Object.keys(PERFIS), ...(ia === 'opencode' ? ['orquestrador'] : []), ...(ias[ia]?.['programar.forte'] ? ['programador-forte'] : [])];
+  const agentes = [...Object.keys(PERFIS).filter((a) => !AGENTES_SEM_LLM.has(a)), ...(ia === 'opencode' ? ['orquestrador'] : []), ...(ias[ia]?.['programar.forte'] ? ['programador-forte'] : [])];
   for (const a of agentes) r[`agents/${a}.md`] = agente(ia, a, { ias });
   for (const c of nomes('comandos')) {
     const cmdNome = nomeComando(c);
