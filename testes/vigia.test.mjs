@@ -333,5 +333,6 @@ test('cli: a caixa mostra o que o vigia anotou', (t) => {
   const p = usar(t);
   p.agente('testador').fim('FEITO: x');
   const lista = execFileSync(process.execPath, [path.resolve('cli.mjs'), 'melhorias'], { cwd: p.raiz, encoding: 'utf8', windowsHide: true });
-  assert.match(lista, /vigia · 1x[^\n]*testador[^\n]*\n {2}disse FEITO sem gravar arquivo/);
+  // A caixa é uma só para o arquivo inteiro: outros testes já podem ter anotado o mesmo.
+  assert.match(lista, /vigia · \d+x[^\n]*testador[^\n]*\n {2}disse FEITO sem gravar arquivo/);
 });
