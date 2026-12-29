@@ -157,6 +157,7 @@ node "$HOME\.kit-agentes\cli.mjs" doutor
 | `/kit-andamento` | onde parou e o próximo passo |
 | `/kit-conhecimento` | lê uma documentação e guarda no Obsidian o que é necessário |
 | `/kit-configurar` | modelo por tipo de tarefa, na nuvem ou no Ollama, neste projeto ou em todos |
+| `/kit-configurar-global` | configura os modelos globais da máquina (`~/.kit-agentes/padrao.json`) para todos os projetos |
 | `/kit-melhorias` | falhas e sugestões sobre o próprio kit, com proposta de correção |
 
 Exemplos e qual usar em cada situação: [COMO-USAR.md](COMO-USAR.md).
@@ -307,15 +308,17 @@ O padrão é `qwen3.5:9b`, com `ornith-1.5:9b` de reserva. Em 5 tasks de program
 
 ## Uso fora do chat
 
-`node ~/.kit-agentes/cli.mjs <comando>`, na pasta do projeto. Os que mais ajudam:
+Depois de instalar, o comando global `kit` fica disponível em `~/.local/bin` (ou use `node ~/.kit-agentes/cli.mjs <comando>`), na pasta do projeto. Os que mais ajudam:
 
 | Comando | Para quê |
 |---|---|
-| `rodar` | executar todas as tasks sem ficar olhando |
-| `painel --abrir` | acompanhar ao vivo todos os projetos e modelos no navegador |
-| `custo --todos` | ver tempo, tokens e custo estimado por task e por agente |
-| `desfazer T-012` | reverter uma task concluída com `git revert` |
-| `doutor` | provar que hooks e config estão ativos |
+| `kit planejar "..."` | abre a IA interativa já no modelo configurado para `planejar` (também `kit novo`, `kit investigar`, `kit executar`, `kit revisar`) |
+| `kit configurar-global ...` | configura modelos globais da máquina (`padrao.json`) para todos os projetos |
+| `kit rodar` | executar todas as tasks sem ficar olhando |
+| `kit painel --abrir` | acompanhar ao vivo todos os projetos e modelos no navegador |
+| `kit custo --todos` | ver tempo, tokens e custo estimado por task e por agente |
+| `kit desfazer T-012` | reverter uma task concluída com `git revert` |
+| `kit doutor` | provar que hooks e config estão ativos |
 
 <details>
 <summary><b>Todos os comandos e opções</b></summary>
@@ -349,7 +352,8 @@ O padrão é `qwen3.5:9b`, com `ornith-1.5:9b` de reserva. Em 5 tasks de program
   - `configurar local ativo sim|nao`, `configurar local modelo <m>`, `configurar local fallback <m>`: liga o Ollama e escolhe os modelos
   - `configurar local provedor <nome> <url|-> [--chave-env VAR] [--contexto N] [--sem-partes]`: cadastra um provedor OpenAI-compatible extra (ex.: `deepseek` em `https://api.deepseek.com` com `--chave-env DEEPSEEK_API_KEY --sem-partes`)
   - `configurar local programar <m>`: modelo próprio para o papel (ex.: `deepseek/deepseek-flash`, `-` volta ao principal, `nuvem` tira o papel do agente local)
-  - `configurar --maquina ...`: o mesmo, valendo em todo projeto que não define o próprio
+  - `configurar --maquina ...` ou `configurar --global ...` ou `configurar-global ...`: o mesmo, valendo em todo projeto que não define o próprio (`configurar-global --chat` abre `/kit-configurar-global` na IA)
+- `planejar ["<pedido>"]`, `novo ["<ideia>"]`, `investigar ["<sintoma>"]`, `executar [alvo]`, `revisar [alvo]` (`[--ia ...] [--modelo ...] [--esforco ...] [--simular]`): abre a sessão interativa da IA já no modelo configurado para aquele papel (e os hooks do Antigravity/Claude travam `/kit-planejar`, `/kit-novo` e `/kit-investigar` se a sessão aberta estiver em modelo mais fraco que o configurado para `planejar`; adicione `--forcar` no prompt para ignorar uma vez)
 
 **Diagnóstico**
 

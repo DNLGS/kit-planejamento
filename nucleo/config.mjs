@@ -12,6 +12,8 @@ export const PAPEIS = ['orquestrar', 'planejar', 'ler', 'testar', 'programar', '
 export const PADRAO = {
   docsDir: 'docs',
   comandos: { test: '', testReport: '', lint: '', build: '', format: '', coverage: '', run: '' },
+  // Opções de build automático (ex.: Delphi MSBuild: { config: "Release", platform: "Win32" }).
+  build: { config: '', platform: '' },
   // Comandos extras liberados para subagentes (lista ou mapa por agente, ex.: { "programador-emissor": ["..."] }).
   comandosExtras: [],
   // Caminhos ou curingas somente leitura extras para subagentes de task (ex.: ["dist/emissor/*.xml"]).

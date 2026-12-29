@@ -7,6 +7,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { projeto } from './apoio.mjs';
 import { globais } from '../adaptadores/gerar.mjs';
+import { doOpencode, limparCacheOpencode } from '../adaptadores/modelos.mjs';
 import { lerConfig, PADRAO } from '../nucleo/config.mjs';
 import { aoIniciar } from '../nucleo/eventos.mjs';
 import { definirModeloLocal } from '../nucleo/local.mjs';
@@ -132,4 +133,32 @@ test('regras do Ollama: só no início da sessão de quem usa o agente local', a
   // Ligado no meio da sessão: o início já passou, então as regras saem por comando.
   assert.match((await c.rodar(ligado.raiz, 'local', 'regras')).tudo, /CONFERIDO PELO KIT/);
   assert.match((await c.rodar(desligado.raiz, 'local', 'regras')).tudo, /desativado/);
+});
+
+test('doOpencode: faz retry quando vem vazio e reaproveita cache em disco entre processos', (t) => {
+  const c = casa(t);
+  const antes = process.env.KIT_CASA;
+  process.env.KIT_CASA = c.dir;
+  limparCacheOpencode();
+  t.after(() => {
+    limparCacheOpencode();
+    if (antes === undefined) delete process.env.KIT_CASA;
+    else process.env.KIT_CASA = antes;
+  });
+
+  // Lista vazia não é cacheada e dispara retry até vir preenchida.
+  let chamadas = 0;
+  const fake = () => {
+    chamadas++;
+    if (chamadas === 1) return JSON.stringify({ data: [] });
+    return JSON.stringify({ data: [{ providerID: 'openai', id: 'gpt-5', family: 'gpt-5', cost: { input: 1, output: 2 }, variants: [{ id: 'medium' }] }] });
+  };
+  const r1 = doOpencode({ executar: fake, pausaMs: 0, tentativas: 3 });
+  assert.equal(chamadas, 2);
+  assert.equal(r1[0].id, 'openai/gpt-5');
+
+  // Novo processo (cache em memória limpo): lê do cache em disco sem consultar o OpenCode de novo.
+  limparCacheOpencode();
+  const r2 = doOpencode({ executar: () => { throw new Error('não deveria chamar o OpenCode com cache em disco válido'); }, pausaMs: 0 });
+  assert.equal(r2[0].id, 'openai/gpt-5');
 });

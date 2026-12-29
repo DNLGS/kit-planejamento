@@ -18,26 +18,40 @@ export const logDoBuild = (raiz) => path.join(pastaSaida(raiz), 'build.log');
 // ProjectVersion mínimo do .dproj → pasta do Studio. Do XE6 ao Delphi 12.
 const STUDIO = [[20.1, '23.0'], [19.3, '22.0'], [19, '21.0'], [18.5, '20.0'], [18.3, '19.0'], [18.1, '18.0'], [18, '17.0'], [17, '16.0'], [16, '15.0'], [15.4, '14.0']];
 
-function delphi(raiz, dproj) {
+const PROPRIEDADE_MSBUILD = /^[\w.-]+$/;
+
+function delphi(raiz, dproj, opcoes = {}) {
   const versao = Number(fs.readFileSync(path.join(raiz, dproj), 'utf8').match(/<ProjectVersion>([\d.]+)</)?.[1]);
   const pasta = STUDIO.find(([min]) => versao >= min)?.[1];
   const rsvars = pasta && path.join(process.env['ProgramFiles(x86)'] || '', 'Embarcadero', 'Studio', pasta, 'bin', 'rsvars.bat');
   if (!rsvars || !fs.existsSync(rsvars)) return null;
   const s = pastaSaida(raiz);
+  const props = [];
+  const config = String(opcoes.config || '').trim();
+  const platform = String(opcoes.platform || '').trim();
+  if (config) {
+    if (!PROPRIEDADE_MSBUILD.test(config)) throw new Error(`config de build inválida: "${config}"`);
+    props.push(`/p:Config=${config}`);
+  }
+  if (platform) {
+    if (!PROPRIEDADE_MSBUILD.test(platform)) throw new Error(`platform de build inválida: "${platform}"`);
+    props.push(`/p:Platform=${platform}`);
+  }
+  const extra = props.length ? ` ${props.join(' ')}` : '';
   return {
-    comando: `call "${rsvars}" && MSBuild.exe "${dproj}" /t:Build /p:DCC_ExeOutput="${s}" /p:DCC_BplOutput="${s}" /p:DCC_DcpOutput="${s}" /p:DCC_DcuOutput="${s}\\dcu" /nologo /v:minimal`,
+    comando: `call "${rsvars}" && MSBuild.exe "${dproj}" /t:Build${extra} /p:DCC_ExeOutput="${s}" /p:DCC_BplOutput="${s}" /p:DCC_DcpOutput="${s}" /p:DCC_DcuOutput="${s}\\dcu" /nologo /v:minimal`,
     // O MSBuild regrava o .res do projeto e os gerados de .rc: sem devolver os bytes, todo build viraria mudança no git.
     preservar: fs.readdirSync(raiz).filter((f) => /\.res$/i.test(f)).map((f) => path.join(raiz, f)),
   };
 }
 
 // Só a raiz do projeto, e só quando não há dúvida. Outro caso: comandos.build no .kit/config.json.
-export function comandoBuild({ raiz, comandos }) {
-  if (comandos.build?.trim()) return { comando: comandos.build.trim() };
+export function comandoBuild({ raiz, comandos, build } = {}, opcoes = {}) {
+  if (comandos?.build?.trim()) return { comando: comandos.build.trim() };
   const nomes = fs.readdirSync(raiz);
   const unico = (re) => { const a = nomes.filter((f) => re.test(f)); return a.length === 1 ? a[0] : null; };
   const dproj = unico(/\.dproj$/i);
-  if (dproj) return delphi(raiz, dproj);
+  if (dproj) return delphi(raiz, dproj, { config: opcoes.config || build?.config, platform: opcoes.platform || build?.platform });
   const net = unico(/\.slnx?$/i) || unico(/\.csproj$/i);
   if (net) return { comando: `dotnet build "${net}"` };
   if (nomes.includes('package.json')) {
@@ -96,9 +110,9 @@ function relatorio({ status, comando, saida, texto, log, pasta, raiz }) {
 }
 
 // Vale também em pasta sem kit: aí só compila e responde, sem gravar estado.
-export function compilar(cfg, { sessao } = {}) {
+export function compilar(cfg, { sessao, config, platform } = {}) {
   const { raiz } = cfg;
-  const b = comandoBuild(cfg);
+  const b = comandoBuild(cfg, { config, platform });
   if (!b) return { status: 'SEM COMANDO', texto: 'Não achei como compilar: preencha comandos.build em .kit/config.json.\n' };
   const pasta = pastaSaida(raiz);
   fs.mkdirSync(path.join(pasta, 'dcu'), { recursive: true });

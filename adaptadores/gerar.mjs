@@ -35,7 +35,7 @@ export function lerMd(arquivo) {
 }
 
 const nomes = (pasta) => fs.readdirSync(path.join(TEXTOS, pasta)).filter((f) => f.endsWith('.md') && !f.startsWith('_')).map((f) => f.slice(0, -3));
-const COMANDOS_RE = new RegExp(`(?<![\\w/-])/(${nomes('comandos').join('|')})\\b`, 'g');
+const COMANDOS_RE = new RegExp(`(?<![\\w/-])/(${nomes('comandos').sort((a, b) => b.length - a.length).join('|')})\\b`, 'g');
 const prefixarComandos = (s) => (PREFIXO_COMANDO ? s.replace(COMANDOS_RE, `/${PREFIXO_COMANDO}$1`) : s);
 const texto = (s) => prefixarComandos(s.replaceAll('{{KIT}}', comandoCli()));
 // Como delegar ao Ollama: vai no início da sessão de quem o usa, não no texto de todo comando.

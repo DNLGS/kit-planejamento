@@ -88,11 +88,14 @@ export function anexar(f, item) {
 }
 
 // Nunca lança: coletar não pode derrubar uma trava nem o trabalho. Devolve se gravou.
+// Item já marcado como --normal (exceto erro interno) não volta a ser adicionado à caixa.
 export function registrar(cfg, { tipo, texto, alvo, ia = '', agente = '' }) {
   if (process.env.KIT_SEM_REGISTRO) return false;
   try {
+    const item = { quando: new Date().toISOString(), tipo, projeto: path.basename(cfg.principal || cfg.raiz), ia, agente, kit: versaoKit(), texto: limpar(texto, 600), alvo: limpar(alvo, 300) };
+    if (tipo !== 'erro' && ehNormalMarcado(chaveDe(item))) return false;
     if (cheia()) rotacionarMelhorias();
-    anexar(arquivo(), { quando: new Date().toISOString(), tipo, projeto: path.basename(cfg.principal || cfg.raiz), ia, agente, kit: versaoKit(), texto: limpar(texto, 600), alvo: limpar(alvo, 300) });
+    anexar(arquivo(), item);
     return true;
   } catch {
     return false;
@@ -117,8 +120,15 @@ const lerLinhas = () => (fs.existsSync(arquivo()) ? fs.readFileSync(arquivo(), '
   try { const x = JSON.parse(linha); return [{ ...x, linha, chave: x.tipo === RESOLVIDO ? x.chave : chaveDe(x) }]; } catch { return []; }
 });
 
+function ehNormalMarcado(chave) {
+  let normal = false;
+  for (const x of lerLinhas()) if (x.tipo === RESOLVIDO && x.chave === chave) normal = Boolean(x.normal);
+  return normal;
+}
+
 // Um grupo por problema, com o caso mais recente de exemplo. voltou = data em que tinha sido dado como corrigido.
-// normal = já avaliado como trava que funcionou. recentes = nas últimas 2 h (após instalar). vezesRecentes = nas últimas 24 h (após instalar).
+// Itens marcados como --normal (exceto erro interno) não voltam a aparecer nem contar no disjuntor.
+// recentes = nas últimas 2 h (após instalar). vezesRecentes = nas últimas 24 h (após instalar).
 export function listarMelhorias({ projeto = '' } = {}) {
   const grupos = new Map();
   const linhas = lerLinhas();
@@ -127,8 +137,9 @@ export function listarMelhorias({ projeto = '' } = {}) {
   const desdeInst = instaladoEm();
   const corte = Math.max(agora - JANELA_DISJUNTOR, desdeInst);
   for (const { linha, projeto: proj, ...x } of linhas.filter((l) => l.tipo !== RESOLVIDO && (!projeto || l.projeto === projeto))) {
-    const g = grupos.get(x.chave) || { vezes: 0, vezesRecentes: 0, recentes: 0, projetos: [] };
     const marca = marcas.get(x.chave);
+    if (x.tipo !== 'erro' && marca?.normal) continue;
+    const g = grupos.get(x.chave) || { vezes: 0, vezesRecentes: 0, recentes: 0, projetos: [] };
     const ts = Date.parse(x.quando);
     const naInst = Number.isFinite(ts) && ts >= desdeInst;
     const recentes = g.recentes + (naInst && (agora - ts) < RECENTE ? 1 : 0);
@@ -184,7 +195,7 @@ export function disjuntor(cfg, { taskId = null, estado = null } = {}) {
   return { motivos, texto, temProblemasKit, estourosReprocessos };
 }
 
-// Tira da caixa o que já foi tratado e lembra a data, para avisar se voltar. normal = trava que funcionou: pode voltar sem aviso, e não conta no disjuntor.
+// Tira da caixa o que já foi tratado e lembra a data, para avisar se voltar. normal = trava que funcionou: não volta a ser adicionada nem conta no disjuntor.
 export function resolverMelhorias(chaves, { normal = false } = {}) {
   const soltar = travar(`${arquivo()}.lock`, { espera: 1000 });
   if (!soltar) throw new Error('caixa de melhorias ocupada por outra sessão; tente de novo');

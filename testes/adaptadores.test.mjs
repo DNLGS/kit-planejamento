@@ -57,9 +57,14 @@ test('instalar: simula sem escrever, preserva o que é do usuário, é repetíve
   assert.equal(s.hooks.PreToolUse[0].hooks[0].command, 'rtk hook claude');
   assert.equal(Object.keys(s.hooks).length, 6);
   assert.equal(arvore(c.p('.kit-agentes/backup')).filter((f) => f.endsWith('leitor.md')).length, 1);
-  assert.equal(arvore(c.p('.claude/skills')).length, 11);
-  assert.equal(arvore(c.p('.config/opencode/commands')).length, 11);
-  assert.equal(arvore(c.p('.gemini/config/plugins/kit-agentes/skills')).length, 11);
+  assert.equal(arvore(c.p('.claude/skills')).length, 12);
+  assert.equal(arvore(c.p('.config/opencode/commands')).length, 12);
+  assert.equal(arvore(c.p('.gemini/config/plugins/kit-agentes/skills')).length, 12);
+  assert.equal(fs.existsSync(c.p('.claude/skills/kit-configurar-global/SKILL.md')), true);
+  assert.equal(fs.existsSync(c.p('.config/opencode/commands/kit-configurar-global.md')), true);
+  assert.equal(fs.existsSync(c.p('.gemini/config/plugins/kit-agentes/skills/kit-configurar-global/SKILL.md')), true);
+  assert.equal(fs.existsSync(c.p('.local/bin/kit')), true);
+  if (process.platform === 'win32') assert.equal(fs.existsSync(c.p('.local/bin/kit.cmd')), true);
   assert.equal(fs.existsSync(c.p('.claude/skills/kit-investigar/SKILL.md')), true);
   assert.equal(fs.existsSync(c.p('.config/opencode/commands/kit-investigar.md')), true);
   assert.equal(fs.existsSync(c.p('.gemini/config/plugins/kit-agentes/skills/kit-investigar/SKILL.md')), true);
@@ -112,6 +117,7 @@ test('instalar: simula sem escrever, preserva o que é do usuário, é repetíve
   assert.deepEqual(arvore(c.p('.claude')), ['agents/meu.md', 'settings.json']);
   assert.deepEqual(arvore(c.p('.config')), []);
   assert.deepEqual(arvore(c.p('.gemini/config/plugins')), []);
+  assert.deepEqual(arvore(c.p('.local')), []);
 });
 
 test('configurar e sincronizar: modelo por projeto nas duas IAs, sem estragar opencode.json', (t) => {
@@ -196,11 +202,18 @@ test('hook do Antigravity: delega com pacote, fecha o escopo, colhe anotação e
 
   // Com modelo explícito configurado para o papel no Antigravity, o hook sobrescreve Model no invoke_subagent.
   const cfgAgy = JSON.parse(ler(path.join(p.raiz, '.kit/config.json')));
-  cfgAgy.ias = { ...cfgAgy.ias, antigravity: { programar: 'Gemini Helium (Low)' } };
+  cfgAgy.ias = { ...cfgAgy.ias, antigravity: { programar: 'Gemini Helium (Low)', revisar: 'Gemini Carbon (High)' } };
   fs.writeFileSync(path.join(p.raiz, '.kit/config.json'), JSON.stringify(cfgAgy));
   const dMod = pre('invoke_subagent', { TypeName: 'programador', Role: 'Code Implementer', Prompt: 'TASK: T-012' });
   assert.equal(dMod.decision, 'allow');
   assert.equal(dMod.overwrite.Model, 'Gemini Helium (Low)');
+  // Quando o modelo pai é Claude no Antigravity, invoke_subagent aceita só presets (pro/flash/flash_lite/inherit).
+  const dPaiClaudePro = pre('invoke_subagent', { TypeName: 'revisor', Role: 'Code Reviewer', Prompt: 'TASK: T-012' }, { modelName: 'Claude Opus 4.6' });
+  assert.equal(dPaiClaudePro.decision, 'allow');
+  assert.equal(dPaiClaudePro.overwrite.Model, 'pro');
+  const dPaiClaudeFlash = pre('invoke_subagent', { TypeName: 'programador', Role: 'Code Implementer', Prompt: 'TASK: T-012' }, { modelName: 'claude-sonnet-4-6' });
+  assert.equal(dPaiClaudeFlash.decision, 'allow');
+  assert.equal(dPaiClaudeFlash.overwrite.Model, 'flash');
   delete cfgAgy.ias.antigravity;
   fs.writeFileSync(path.join(p.raiz, '.kit/config.json'), JSON.stringify(cfgAgy));
 

@@ -33,10 +33,9 @@ test('rotacionarMelhorias: mantém marcas resolvido/normal e limita tamanho dos 
   assert.equal(r.rotacionado, true);
   assert.ok(r.depois < r.antes);
   assert.ok(r.removidas > 0);
-  // A marca normal precisa sobreviver à rotação.
-  registrar(cfg, { tipo: 'bloqueio', texto: 'bloqueio normal conhecido', alvo: 'src/b.js', ia: 'claude' });
-  const [depois] = listarMelhorias().filter((x) => x.chave === m.chave);
-  assert.equal(depois.normal, true);
+  // A marca normal precisa sobreviver à rotação e impedir nova adição do mesmo bloqueio.
+  assert.equal(registrar(cfg, { tipo: 'bloqueio', texto: 'bloqueio normal conhecido', alvo: 'src/b.js', ia: 'claude' }), false);
+  assert.deepEqual(listarMelhorias().filter((x) => x.chave === m.chave), []);
 });
 
 test('limpar: simula e remove temp antigo e worktree órfã sem apagar trava ativa', (t) => {

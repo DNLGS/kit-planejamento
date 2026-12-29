@@ -7,6 +7,7 @@ import { encerrar, preparar, vincular } from '../../nucleo/despacho.mjs';
 import { lerEstado } from '../../nucleo/estado.mjs';
 import { antes, aoIniciar, aoPedir, depoisDeEditar, motivoFalha, pedirBuild, precisaTestar } from '../../nucleo/eventos.mjs';
 import { registrarErro } from '../../nucleo/melhorias.mjs';
+import { verificarModeloComando } from '../../nucleo/sessao.mjs';
 import { rodarSuite } from '../../nucleo/testes.mjs';
 import { comandoCli } from '../gerar.mjs';
 
@@ -59,6 +60,21 @@ function usoDaTranscricao(e) {
     cache += Number(u.cache_read_input_tokens || 0);
   }
   return (entrada || saida || cache) ? { modelo, entrada, saida, cache } : null;
+}
+
+function modeloSessao(e) {
+  if (e.model) return String(e.model);
+  if (!e.transcript_path) return '';
+  try {
+    const linhas = fs.readFileSync(e.transcript_path, 'utf8').trim().split(/\r?\n/).slice(-40).reverse();
+    for (const linha of linhas) {
+      let x;
+      try { x = JSON.parse(linha); } catch { continue; }
+      const m = x?.message || x;
+      if (m?.model) return String(m.model);
+    }
+  } catch { /* sem transcrição ainda */ }
+  return '';
 }
 
 function achar(cfg, e) {
@@ -146,6 +162,13 @@ export function tratar(e) {
     return aviso ? saida({ additionalContext: `[kit] ${aviso}` }) : null;
   }
 
+  if (evento === 'UserPromptSubmit') {
+    const texto = String(e.prompt || '');
+    const ver = verificarModeloComando({ cfg, ia: 'claude', texto, modeloAtual: modeloSessao(e) });
+    if (ver?.bloquear) return { decision: 'block', reason: `[kit] ${ver.bloquear}` };
+    const partes = [ver?.aviso ? `[kit] ${ver.aviso}` : '', cfg.ativo ? aoPedir(cfg, texto) : ''].filter(Boolean);
+    return partes.length ? saida({ additionalContext: partes.join('\n\n') }) : null;
+  }
   if (!cfg.ativo) return null;
   if (evento === 'SubagentStop') {
     achar(cfg, e);
@@ -153,10 +176,6 @@ export function tratar(e) {
     return r?.cobrar ? { decision: 'block', reason: `[kit] ${r.cobrar.texto}` } : null;
   }
   if (evento === 'SessionStart') return saida({ additionalContext: aoIniciar(cfg) });
-  if (evento === 'UserPromptSubmit') {
-    const c = aoPedir(cfg, String(e.prompt || ''));
-    return c ? saida({ additionalContext: c }) : null;
-  }
   if (evento === 'Stop') {
     // Com agente trabalhando em segundo plano o teste ainda pode estar vermelho de propósito.
     if ((e.background_tasks || []).some((b) => b.status === 'running')) return null;

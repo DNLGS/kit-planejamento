@@ -262,27 +262,27 @@ const normal = (c) => barras(c).replace(/(?<!:)\/{2,}/g, '/').replace(/^rtk\s+(p
 // Literais seguros de busca ('...' ou "..." sem $ nem `) permitem alternação regex (A|B) sem liberar pipe ou expansão.
 const semLiteralBusca = (s) => s.replace(/'[^'\r\n]*'|"[^"$`\r\n]*"/g, "''");
 const EH_BUSCA = /\b(grep|rg|select-string)\b/i;
-const BUSCA_SHELL = /^(git(?:\s+-C\s+(?:"[^"$`\r\n]+"|'[^'\r\n]+'|[^\s"'`$;|&<>]+))?\s+grep|rg|grep|select-string)\s+/i;
-const BUSCA_PERIGOSA = /(?:^|\s)(--pre(?:-glob)?|--no-index|--open-files-in-pager|-O)(?:=|\s|$)/i;
+const BUSCA_SHELL = /^(git(?:\s+-C\s+(?:"[^"$`\r\n]+"|'[^'\r\n]+'|[^\s"'`$;|&<>]+))?\s+(?:grep\s+|ls-files(?:\s+|$))|(?:rg|grep|select-string)\s+|(?:get-childitem|gci)(?:\s+|$))/i;
+const BUSCA_PERIGOSA = /(?:^|\s)(--pre(?:-glob)?|--no-index|--open-files-in-pager|-O|-Force)(?:=|\s|$)/i;
 const FLAG_PADRAO = /^(-e|--regexp|-Pattern)$/i;
 
-// Perfis com busca livre (revisor, leitor, construtor) podem rodar busca somente-leitura no projeto quando a IA só tem shell.
+// Perfis com busca livre (revisor, leitor, construtor) podem rodar busca/listagem somente-leitura no projeto quando a IA só tem shell.
 function ehBuscaLivreSegura(ctx, perfil, cmd) {
   if (!perfil.busca && perfil.le !== 'projeto') return false;
   if (!BUSCA_SHELL.test(cmd) || BUSCA_PERIGOSA.test(cmd)) return false;
   if (META.test(semLiteralBusca(cmd)) || comandoTocaSegredo(cmd)) return false;
   const raiz = path.resolve(ctx.worktree || ctx.cfg.raiz);
-  const gitC = cmd.match(/^git\s+-C\s+("[^"$`\r\n]+"|'[^'\r\n]+'|[^\s"'`$;|&<>]+)\s+grep\s+/i);
+  const gitC = cmd.match(/^git\s+-C\s+("[^"$`\r\n]+"|'[^'\r\n]+'|[^\s"'`$;|&<>]+)\s+(grep|ls-files)(?:\s+|$)/i);
   if (gitC) {
     const pasta = desaspar(gitC[1]);
-    if (/^\.\.(?:[\\/]|$)|[\\/]\.\.(?:[\\/]|$)/.test(pasta)) return false;
+    if (/^\.\.(?:[\\/]|$)|[\\/]\.\.(?:[\\/]|$)|^~(?:[\\/]|$)/.test(pasta)) return false;
     if (relativo(raiz, path.resolve(ctx.dir || raiz, pasta)) === null) return false;
   }
-  const gitGrep = Boolean(gitC) || /^git\s+grep\s+/i.test(cmd);
+  const gitGrep = Boolean(gitC && gitC[2].toLowerCase() === 'grep') || /^git\s+grep\s+/i.test(cmd);
   const tokens = cmd.match(/"[^"]*"|'[^']*'|\S+/g) || [];
   for (let i = 1; i < tokens.length; i++) {
     const t = tokens[i].replace(/^["']|["']$/g, '');
-    if (/^\.\.(?:[\\/]|$)|[\\/]\.\.(?:[\\/]|$)/.test(t)) return false;
+    if (/^\.\.(?:[\\/]|$)|[\\/]\.\.(?:[\\/]|$)|^~(?:[\\/]|$)/.test(t)) return false;
     if (gitGrep || FLAG_PADRAO.test(tokens[i - 1])) continue;
     if (/^[a-zA-Z]:[\\/]/.test(t) && process.platform !== 'win32') return false;
     if ((/^[a-zA-Z]:[\\/]/.test(t) || /^\/[^/\s]/.test(t)) && relativo(raiz, path.resolve(ctx.dir || raiz, t)) === null) return false;
@@ -424,7 +424,7 @@ function rodar(ctx, perfil) {
   }) || ehParteDoFormato(cmd, lista.map(normal))) return null;
   if (COPIA.test(cmd)) return `${perfil.base}: ${SEM_COPIA}`;
   const dicaBusca = perfil.busca || perfil.le === 'projeto'
-    ? ' Para busca no projeto inteiro, use um comando simples: git grep -n "<termo>" | rg | Select-String (sem ;, |, $ ou subexpressões).'
+    ? ' Para busca/listagem no projeto inteiro, use um comando simples: git grep -n "<termo>" | git ls-files | rg | Select-String (sem ;, |, $ ou subexpressões).'
     : '';
   const dicaExtras = ['teste', 'codigo'].includes(perfil.escreve)
     ? 'comando fixo do projeto entra em comandosExtras (lista ou por agente) no .kit/config.json'

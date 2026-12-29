@@ -6,8 +6,10 @@ import { encerrar, preparar, vincular } from '../../nucleo/despacho.mjs';
 import { emAndamento, lerEstado } from '../../nucleo/estado.mjs';
 import { antes, aoIniciar, aoPedir, depoisDeEditar, motivoFalha, pedirBuild, precisaTestar } from '../../nucleo/eventos.mjs';
 import { registrarErro } from '../../nucleo/melhorias.mjs';
+import { verificarModeloComando } from '../../nucleo/sessao.mjs';
 import { rodarSuite } from '../../nucleo/testes.mjs';
 import { comandoCli, papelDe } from '../gerar.mjs';
+import { modeloSubagenteAntigravity } from '../modelos.mjs';
 
 const ACAO = {
   read_file: 'ler', view_file: 'ler', view_file_outline: 'ler', view_code_item: 'ler',
@@ -107,6 +109,20 @@ function usoDe(arquivo) {
   return (entrada || saida || cache) ? { modelo, entrada, saida, cache } : null;
 }
 
+function ultimoModeloDe(arquivo) {
+  const alvo = caminhoTranscript(arquivo);
+  if (!alvo) return '';
+  try {
+    const linhas = fs.readFileSync(alvo, 'utf8').trim().split(/\r?\n/).slice(-40).reverse();
+    for (const l of linhas) {
+      let j;
+      try { j = JSON.parse(l); } catch { continue; }
+      if (j?.model) return String(j.model);
+    }
+  } catch { /* sem transcrição ainda */ }
+  return '';
+}
+
 function acharSub(cfg, e) {
   const id = e.conversationId;
   if (!id || !cfg.ativo) return null;
@@ -158,9 +174,11 @@ export function tratar(e) {
       const r = preparar({ cfg, agente, prompt, ia: 'antigravity', cli: comandoCli(), sessao: e.conversationId });
       if (r.negar) return negar(r.negar);
       const modeloCfg = cfg.ias?.antigravity?.[papelDe(agente)];
+      const modeloPai = String(e.modelName || '').trim() || ultimoModeloDe(e.transcriptPath);
+      const modeloSub = modeloSubagenteAntigravity(modeloCfg, modeloPai);
       const overwrite = {};
       if (r.prompt !== prompt) overwrite.Prompt = r.prompt;
-      if (modeloCfg && modeloCfg !== 'inherit') overwrite.Model = modeloCfg;
+      if (modeloSub) overwrite.Model = modeloSub;
       return Object.keys(overwrite).length ? { decision: 'allow', overwrite } : {};
     }
 
@@ -188,19 +206,28 @@ export function tratar(e) {
     return aviso ? injetar(`[kit] ${aviso}`) : {};
   }
 
+  if (evento === 'PreInvocation') {
+    if (acharSub(cfg, e)) return {};
+    if (Number(e.invocationNum || 0) !== 0) return {};
+    const entrada = String(e.lastUserInput || '');
+    const modeloAtual = String(e.modelName || '').trim() || ultimoModeloDe(e.transcriptPath);
+    const ver = verificarModeloComando({ cfg, ia: 'antigravity', texto: entrada, modeloAtual });
+    if (ver?.bloquear) {
+      return {
+        injectSteps: [{ errorMessage: { userMessage: `[kit] ${ver.bloquear}` } }],
+        terminationBehavior: 'terminate',
+      };
+    }
+    const partes = [ver?.aviso ? `[kit] ${ver.aviso}` : '', cfg.ativo ? aoPedir(cfg, entrada) : ''].filter(Boolean);
+    return partes.length ? injetar(partes.join('\n\n')) : {};
+  }
+
   if (!cfg.ativo) return evento === 'Stop' ? { decision: 'allow' } : {};
 
   if (evento === 'SessionStart') {
     if (acharSub(cfg, e)) return {};
     const txt = aoIniciar(cfg);
     return txt ? injetar(txt) : {};
-  }
-
-  if (evento === 'PreInvocation') {
-    if (acharSub(cfg, e)) return {};
-    if (Number(e.invocationNum || 0) !== 0) return {};
-    const c = aoPedir(cfg, String(e.lastUserInput || ''));
-    return c ? injetar(c) : {};
   }
 
   if (evento === 'Stop') {

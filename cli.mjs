@@ -31,12 +31,14 @@ import { iniciarServidorPainel } from './nucleo/painel.mjs';
 import { avisoRunner, criar, descartar, integrar, ver } from './nucleo/paralelo.mjs';
 import { publicar } from './nucleo/publicar.mjs';
 import { detectarIa, executarSessaoCli, lerPendencias, pausarRodar, registrarPendencia, removerPendencia, rodarFila, verificarIa } from './nucleo/rodar.mjs';
+import { iniciarSessaoInterativa } from './nucleo/sessao.mjs';
 import { acharTask, impeditivos, listarTasks, prontas, validar } from './nucleo/tarefas.mjs';
 import { rodarSuite } from './nucleo/testes.mjs';
 
 const [cmd = 'ajuda', ...resto] = process.argv.slice(2);
-const COM_VALOR = new Set(['--forcar', '--ia', '--modelo', '--esforco', '--modelos', '--limite', '--minutos', '--minutos-total', '--custo-max', '--fonte', '--projeto', '--auto-aplicar', '--task', '--pasta', '--ler', '--fallback', '--max-passos', '--porta', '--tentativas', '--rodadas', '--casos', '--opcoes', '--salvar', '--contexto', '--chave-env']);
+const COM_VALOR = new Set(['--forcar', '--ia', '--modelo', '--esforco', '--modelos', '--limite', '--minutos', '--minutos-total', '--custo-max', '--fonte', '--projeto', '--auto-aplicar', '--task', '--pasta', '--ler', '--fallback', '--max-passos', '--porta', '--tentativas', '--rodadas', '--casos', '--opcoes', '--salvar', '--contexto', '--chave-env', '--config', '--platform']);
 const OPCOES = {
+  compilar: ['--config', '--platform'],
   concluir: ['--forcar'],
   desfazer: ['--sem-git', '--simular'],
   limpar: ['--simular', '--worktrees', '--temp', '--logs', '--tudo'],
@@ -46,10 +48,16 @@ const OPCOES = {
   melhorias: ['--normal'],
   custo: ['--todos'],
   rodar: ['--ia', '--modelo', '--esforco', '--limite', '--minutos', '--minutos-total', '--custo-max', '--sem-commits', '--simular', '--sem-autocorrigir'],
+  planejar: ['--ia', '--modelo', '--esforco', '--simular'],
+  novo: ['--ia', '--modelo', '--esforco', '--simular'],
+  investigar: ['--ia', '--modelo', '--esforco', '--simular'],
+  executar: ['--ia', '--modelo', '--esforco', '--simular'],
+  revisar: ['--ia', '--modelo', '--esforco', '--simular'],
   autocorrigir: ['--ia', '--modelo', '--esforco', '--projeto', '--fonte', '--auto-aplicar'],
   local: ['--task', '--pasta', '--ler', '--modelo', '--modelos', '--fallback', '--pensar', '--sem-pensar', '--sem-fallback', '--com-fallback', '--tentativas', '--max-passos', '--no-projeto', '--rodadas', '--casos', '--opcoes', '--salvar', '--listar', '--contexto'],
   painel: ['--porta', '--abrir'],
-  configurar: ['--maquina', '--chave-env', '--contexto', '--sem-partes', '--com-partes'],
+  configurar: ['--maquina', '--global', '--chave-env', '--contexto', '--sem-partes', '--com-partes'],
+  'configurar-global': ['--chave-env', '--contexto', '--sem-partes', '--com-partes', '--ia', '--modelo', '--esforco', '--simular', '--chat'],
   sincronizar: ['--simular'],
   migrar: ['--simular'],
   instalar: ['--remover', '--ia', '--simular'],
@@ -72,6 +80,28 @@ const tirarVazias = (raiz) => {
   for (const d of [path.join(raiz, '.kit', 'fila'), path.join(raiz, '.kit')]) if (fs.existsSync(d) && !fs.readdirSync(d).length) fs.rmdirSync(d);
 };
 const id = (v) => { const m = String(v || '').match(/^T-\d+[a-z]?$/); if (!m) throw new Error('informe a task, por exemplo T-012'); return m[0]; };
+
+function lancar(comando, pedido = args.join(' ')) {
+  const ia = valorDe('ia');
+  if (ia && !IAS[ia]) throw new Error(`--ia aceita: ${Object.keys(IAS).join(', ')}`);
+  const esforco = valorDe('esforco');
+  if (esforco) {
+    const iaEfetiva = detectarIa(ia);
+    const validos = iaEfetiva === 'antigravity' ? ESFORCOS_ANTIGRAVITY : ESFORCOS_CLAUDE;
+    if (!validos.includes(esforco)) throw new Error(`--esforco em ${iaEfetiva} aceita: ${validos.join(', ')}`);
+  }
+  const r = iniciarSessaoInterativa(lerConfig(process.cwd()), {
+    comando,
+    pedido,
+    ia,
+    modelo: valorDe('modelo'),
+    esforco,
+    simular: op('simular'),
+    cwd: process.cwd(),
+  });
+  if (r.texto) dizer(r.texto);
+  else if (r.status) process.exitCode = r.status;
+}
 
 const COMANDOS = {
   andamento() {
@@ -126,7 +156,7 @@ const COMANDOS = {
   },
 
   compilar() {
-    const r = compilar(lerConfig(process.cwd()), { sessao });
+    const r = compilar(lerConfig(process.cwd()), { sessao, config: valorDe('config'), platform: valorDe('platform') });
     dizer(r.texto);
     if (r.status !== 'PASSOU') process.exitCode = 1;
   },
@@ -324,6 +354,12 @@ const COMANDOS = {
       dizer(`\nTOTAL: ${total.vezes} execuções · ${min(total.ms)}${tok(total)}`);
     }
   },
+
+  planejar: () => lancar('planejar'),
+  novo: () => lancar('novo'),
+  investigar: () => lancar('investigar'),
+  executar: () => lancar('executar'),
+  revisar: () => lancar('revisar'),
 
   rodar() {
     const c = projeto();
@@ -539,10 +575,11 @@ const COMANDOS = {
     }
   },
 
-  // Nuvem, Ollama e provedores OpenAI-compatible por papel, no projeto ou (--maquina) em todos. Só a chave pedida é gravada.
-  async configurar() {
-    const [ia, papel, valor, extraValor] = args;
-    const maquina = op('maquina') || (!ia && !lerConfig(process.cwd()).ativo);
+  // Nuvem, Ollama e provedores OpenAI-compatible por papel, no projeto ou (--maquina/--global) em todos. Só a chave pedida é gravada.
+  async configurar({ forcarMaquina = false } = {}) {
+    const listaArgs = !forcarMaquina && args[0] === 'global' ? args.slice(1) : args;
+    const [ia, papel, valor, extraValor] = listaArgs;
+    const maquina = forcarMaquina || op('maquina') || op('global') || args[0] === 'global' || (!ia && !lerConfig(process.cwd()).ativo);
     const c = maquina ? lerPadrao() : projeto();
     if (ia) {
       const ehProvedor = ia === 'local' && papel === 'provedor';
@@ -624,6 +661,11 @@ const COMANDOS = {
       : 'Ollama desligado: tudo na nuvem. Para ligar: configurar local ativo sim');
     const e = maquina ? [] : especialidades(c);
     if (e.length) dizer(`especialidades: ${e.map((x) => x.nome).join(', ')}`);
+  },
+
+  async 'configurar-global'() {
+    if (op('chat')) return lancar('configurar-global');
+    await COMANDOS.configurar({ forcarMaquina: true });
   },
 
   especialidade() {
@@ -778,7 +820,7 @@ const AJUDA_CMD = {
   ler: 'uso: ler <arquivo> [início-fim]',
   trocar: 'uso: trocar <arquivo>',
   testar: 'uso: testar',
-  compilar: 'uso: compilar',
+  compilar: 'uso: compilar [--config Release] [--platform Win32]',
   concluir: 'uso: concluir T-012 [--forcar "<motivo>"]',
   desfazer: 'uso: desfazer T-012 [--sem-git] [--simular]',
   limpar: 'uso: limpar [--simular] [--worktrees] [--temp] [--logs] [--tudo]',
@@ -792,11 +834,17 @@ const AJUDA_CMD = {
   melhorias: 'uso: melhorias [anotar "<texto>" | resolver <código,código|todas> [--normal]]',
   custo: 'uso: custo [T-012] [--todos]',
   rodar: 'uso: rodar [alvo | pausar | retomar] [--ia antigravity|claude|opencode] [--modelo <m[#esforço]>] [--esforco <nível>] [--limite N] [--minutos N] [--minutos-total N] [--custo-max USD] [--sem-commits] [--simular] [--sem-autocorrigir]',
+  planejar: 'uso: planejar ["<pedido>"] [--ia antigravity|claude|opencode] [--modelo <m[#esforço]>] [--esforco <nível>] [--simular]',
+  novo: 'uso: novo ["<ideia>"] [--ia antigravity|claude|opencode] [--modelo <m[#esforço]>] [--esforco <nível>] [--simular]',
+  investigar: 'uso: investigar ["<sintoma>"] [--ia antigravity|claude|opencode] [--modelo <m[#esforço]>] [--esforco <nível>] [--simular]',
+  executar: 'uso: executar [alvo] [--ia antigravity|claude|opencode] [--modelo <m[#esforço]>] [--esforco <nível>] [--simular]',
+  revisar: 'uso: revisar [alvo] [--ia antigravity|claude|opencode] [--modelo <m[#esforço]>] [--esforco <nível>] [--simular]',
   autocorrigir: 'uso: autocorrigir [--ia antigravity|claude|opencode] [--modelo <m[#esforço]>] [--esforco <nível>] [--projeto <nome>] [--fonte <dir>] [--auto-aplicar tudo|seguro|nunca]',
   local: 'uso: local status | local ligar | local regras | local guia [arquivo|linguagem] | local modelo <m> [--fallback <m2>] [--no-projeto] | local benchmark [--listar] [--modelos m1,m2] [--rodadas N] [--casos id1,id2] [--tentativas N] [--com-fallback] [--pensar|--sem-pensar] [--opcoes \'{...}\'] [--salvar arq.json] | local <agente> [--task T-012] [--pasta <dir>] [--ler "<arqs>"] [--modelo <m>] [--pensar|--sem-pensar] [--tentativas N] [--sem-fallback] "<instrução>"',
   painel: 'uso: painel [--porta 4789] [--abrir]',
   modelos: 'uso: modelos [filtro]',
-  configurar: 'uso: configurar [--maquina] [<ia> <papel> <modelo#esforço|->] | configurar [--maquina] local ativo <sim|nao> | local modelo|fallback <m|-> | local provedor <nome> <url|-> [--chave-env VAR] [--contexto N] [--sem-partes] | local <papel> <m|-|nuvem>',
+  configurar: 'uso: configurar [--maquina|--global|global] [<ia> <papel> <modelo#esforço|->] | configurar [--maquina|--global] local ativo <sim|nao> | local modelo|fallback <m|-> | local provedor <nome> <url|-> [--chave-env VAR] [--contexto N] [--sem-partes] | local <papel> <m|-|nuvem>',
+  'configurar-global': 'uso: configurar-global [<ia> <papel> <modelo#esforço|->] | configurar-global local ... | configurar-global --chat [--ia antigravity|claude|opencode]',
   especialidade: 'uso: especialidade <area> "<quando usar>"',
   sincronizar: 'uso: sincronizar [--simular]',
   iniciar: 'uso: iniciar [docsDir]',

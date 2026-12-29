@@ -16,6 +16,17 @@ export const IAS = {
 const EVENTOS = { PreToolUse: 30, PostToolUse: 90, SubagentStop: 30, SessionStart: 30, UserPromptSubmit: 15, Stop: 600 };
 const registro = () => path.join(INSTALADO(), 'instalado.json');
 const doKit = (h) => /\.kit-agentes[\\/]/.test(JSON.stringify(h));
+export const BIN_GLOBAL = () => path.join(CASA(), '.local', 'bin');
+
+function shimsCli() {
+  const cli = path.join(INSTALADO(), 'cli.mjs');
+  const posix = `#!/bin/sh\n# ${MARCA}\nexec node "${barras(cli)}" "$@"\n`;
+  const cmd = `@echo off\r\n:: ${MARCA}\r\nnode "${cli}" %*\r\n`;
+  return {
+    kit: posix,
+    ...(process.platform === 'win32' ? { 'kit.cmd': cmd } : {}),
+  };
+}
 
 // Troca só as entradas do kit; o resto do settings.json fica como está.
 export function ajustarSettings(s, instalar) {
@@ -54,7 +65,7 @@ function operador(simular) {
     },
     escrever(f, texto) {
       // O git pode ter trocado a quebra de linha no checkout.
-      if (fs.existsSync(f) && fs.readFileSync(f, 'utf8').replace(/\r\n/g, '\n') === texto) return;
+      if (fs.existsSync(f) && fs.readFileSync(f, 'utf8').replace(/\r\n/g, '\n') === texto.replace(/\r\n/g, '\n')) return;
       if (fs.existsSync(f) && !fs.readFileSync(f, 'utf8').slice(0, 3000).includes(MARCA)) this.guardar(f);
       faz(`${fs.existsSync(f) ? 'atualiza' : 'cria'} ${f}`, () => { fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, texto); });
     },
@@ -84,6 +95,15 @@ export function instalar({ ias = Object.keys(IAS), simular = false } = {}) {
   }
   const padrao = lerJson(path.join(INSTALADO(), 'padrao.json')).valor || {};
   const arquivos = [];
+  const dirBin = BIN_GLOBAL();
+  for (const [nome, texto] of Object.entries(shimsCli())) {
+    const f = path.join(dirBin, nome);
+    op.escrever(f, texto);
+    if (!simular && nome === 'kit' && process.platform !== 'win32') {
+      try { fs.chmodSync(f, 0o755); } catch { /* ok */ }
+    }
+    arquivos.push(f);
+  }
   for (const ia of ias) {
     const dir = IAS[ia].dir();
     for (const [rel, texto] of Object.entries(globais(ia, padrao.ias))) {
@@ -124,6 +144,7 @@ export function remover({ simular = false } = {}) {
     op.apagar(f);
     const ia = reg.ias.find((x) => IAS[x] && f.startsWith(IAS[x].dir() + path.sep));
     if (!simular && ia) limparVazias(f, ia === 'antigravity' ? path.dirname(IAS[ia].dir()) : IAS[ia].dir());
+    else if (!simular && f.startsWith(BIN_GLOBAL() + path.sep)) limparVazias(f, path.dirname(BIN_GLOBAL()));
   }
   if (reg.ias.includes('claude')) {
     const f = path.join(IAS.claude.dir(), 'settings.json');

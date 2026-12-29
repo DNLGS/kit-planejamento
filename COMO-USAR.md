@@ -24,12 +24,24 @@ Pule se o projeto já tem a pasta `.kit`.
 
 **`/kit-configurar`**: escolhe qual modelo faz cada serviço, na nuvem ou no Ollama. Sem nada, aplica uma sugestão para a nuvem e mostra a tabela; ajuste o que quiser depois. Vale só neste projeto, a não ser que você peça para todos.
 
+**`/kit-configurar-global`**: igual ao `/kit-configurar`, mas grava sempre na configuração global da máquina (`~/.kit-agentes/padrao.json`), valendo em todos os projetos. O papel `planejar` também define o modelo exigido pela trava de `/kit-planejar`, `/kit-novo` e `/kit-investigar` e usado ao abrir pelo terminal (`kit planejar`, `kit novo`, `kit investigar`).
+
 ```
+/kit-configurar-global
 /kit-configurar
 /kit-configurar programar sonnet#medium
 /kit-configurar programar sonnet#medium em todos os projetos
 /kit-configurar local ativo sim
 /kit-configurar local programar qwen3.5:9b
+```
+
+No terminal (já abre a sessão interativa no modelo certo configurado para o papel):
+
+```powershell
+kit configurar-global antigravity planejar "Gemini Neon (High)"
+kit planejar "o que você quer"
+kit novo "ideia do projeto"
+kit executar
 ```
 
 Depois, feche e reabra a IA.
@@ -104,7 +116,9 @@ Com o agente local ativo, o kit liga o Ollama sozinho antes de cada lote. Se ele
 | Criar algo novo | `/kit-planejar` e depois `/kit-executar` |
 | Só conferir o que mudou | `/kit-revisar` |
 | Saber onde parei | `/kit-andamento` |
-| Trocar a IA de um serviço | `/kit-configurar` |
+| Trocar a IA de um serviço neste projeto | `/kit-configurar` |
+| Configurar os modelos globais (todos os projetos) | `/kit-configurar-global` ou `kit configurar-global` |
+| Iniciar planejamento/execução direto no modelo certo | `kit planejar "..."`, `kit novo "..."`, `kit executar` |
 | Reclamar do kit ou ver o que corrigir nele | `/kit-melhorias` |
 
 ## Bom saber

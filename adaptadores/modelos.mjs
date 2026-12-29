@@ -1,6 +1,8 @@
 // Modelos que cada IA aceita de verdade, para não gravar combinação que não existe.
 import { execSync } from 'node:child_process';
-import { lerModelo } from '../nucleo/config.mjs';
+import fs from 'node:fs';
+import path from 'node:path';
+import { INSTALADO, lerModelo } from '../nucleo/config.mjs';
 
 const CLAUDE = /^(haiku|sonnet|opus|fable|inherit|claude-[\w.-]+)$/;
 export const ESFORCOS_CLAUDE = ['low', 'medium', 'high', 'xhigh', 'max'];
@@ -9,17 +11,90 @@ export const ANTIGRAVITY_PRESET = /^(inherit|flash_lite|flash|pro)$/;
 export const ANTIGRAVITY_EXPLICITO = /^(?:(?:Gemini|Claude)\s+[\w.-]+(?:\s+[\w.-]+)*\s+\((?:Low|Medium|High|XHigh)\)|Orchestrator\s+\([\w.-]+\))$/;
 const ANTIGRAVITY_CLI = /^(?:gemini|claude)-[\w.-]+$/;
 
+const PRESET_LITE = /(?:^|[\s()._-])(lite|haiku)(?:$|[\s()._-])/i;
+const PRESET_FLASH = /(?:^|[\s()._-])(helium|hydrogen|sonnet|flash)(?:$|[\s()._-])/i;
+const PRESET_PRO = /(?:^|[\s()._-])(neon|carbon|argon|opus|orchestrator|pro)(?:$|[\s()._-])/i;
+const EH_CLAUDE_AGY = /\b(claude|sonnet|opus|haiku|fable)\b/i;
+const EH_GEMINI_AGY = /\b(gemini|neon|carbon|helium|hydrogen|argon|orchestrator)\b/i;
+
+export function mapearPresetAntigravity(modelo) {
+  const s = String(modelo || '').trim();
+  if (!s || s === 'inherit') return '';
+  if (ANTIGRAVITY_PRESET.test(s)) return s;
+  if (PRESET_LITE.test(s)) return 'flash_lite';
+  if (PRESET_FLASH.test(s)) return 'flash';
+  if (PRESET_PRO.test(s)) return 'pro';
+  return '';
+}
+
+// No Antigravity, quando a sessão pai está em Claude (ou família incompatível), invoke_subagent
+// aceita só presets (inherit/flash_lite/flash/pro) e rejeita nomes explícitos como "Gemini Carbon (High)".
+export function modeloSubagenteAntigravity(modeloCfg, modeloPai = '') {
+  const cfg = lerModelo(String(modeloCfg || '').trim())?.modelo || '';
+  if (!cfg || cfg === 'inherit') return '';
+  if (ANTIGRAVITY_PRESET.test(cfg)) return cfg;
+  const pai = String(modeloPai || '').trim();
+  const paiClaude = EH_CLAUDE_AGY.test(pai);
+  const paiGemini = !paiClaude && EH_GEMINI_AGY.test(pai);
+  const cfgClaude = /^claude\b/i.test(cfg);
+  if (!ANTIGRAVITY_EXPLICITO.test(cfg) || paiClaude || (paiGemini && cfgClaude)) {
+    return mapearPresetAntigravity(cfg);
+  }
+  return cfg;
+}
+
+const TTL_OPENCODE_MS = 60000;
 let cache;
-export function doOpencode() {
-  if (cache) return cache;
-  const ler = () => JSON.parse(execSync('opencode api get /api/model', { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 60000, maxBuffer: 50e6, windowsHide: true })).data || [];
-  let dados = ler();
-  if (!dados.length) dados = ler(); // o servidor carrega a lista na primeira chamada
-  cache = dados.filter((m) => m.enabled !== false).map((m) => {
+export function limparCacheOpencode() { cache = null; }
+
+function esperarSincrono(ms) {
+  if (ms <= 0) return;
+  try { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms); } catch { /* sem espera */ }
+}
+
+export function doOpencode({ ttlMs = TTL_OPENCODE_MS, executar = execSync, pausaMs = 500, tentativas = 3 } = {}) {
+  const pasta = INSTALADO();
+  if (ttlMs > 0 && cache && cache.pasta === pasta && Date.now() - cache.quando < ttlMs) return cache.lista;
+  const arqCache = path.join(pasta, 'opencode-modelos.cache.json');
+  if (ttlMs > 0) {
+    try {
+      const salvo = JSON.parse(fs.readFileSync(arqCache, 'utf8'));
+      if (Array.isArray(salvo?.modelos) && salvo.modelos.length && Date.now() - Number(salvo.quando || 0) < ttlMs) {
+        cache = { pasta, quando: salvo.quando, lista: salvo.modelos };
+        return salvo.modelos;
+      }
+    } catch { /* sem cache em disco ou inválido */ }
+  }
+  const ler = () => JSON.parse(executar('opencode api get /api/model', { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 60000, maxBuffer: 50e6, windowsHide: true })).data || [];
+  let dados = [];
+  let ultimoErro = null;
+  const maxTentativas = Math.max(1, tentativas);
+  for (let i = 0; i < maxTentativas; i++) {
+    try {
+      dados = ler();
+      ultimoErro = null;
+      if (dados.length) break;
+    } catch (e) {
+      ultimoErro = e;
+    }
+    if (i + 1 < maxTentativas) esperarSincrono(pausaMs);
+  }
+  if (ultimoErro && !dados.length) throw ultimoErro;
+  const lista = dados.filter((m) => m.enabled !== false).map((m) => {
     const custo = Array.isArray(m.cost) ? m.cost[0] : m.cost;
     return { id: `${m.providerID}/${m.id}`, familia: String(m.family || m.id).split('-')[0], entrada: custo?.input, saida: custo?.output, esforcos: (m.variants || []).map((v) => v.id) };
   }).sort((a, b) => (a.saida ?? 0) - (b.saida ?? 0));
-  return cache;
+  if (lista.length) {
+    const quando = Date.now();
+    cache = { pasta, quando, lista };
+    if (ttlMs > 0) {
+      try {
+        fs.mkdirSync(path.dirname(arqCache), { recursive: true });
+        fs.writeFileSync(arqCache, JSON.stringify({ quando, modelos: lista }));
+      } catch { /* cache em disco é opcional */ }
+    }
+  }
+  return lista;
 }
 
 // Devolve { erro } ou { avisos }.
@@ -47,6 +122,7 @@ export function conferirModelo(ia, papel, valor, atuais = {}) {
     return { avisos: [] };
   }
   const lista = doOpencode();
+  if (!lista.length) return { erro: 'não consegui obter a lista de modelos do OpenCode (veio vazia). Tente de novo em alguns segundos' };
   const m = lista.find((x) => x.id === modelo);
   if (!m) return { erro: `modelo "${modelo}" não existe no seu OpenCode. Veja: modelos ${modelo.split('/').pop().split('-')[0]}` };
   if (esforco && !m.esforcos.includes(esforco)) return { erro: `${modelo} aceita esforço: ${m.esforcos.join(', ') || 'nenhum'}` };

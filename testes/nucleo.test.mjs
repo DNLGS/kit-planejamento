@@ -221,7 +221,7 @@ test('escopo: LER com arquivo de docs não estreita a busca do planejador em doc
   assert.match(d('buscar', 'docs/arquivo'), /arquivo morto/);
   assert.match(d('editar', 'src/cte.mjs'), /só escreve em docs/);
   assert.match(d('buscar', 'docs', 'programador'), /fora do escopo/);
-  assert.match(montar({ cfg: p.cfg, ia: 'claude', agente: 'planejador', liberados }), /Busca: docs\/ inteira; fora dela, só os arquivos de LER/);
+  assert.match(montar({ cfg: p.cfg, ia: 'claude', agente: 'planejador', liberados }), /Busca: docs\/ inteira \(exceto docs\/arquivo\/, que é arquivo morto\); fora dela, só os arquivos de LER/);
 });
 
 test('escopo: leitor, planejador, escriba, revisor, verificador e construtor', (t) => {
@@ -288,7 +288,7 @@ test('segurança: texto só citado passa; o que pode ser executado continua barr
   assert.equal(semDados('npm test'), 'npm test');
 });
 
-test('melhorias: avisa o que voltou depois de corrigido, menos trava normal, e guarda a versão', (t) => {
+test('melhorias: avisa o que voltou depois de corrigido, ignora trava normal e guarda a versão', (t) => {
   const p = usar(t);
   const achar = (texto) => listarMelhorias().find((g) => g.texto === texto);
   for (const texto of ['defeito volta', 'trava normal']) registrar(p.cfg, { tipo: 'bloqueio', texto });
@@ -296,9 +296,10 @@ test('melhorias: avisa o que voltou depois de corrigido, menos trava normal, e g
   resolverMelhorias([achar('defeito volta').chave]);
   resolverMelhorias([achar('trava normal').chave], { normal: true });
   assert.equal(achar('defeito volta'), undefined);
-  for (const texto of ['trava normal', 'defeito volta']) registrar(p.cfg, { tipo: 'bloqueio', texto });
+  assert.equal(registrar(p.cfg, { tipo: 'bloqueio', texto: 'trava normal' }), false);
+  assert.equal(registrar(p.cfg, { tipo: 'bloqueio', texto: 'defeito volta' }), true);
   assert.match(achar('defeito volta').voltou, /^\d{4}-/);
-  assert.equal(achar('trava normal').voltou, undefined);
+  assert.equal(achar('trava normal'), undefined);
   assert.equal(listarMelhorias()[0].texto, 'defeito volta');
   assert.match(resumo(p.cfg), /1 VOLTARAM/);
 });
@@ -934,6 +935,13 @@ test('build Delphi: escolhe o Studio pela versão, compila fora do projeto e dev
   const { comando } = comandoBuild(p.cfg);
   assert.match(comando, /Studio\\15\.0\\bin\\rsvars\.bat" && MSBuild\.exe "App\.dproj"/);
   assert.match(comando, /DCC_ExeOutput="[^"]*kit-build/);
+  assert.doesNotMatch(comando, /\/p:Config=|\/p:Platform=/);
+  const comCfg = comandoBuild({ ...p.cfg, build: { config: 'Release', platform: 'Win32' } });
+  assert.match(comCfg.comando, /MSBuild\.exe "App\.dproj" \/t:Build \/p:Config=Release \/p:Platform=Win32 \/p:DCC_ExeOutput=/);
+  assert.equal(comCfg.preservar.length, 1);
+  const comFlag = comandoBuild({ ...p.cfg, build: { config: 'Release', platform: 'Win32' } }, { config: 'Debug', platform: 'Win64' });
+  assert.match(comFlag.comando, /\/p:Config=Debug \/p:Platform=Win64/);
+  assert.throws(() => comandoBuild(p.cfg, { config: 'Release && whoami' }), /config de build inválida/);
   const r = compilar(p.cfg);
   assert.equal(r.status, 'FALHOU');
   assert.match(r.texto, /## Erros\nu\.pas\(3\): error E2003/);
@@ -1497,10 +1505,14 @@ test('escopo: comandosExtras alcança revisor, busca somente-leitura segura pass
   assert.equal(d('programador-emissor', 'shell', null, { comando: 'wsl docker run --rm --entrypoint grep donds-emissor:testes -rn "TManifesto|TMDFe" /opt/acbr' }), null);
   assert.ok(d('revisor', 'shell', null, { comando: 'wsl docker run --rm --entrypoint grep donds-emissor:testes -rn "$(whoami)" /opt/acbr' }));
 
-  // Busca somente-leitura segura passa no revisor e leitor; encadeamento, expansão, flags perigosas, segredo e fora da raiz são barrados.
+  // Busca e listagem somente-leitura seguras passam no revisor e leitor; encadeamento, expansão, flags perigosas, segredo e fora da raiz são barrados.
   assert.equal(d('revisor', 'shell', null, { comando: 'git grep -n "PrepararCte\\|PrepararMdfe"' }), null);
   assert.equal(d('revisor', 'shell', null, { comando: 'Select-String -Path src/*.mjs -Pattern "foo|bar"' }), null);
   assert.equal(d('leitor', 'shell', null, { comando: 'rg -n "foo|bar" src/' }), null);
+  assert.equal(d('leitor', 'shell', null, { comando: 'git ls-files "*.mjs"' }), null);
+  assert.equal(d('leitor', 'shell', null, { comando: 'git ls-files' }), null);
+  assert.equal(d('leitor', 'shell', null, { comando: 'rg --files src/' }), null);
+  assert.equal(d('leitor', 'shell', null, { comando: 'Get-ChildItem -Recurse -Filter "*.mjs"' }), null);
   for (const c of [
     'git status -s; git grep -n "foo"',
     'git grep -n "foo"; rm -rf .',
@@ -1510,6 +1522,11 @@ test('escopo: comandosExtras alcança revisor, busca somente-leitura segura pass
     'grep "SECRET" .env',
     'Select-String -Path "../fora.txt" -Pattern "foo"',
     'Select-String -Path "C:/Windows/win.ini" -Pattern "foo"',
+    'git ls-files; rm -rf .',
+    'Get-ChildItem -Force',
+    'Get-ChildItem -Path "../fora"',
+    'Get-ChildItem -Path "C:/Windows"',
+    'Get-ChildItem -Filter "*.mjs" | Select-Object Name',
   ]) assert.ok(d('revisor', 'shell', null, { comando: c }), c);
 
   // Programador não tem busca livre no projeto inteiro via shell.
@@ -1520,11 +1537,15 @@ test('escopo: comandosExtras alcança revisor, busca somente-leitura segura pass
   assert.match(d('revisor', 'ler', 'src/grande.mjs', { ia: 'antigravity' }), /StartLine e EndLine/);
   assert.match(d('revisor', 'ler', 'src/grande.mjs', { ia: 'claude', faixa: { ini: 1, qtd: 200 } }), /início e quantidade de linhas/);
 
-  // Mensagem de bloqueio do revisor informa busca simples permitida; pacote do Antigravity traz StartLine/EndLine e busca.
-  assert.match(d('revisor', 'shell', null, { comando: 'Select-String -Path (Get-ChildItem).FullName -Pattern foo' }), /git grep -n/);
+  // Mensagem de bloqueio do revisor informa busca/listagem simples; pacotes de planejador, revisor e construtor orientam limites.
+  assert.match(d('revisor', 'shell', null, { comando: 'Select-String -Path (Get-ChildItem).FullName -Pattern foo' }), /git grep -n.*git ls-files/);
   const pacRev = preparar({ cfg: p.cfg, agente: 'revisor', prompt: 'TASK: T-012', ia: 'antigravity', cli: 'kit' }).prompt;
   assert.match(pacRev, /informe StartLine e EndLine/);
-  assert.match(pacRev, /busca: git grep -n/);
+  assert.match(pacRev, /busca: git grep -n.*listar arquivos: git ls-files/);
+  const pacPlan = preparar({ cfg: p.cfg, agente: 'planejador', prompt: 'Planeje X', ia: 'antigravity', cli: 'kit' }).prompt;
+  assert.match(pacPlan, /Busca: docs\/ inteira \(exceto docs\/arquivo\/, que é arquivo morto\)/);
+  const pacConst = preparar({ cfg: p.cfg, agente: 'construtor', prompt: 'Compile', ia: 'antigravity', cli: 'kit' }).prompt;
+  assert.match(pacConst, /LEITURA: até 300 linhas por vez.*build\.log.*StartLine e EndLine/);
 });
 
 test('rodar: disjuntor chama a autocorreção e, liberado, retoma a fila', (t) => {

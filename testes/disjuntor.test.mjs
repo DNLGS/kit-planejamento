@@ -55,22 +55,15 @@ test('disjuntor: mesmo bloqueio só para o trabalho quando se repete em pouco te
   assert.match(disjuntor(p.cfg).motivos.join(), /bloqueio repetido 10x/);
 });
 
-test('disjuntor: trava marcada como normal não conta mais, nem quando age de novo', (t) => {
+test('disjuntor: trava marcada como normal não é mais adicionada nem conta no disjuntor', (t) => {
   const p = usar(t);
   p.vezes(10, 'bloqueio', 'arquivo de segredo');
   assert.ok(disjuntor(p.cfg));
   resolverMelhorias([p.chave('arquivo de segredo')], { normal: true });
+  assert.equal(registrar(p.cfg, { tipo: 'bloqueio', texto: 'arquivo de segredo' }), false);
   p.vezes(20, 'bloqueio', 'arquivo de segredo');
   assert.equal(disjuntor(p.cfg), null);
-  const g = listarMelhorias()[0];
-  assert.equal(g.normal, true);
-  assert.equal(g.voltou, undefined);
-
-  // Reclassificada como defeito corrigido: volta a contar.
-  resolverMelhorias([g.chave]);
-  p.vezes(10, 'bloqueio', 'arquivo de segredo');
-  assert.ok(listarMelhorias()[0].voltou);
-  assert.ok(disjuntor(p.cfg));
+  assert.deepEqual(listarMelhorias(), []);
 });
 
 test('disjuntor: erro interno conta sempre nas últimas 24h, mesmo marcado como normal', (t) => {

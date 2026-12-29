@@ -12,7 +12,7 @@ process.env.KIT_CASA = CASA_TESTE;
 process.env.KIT_SEM_INTERNET = '1';
 // O build deixa a saída no TEMP: aqui ela some junto com a casa.
 process.env.TEMP = process.env.TMP = process.env.TMPDIR = CASA_TESTE;
-process.on('exit', () => fs.rmSync(CASA_TESTE, { recursive: true, force: true }));
+process.on('exit', () => { try { fs.rmSync(CASA_TESTE, { recursive: true, force: true, maxRetries: 3 }); } catch { /* limpeza best-effort no exit */ } });
 
 export const TASK = `### T-012: Validar CFOP na emissão
 - [ ] Concluída

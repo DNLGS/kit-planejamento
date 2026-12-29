@@ -123,13 +123,18 @@ export function montar({ cfg, ia, agente, task, worktree, liberados = [], cli, n
     const tetoLinhas = tetoLeitura(cfg, perfil, { task, liberados, raiz });
     const dicaFaixa = { antigravity: 'StartLine e EndLine', ollama: 'inicio e fim' }[ia] || 'início e quantidade';
     const lista = grandes(raiz, [...(task ? [...task.leitura, ...task.escrita] : []), ...liberados], cfg.limites.linhasPorLeitura);
-    fixos.push(`LEITURA: até ${cfg.limites.linhasPorLeitura} linhas por vez, mesmo com faixa (teto: ${tetoLinhas}). Arquivo maior: informe ${dicaFaixa}.${lista.length ? `\nSÓ COM FAIXA (uma por vez): ${lista.join(' · ')}` : ''}${perfil.le === 'task' && !perfil.busca ? '\nBusca: um arquivo do escopo por vez, não pasta, nem com glob.' : ''}${perfil.base === 'planejador' ? `\nBusca: ${cfg.docsDir}/ inteira; fora dela, só os arquivos de LER, um por vez, não pasta. Outro arquivo → FALTA, todos de uma vez.` : ''}`);
+    fixos.push(`LEITURA: até ${cfg.limites.linhasPorLeitura} linhas por vez, mesmo com faixa (teto: ${tetoLinhas}). Arquivo maior: informe ${dicaFaixa}.${lista.length ? `\nSÓ COM FAIXA (uma por vez): ${lista.join(' · ')}` : ''}${perfil.le === 'task' && !perfil.busca ? '\nBusca: um arquivo do escopo por vez, não pasta, nem com glob.' : ''}${perfil.base === 'planejador' ? `\nBusca: ${cfg.docsDir}/ inteira (exceto ${cfg.docsDir}/arquivo/, que é arquivo morto); fora dela, só os arquivos de LER, um por vez, não pasta. Outro arquivo → FALTA, todos de uma vez.` : ''}`);
     const ansi = [...new Set([...(task ? [...task.leitura, ...task.escrita] : []), ...liberados].map((a) => a.caminho))].filter((f) => ehAnsi(path.resolve(raiz, f)));
     if (ansi.length && cli) {
       const editar = perfil.escreve === 'codigo' || perfil.escreve === 'teste'
         ? `\nAlterar: nunca com a ferramenta de edição. Crie <arquivo>${TROCAS} com um bloco por troca, em linhas inteiras:\n<<<<<<<\n<linhas atuais>\n=======\n<linhas novas>\n>>>>>>>\ne rode: ${cli} trocar <arquivo>` : '';
       fixos.push(`# WINDOWS-1252: ${ansi.join(' · ')}\nLer, se a ferramenta recusar ou vier acento quebrado: ${cli} ler <arquivo> <início>-<fim>${editar}`);
     }
+  }
+
+  if (perfil.base === 'construtor') {
+    const dicaFaixa = { antigravity: 'StartLine e EndLine', ollama: 'inicio e fim' }[ia] || 'início e quantidade';
+    fixos.push(`LEITURA: até ${cfg.limites.linhasPorLeitura} linhas por vez. Arquivo ou build.log maior: informe ${dicaFaixa} (prefira o fim do log).`);
   }
 
   // O pedido pode dizer "reescreva", e a task marcar (novo) o que a rodada anterior já criou: sem isto o agente recria e é barrado.
@@ -176,7 +181,8 @@ export function montar({ cfg, ia, agente, task, worktree, liberados = [], cli, n
   const comandosDaTask = comandos.length;
   if (perfil.busca || perfil.le === 'projeto') {
     const exemploBusca = worktree ? `git -C "${worktree}" grep -n "<termo>"` : 'git grep -n "<termo>"';
-    comandos.push(`busca: ${exemploBusca} (ou rg / Select-String simples, sem ;, |, $ ou subexpressões)`);
+    const exemploLista = worktree ? `git -C "${worktree}" ls-files` : 'git ls-files';
+    comandos.push(`busca: ${exemploBusca} · listar arquivos: ${exemploLista} (ou rg / rg --files / Select-String simples, sem ;, |, $ ou subexpressões)`);
   }
   if (perfil.suite && cli && cfg.comandos.test) comandos.push(`"suíte" já roda ${cfg.comandos.test}: não rode à parte, mesmo que o pedido ou PRONTO cite.`);
   // O comando do Delphi é montado pelo kit e não aparece em PRONTO: não precisa do aviso.
