@@ -9,8 +9,8 @@ import { DELPHI, normalizarDelphi, projetoDelphi, TROCAS } from './ansi.mjs';
 import { buscar, carregar, formatar } from './aprendizados.mjs';
 import { registrarAtividade } from './atividade.mjs';
 import { comandoBuild, editouDesde } from './build.mjs';
-import { contarLinhas, ehDocumento, MAX_LINHAS_MD, mesmo, noCheckout, relativo } from './caminhos.mjs';
-import { lerConfig } from './config.mjs';
+import { barras, contarLinhas, ehDocumento, MAX_LINHAS_MD, mesmo, noCheckout, relativo } from './caminhos.mjs';
+import { CASA, lerConfig } from './config.mjs';
 import { conferir, edicoesDe, registrarEdicao } from './despacho.mjs';
 import { atualizar, lerEstado } from './estado.mjs';
 import { registrar } from './melhorias.mjs';
@@ -40,6 +40,37 @@ function leituraGrande(caminho, faixa, cfg) {
   // Só o início informado: vale o que falta até o fim do arquivo, não o tamanho dele inteiro.
   if (faixa?.ini > 1 && !faixa.qtd && bytesDesde(caminho, faixa.ini) <= limiteBytes) return null;
   return `${path.basename(caminho)}: ${kb} KB. Não leia inteiro aqui. Entender ou extrair → agente leitor, com "LER: ${caminho}" e o que procurar (para busca objetiva em arquivos menores, use kit procurar). Editar → ache com busca e leia só a faixa (até 1500 linhas)`;
+}
+
+const ASPAS = /"[^"]*"|'[^']*'/g;
+const LE_OU_ENTRA = /^\s*(?:rtk\s+(?:proxy\s+)?)?(cat|type|less|more|gc|Get-Content|cd|pushd|Set-Location)\s+(.+)$/is;
+const RECORTE = /\s-(TotalCount|First|Head|Tail|Last)\b/i;
+
+// "cat grande.log" e "Get-Content grande.log" põem o arquivo inteiro no contexto, igual à ferramenta de leitura.
+// shortcut: só arquivo citado pelo nome; curinga, variável, sed e "head -n 99999" passam. Trocar por parser de shell se escapar algo real.
+function leituraGrandeNoShell(comando, dir, cfg) {
+  // Corpo de heredoc é texto, não comando.
+  if (!comando || comando.includes('<<')) return null;
+  let pasta = dir || cfg.raiz || '.';
+  const partes = comando.replace(/(^|\s)2>\s*(?:&1|\S+)/g, '$1').replace(/\|\|/g, ';').match(/(?:"[^"]*"|'[^']*'|[^;&\n"'])+/g) || [];
+  for (const parte of partes) {
+    const [, verbo, resto] = parte.match(LE_OU_ENTRA) || [];
+    // Com pipe ou redirecionamento, o que chega ao contexto é outra coisa.
+    if (!verbo || /[|<>]/.test(resto.replace(ASPAS, '')) || RECORTE.test(parte)) continue;
+    const alvos = (resto.match(/"[^"]*"|'[^']*'|[^\s,"']+/g) || []).filter((x) => !x.startsWith('-')).map((x) => {
+      const p = barras(x.replace(/["']/g, '')).replace(/^~(?=\/|$)/, () => CASA());
+      return path.resolve(pasta, process.platform === 'win32' ? p.replace(/^\/([a-z])(?=\/|$)/i, '$1:') : p);
+    });
+    if (/^(cd|pushd|Set-Location)$/i.test(verbo)) {
+      pasta = alvos[0] || pasta;
+      continue;
+    }
+    for (const alvo of alvos) {
+      const motivo = leituraGrande(alvo, undefined, cfg);
+      if (motivo) return motivo;
+    }
+  }
+  return null;
 }
 
 function alvoDo(comando) {
@@ -97,7 +128,9 @@ function motivoDe(a) {
     if (a.acao === 'shell' && comandoTocaSegredo(a.comando)) return `comando toca arquivo de segredo. ${/\b(ssh|scp|sftp)\b|-SshIdentityFile/i.test(a.comando) ? 'Chave de SSH: peça ao usuário um Host com IdentityFile em ~/.ssh/config e conecte pelo nome dele, sem citar a chave' : `Peça o valor ao usuário ou use variável de ambiente${dicaDeBusca(a.comando)}`}`;
     if (a.caminho && ehSegredo(a.caminho)) return `${path.basename(a.caminho)}: arquivo de segredo. Use o .env.example`;
   }
-  return a.acao === 'ler' && !a.sub ? leituraGrande(a.caminho, a.faixa, a.cfg) : null;
+  if (a.sub) return null;
+  if (a.acao === 'shell') return leituraGrandeNoShell(a.comando, a.dir, a.cfg);
+  return a.acao === 'ler' ? leituraGrande(a.caminho, a.faixa, a.cfg) : null;
 }
 
 // Formatador do projeto inteiro (ex.: "npm run format" ou "prettier --write ."): não pode rodar em cada edição nem no shell do subagente.
