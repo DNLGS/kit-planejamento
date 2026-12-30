@@ -2,6 +2,7 @@
 // Instrução em texto não bastou: agente aprovou sem rodar a suíte, disse FEITO sem gravar e repetiu a mesma chamada até o limite.
 // Aqui só entra o que dá para medir. Quem fala com o agente é o hook de cada IA.
 import { createHash } from 'node:crypto';
+import { filaEmUso, lerDoEscriba } from './aprendizados.mjs';
 import { comandoBuild, editouDesde, travaDoBuild } from './build.mjs';
 import { barras, mesmo, noCheckout } from './caminhos.mjs';
 import { perfilDe, semCorteDeSaida } from './escopo.mjs';
@@ -186,6 +187,26 @@ export function conferirRelato(cfg, e, a, { texto, veredito, semVeredito }) {
   }
   if (semVeredito) {
     return { tipo: 'veredito', texto: 'faltou o veredito. Repita o retorno terminando com "VEREDITO: APROVADO" ou "VEREDITO: REPROVADO"', caixa: 'terminou sem VEREDITO e foi cobrado' };
+  }
+  if (base === 'escriba' && filaEmUso(cfg.principal)) {
+    const novos = lerDoEscriba(texto);
+    const mPend = String(texto || '').match(/^\W*PENDENTES\W+(\d+)\b/im);
+    const declarouPendentes = mPend ? Number(mPend[1]) : 0;
+    const temVereditoOk = /(?:^\W*VEREDITO\W+|\bVEREDITO\**:\W*)(APROVADO|OK)\b/im.test(texto);
+    if (declarouPendentes > 0 && !novos.length) {
+      return {
+        tipo: 'escriba',
+        texto: `você informou PENDENTES: ${declarouPendentes}, mas nenhuma seção "## <título>" válida (com CAUSA: e SOLUCAO:) foi reconhecida. Repita o retorno completo com cada aprendizado em "## <título>" + TIPO/SINTOMA/CAUSA/SOLUCAO/ONDE/ORIGEM/GERAL e termine com "VEREDITO: OK"`,
+        caixa: 'escriba declarou PENDENTES sem seções válidas',
+      };
+    }
+    if (!novos.length && !(temVereditoOk && /^\W*PENDENTES\W+0\b/im.test(texto))) {
+      return {
+        tipo: 'escriba',
+        texto: 'retorno do escriba incompleto: devolva PENDENTES: <N>, DESCARTADOS: <resumo>, VEREDITO: OK e as seções "## <título>" com CAUSA: e SOLUCAO: (ou PENDENTES: 0 e VEREDITO: OK se descartou tudo).',
+        caixa: 'escriba encerrou sem gravar nem zerar fila',
+      };
+    }
   }
   if (!['teste', 'codigo'].includes(escreve)) return null;
   if (!a.gravou && tem(texto, 'FEITO') && !tem(texto, 'FALTA|ESCALAR') && !/^\W*ARQ\b\W*nenhum/im.test(texto)) {

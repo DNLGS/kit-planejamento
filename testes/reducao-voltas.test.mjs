@@ -651,3 +651,108 @@ test('T-014: saída truncada do harness (.system_generated/steps/*/output.txt) e
     'git diff src/cfop.mjs; rm -rf .',
   ]) assert.ok(d('revisor', 'shell', { comando: ruim }), ruim);
 });
+
+test('T-015: checarDiff ignora markdown deletado na análise de assinaturas, reconhece plano arquivado, suporta --ignorar e conta docs de ARQ no cabeçalho', (t) => {
+  const planoArquivado = TASK_BAIXO
+    .replace('T-012', 'T-010')
+    .replace('- [ ] Concluída', '- [x] Concluída')
+    .replace('src/cfop.mjs', 'src/arquivado.mjs')
+    .replace('tests/cfop.test.mjs (novo, teste)', 'tests/arquivado.test.mjs');
+
+  const p = usar(t, {
+    git: true,
+    arquivos: {
+      'docs/planos/cfop.md': `# Plano\n\n${TASK_BAIXO}`,
+      'docs/planos/velho.md': '# Plano velho\n\n```delphi\nprocedure AssinaturaFalsaNoMarkdown(A: Integer);\n```\n',
+      'docs/arquivo/2026-12-velho.md': `# Arquivado\n\n${planoArquivado}`,
+      'src/cfop.mjs': 'export function validarCfop(c) {\n  return c;\n}\n',
+      'src/arquivado.mjs': 'export const old = 1;\n',
+      'src/manual.mjs': 'export const m = 1;\n',
+      'tests/cfop.test.mjs': 'export const ok = 1;\n',
+    },
+  });
+
+  // 1) Deleta docs/planos/velho.md (gera +++ /dev/null com "procedure AssinaturaFalsaNoMarkdown") + altera src/cfop.mjs + arquivo de plano arquivado.
+  fs.rmSync(path.join(p.raiz, 'docs/planos/velho.md'));
+  fs.writeFileSync(path.join(p.raiz, 'src/cfop.mjs'), 'export function validarCfop(c) {\n  return c || "";\n}\n');
+  fs.writeFileSync(path.join(p.raiz, 'src/arquivado.mjs'), 'export const old = 2;\n');
+
+  const r1 = checarDiff(p.cfg, { taskId: 'T-012' });
+  assert.equal(r1.ok, true, r1.texto);
+  assert.deepEqual(r1.assinaturasAlteradas, []);
+  assert.deepEqual(r1.arquivosForaArq, []);
+  assert.ok(r1.arquivosOutrasTasks.includes('src/arquivado.mjs'));
+
+  // 2) Arquivo pré-existente fora de qualquer task bloqueia por padrão, mas passa com --ignorar, cfg.ignorarNoDiff ou IGNORAR: no revisor.
+  fs.writeFileSync(path.join(p.raiz, 'src/manual.mjs'), 'export const m = 2;\n');
+  assert.equal(checarDiff(p.cfg, { taskId: 'T-012' }).ok, false);
+
+  const cliIgn = spawnSync(process.execPath, [CLI, 'checar-diff', 'T-012', '--ignorar', 'src/manual.mjs'], { cwd: p.raiz, encoding: 'utf8', windowsHide: true });
+  assert.equal(cliIgn.status, 0, cliIgn.stdout + cliIgn.stderr);
+  assert.match(cliIgn.stdout, /MODO: APROVADO SEM LLM/);
+
+  const cfgIgn = { ...p.cfg, ignorarNoDiff: ['src/manual.mjs'] };
+  assert.equal(checarDiff(cfgIgn, { taskId: 'T-012' }).ok, true);
+
+  const prepRev = preparar({ cfg: p.cfg, agente: 'revisor', prompt: 'TASK: T-012\nIGNORAR: src/manual.mjs\nRevise.', ia: 'antigravity', cli: 'kit' });
+  assert.equal(prepRev.negar, undefined);
+  assert.doesNotMatch(prepRev.prompt, /BLOQUEANTES \(sem LLM\)/);
+
+  // 3) Task que altera apenas documento listado em ARQ conta 1 arquivo(s) no cabeçalho (nunca 0 arquivo(s)).
+  const taskDoc = [
+    '### T-099: Atualizar tarefas',
+    '- [ ] Concluída',
+    '- TIPO: docs · DEP: nenhuma · RISCO: baixo',
+    '- OBJ: atualizar docs/TASKS.md',
+    '- ARQ: docs/TASKS.md',
+    '- FAZER: marcar item',
+    '- TESTES: nenhum',
+    '- PRONTO: `manual: conferido`',
+  ].join('\n');
+  const pDoc = usar(t, {
+    git: true,
+    arquivos: {
+      'docs/planos/cfop.md': `# Plano\n\n${taskDoc}`,
+      'docs/TASKS.md': '# Tasks\n- [ ] item\n',
+    },
+  });
+  fs.writeFileSync(path.join(pDoc.raiz, 'docs/TASKS.md'), '# Tasks\n- [x] item\n');
+  const rDoc = checarDiff(pDoc.cfg, { taskId: 'T-099' });
+  assert.equal(rDoc.ok, true, rDoc.texto);
+  assert.match(rDoc.texto, /DIFF \(T-099\): 1 arquivo\(s\) · \+1 \/ -1 linhas/);
+});
+
+test('T-016: pacote prioriza faixas explícitas de LER antes de arquivo inteiro grande, lida com casing no Windows e tolera +1 linha inclusiva no ler', (t) => {
+  const specGrande = Array.from({ length: 180 }, (_, i) => `Regra ${i + 1}: ${'x'.repeat(55)}`).join('\n');
+  const codigoGrande = Array.from({ length: 900 }, (_, i) => `// linha ${i + 1}`).join('\n');
+  const taskLer = TASK_BAIXO
+    .replace('src/cte.mjs', 'docs/SPEC.md · src/grande.mjs:50-60')
+    .replace('src/cfop.mjs', 'docs/planos/nota.md');
+  const p = usar(t, {
+    git: true,
+    arquivos: {
+      'docs/planos/cfop.md': `# Plano\n\n${taskLer}`,
+      'docs/SPEC.md': `${specGrande}\n`,
+      'src/grande.mjs': `${codigoGrande}\n`,
+      'Docs/planos/nota.md': 'linha original\n',
+    },
+  });
+
+  // 1) Faixa explícita (src/grande.mjs:50-60) entra antes de docs/SPEC.md mesmo listada depois em LER.
+  const task = acharTask(p.cfg, 'T-012');
+  const pkt = montar({ cfg: p.cfg, ia: 'antigravity', agente: 'revisor', task, cli: 'kit' });
+  assert.match(pkt, /## src\/grande\.mjs:50-60[\s\S]*\/\/ linha 55/);
+
+  // 2) No Windows, diff de Docs/planos/nota.md funciona mesmo quando ARQ usa docs/planos/nota.md em minúsculo.
+  if (process.platform === 'win32') {
+    fs.writeFileSync(path.join(p.raiz, 'Docs/planos/nota.md'), 'linha alterada\n');
+    const pktDiff = montar({ cfg: p.cfg, ia: 'antigravity', agente: 'revisor', task, cli: 'kit' });
+    assert.match(pktDiff, /# DIFF[\s\S]*\+linha alterada/);
+  }
+
+  // 3) Leitura por faixa aceita off-by-one inclusivo (1-801 com limite 800) e bloqueia 1-802 com dica do cli ler.
+  assert.equal(decidir({ cfg: p.cfg, ia: 'antigravity', agente: 'programador', task, acao: 'shell', comando: 'kit ler src/grande.mjs 1-801', dir: p.raiz, cli: 'kit' }), null);
+  const err802 = decidir({ cfg: p.cfg, ia: 'antigravity', agente: 'programador', task, acao: 'shell', comando: 'kit ler src/grande.mjs 1-802', dir: p.raiz, cli: 'kit' });
+  assert.match(err802, /kit ler src\/grande\.mjs 1-800/);
+  assert.doesNotMatch(err802, /StartLine e EndLine/);
+});

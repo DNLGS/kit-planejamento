@@ -116,13 +116,19 @@ function diffSemGit(cfg, raiz, task, arquivos) {
   return blocos.join('\n').trim();
 }
 
+const pathspecGit = (f) => {
+  const p = barras(f).replace(/^\.\//, '');
+  if (!p || p.startsWith(':(')) return p;
+  return process.platform === 'win32' ? `:(icase)${p}` : p;
+};
+
 function diff(raiz, arquivos, { cfg, task } = {}) {
   if (!temGit(raiz)) return diffSemGit(cfg, raiz, task, arquivos);
   // O diff pode misturar arquivos UTF-8 e Windows-1252: decodifica linha a linha.
   const linha = (l) => { const b = Buffer.from(l, 'latin1'); return isUtf8(b) ? b.toString() : new TextDecoder('windows-1252').decode(b); };
   const git = (...a) => execFileSync('git', ['-C', raiz, ...a], { encoding: 'latin1', maxBuffer: 20e6, stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true }).split('\n').map(linha).join('\n');
   try {
-    const alvo = arquivos.length ? ['--', ...arquivos] : [];
+    const alvo = arquivos.length ? ['--', ...arquivos.map(pathspecGit)] : [];
     const novos = git('ls-files', '--others', '--exclude-standard', ...alvo).split('\n').filter(Boolean);
     const texto = `${git('diff', 'HEAD', ...alvo)}${novos.map((f) => `\n--- novo: ${f}\n${lerTexto(path.join(raiz, f)).slice(0, 8000)}`).join('')}`;
     if (texto.trim()) return texto;
@@ -166,9 +172,16 @@ function trechosAnsi(raiz, itens, { maxLinhas = 500, maxChars = 10000 } = {}) {
     if (item.faixa) lista.push(item.faixa);
     porArquivo.set(item.caminho, lista);
   }
+  const ordenados = [...porArquivo].sort(([cA, fA], [cB, fB]) => {
+    const temFaixaA = fA.length > 0 ? 0 : 1;
+    const temFaixaB = fB.length > 0 ? 0 : 1;
+    if (temFaixaA !== temFaixaB) return temFaixaA - temFaixaB;
+    if (!fA.length && !fB.length) return (contarLinhas(path.resolve(raiz, cA)) || 0) - (contarLinhas(path.resolve(raiz, cB)) || 0);
+    return 0;
+  });
   const blocos = [];
   let total = 0;
-  for (const [caminho, faixasBrutas] of porArquivo) {
+  for (const [caminho, faixasBrutas] of ordenados) {
     const abs = path.resolve(raiz, caminho);
     const totalLinhas = contarLinhas(abs);
     const faixas = faixasBrutas.length ? juntarFaixas(faixasBrutas) : [[1, Math.min(totalLinhas, maxLinhas)]];
@@ -202,9 +215,16 @@ function trechosEscopo(raiz, itens, { maxLinhasArquivo = 200, maxLinhasFaixa = 3
     if (item.faixa) lista.push(item.faixa);
     porArquivo.set(item.caminho, lista);
   }
+  const ordenados = [...porArquivo].sort(([cA, fA], [cB, fB]) => {
+    const temFaixaA = fA.length > 0 ? 0 : 1;
+    const temFaixaB = fB.length > 0 ? 0 : 1;
+    if (temFaixaA !== temFaixaB) return temFaixaA - temFaixaB;
+    if (!fA.length && !fB.length) return (contarLinhas(path.resolve(raiz, cA)) || 0) - (contarLinhas(path.resolve(raiz, cB)) || 0);
+    return 0;
+  });
   const blocos = [];
   let total = 0;
-  for (const [caminho, faixasBrutas] of porArquivo) {
+  for (const [caminho, faixasBrutas] of ordenados) {
     const abs = path.resolve(raiz, caminho);
     const totalLinhas = contarLinhas(abs);
     if (!totalLinhas) continue;
@@ -443,10 +463,11 @@ export function montar({ cfg, ia, agente, task, tasks = null, worktree, liberado
       const cortado = d.length > limiteDiff;
       if (cortado && meta) meta.diffCortado = true;
       const trecho = d.slice(0, limiteDiff);
+      const trechoCmp = process.platform === 'win32' ? trecho.toLowerCase() : trecho;
       const omitidos = cortado
         ? alvosDiff.filter((f) => {
-          const norm = barras(f);
-          return !trecho.includes(`+++ b/${norm}`) && !trecho.includes(`--- novo: ${norm}`) && !trecho.includes(`--- arquivo (sem git): ${norm}`);
+          const norm = process.platform === 'win32' ? barras(f).toLowerCase() : barras(f);
+          return !trechoCmp.includes(`+++ b/${norm}`) && !trechoCmp.includes(`--- novo: ${norm}`) && !trechoCmp.includes(`--- arquivo (sem git): ${norm}`);
         })
         : [];
       const cab = cortado ? '# DIFF' : '# DIFF (completo; não releia inteiros os arquivos já mostrados abaixo)';

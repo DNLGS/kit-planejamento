@@ -238,10 +238,12 @@ export function checarDiff(cfg, { taskId = '', task: taskPassada = null, tasks: 
   const idsAtuais = new Set(listaTasks.map((t) => t.id));
   const emSvn = temSvn(raiz);
   const outrasTasks = listaTasks.length && cfg?.ativo
-    ? listarTasks(cfg).filter((t) => !idsAtuais.has(t.id) && (t.feita || emSvn))
+    ? listarTasks(cfg, { arquivadas: true }).filter((t) => !idsAtuais.has(t.id) && (t.feita || emSvn))
     : [];
-  const ehDeOutraTask = (f) => outrasPermitidas.some((a) => casa(a.caminho || a, f))
-    || outrasTasks.some((t) => t.escrita.some((a) => casa(a.caminho, f)));
+  const ignorarConfig = Array.isArray(cfg?.ignorarNoDiff) ? cfg.ignorarNoDiff : [];
+  const ehIgnoradoManual = (f) => ignorarConfig.some((p) => p && casa(p, f))
+    || outrasPermitidas.some((a) => casa(a.caminho || a, f));
+  const ehDeOutraTask = (f) => outrasTasks.some((t) => t.escrita.some((a) => casa(a.caminho, f)));
 
   // Menor horário de início de agentes/despachos de escrita das tasks deste diff (quando há rastreio ativo).
   const iniciosEscrita = [];
@@ -254,6 +256,13 @@ export function checarDiff(cfg, { taskId = '', task: taskPassada = null, tasks: 
     }
   }
   const inicioLote = iniciosEscrita.length ? Math.min(...iniciosEscrita) : 0;
+  const tsArq = [];
+  for (const a of escritaTodos) {
+    if (!a?.caminho || /[*?]/.test(a.caminho)) continue;
+    const ts = sujoRelMap.get(barras(a.caminho).toLowerCase());
+    if (ts) tsArq.push(ts);
+  }
+  const inicioRef = inicioLote > 0 ? inicioLote : (tsArq.length ? Math.min(...tsArq) : 0);
 
   const ignorarNoDiff = new Set();
   if (listaTasks.length) {
@@ -261,10 +270,13 @@ export function checarDiff(cfg, { taskId = '', task: taskPassada = null, tasks: 
       if (ehDocumento(f, cfg.docsDir) && !emEscrita(f)) continue;
       if (!emEscrita(f)) {
         const fLower = f.toLowerCase();
-        if (ehDeOutraTask(f)) {
+        if (ehIgnoradoManual(f)) {
+          arquivosPreExistentes.push(f);
+          ignorarNoDiff.add(fLower);
+        } else if (ehDeOutraTask(f)) {
           arquivosOutrasTasks.push(f);
           ignorarNoDiff.add(fLower);
-        } else if (cfg?.ativo && sujoRelMap.size > 0 && (!sujoRelMap.has(fLower) || (inicioLote > 0 && sujoRelMap.get(fLower) < inicioLote))) {
+        } else if (cfg?.ativo && sujoRelMap.size > 0 && (!sujoRelMap.has(fLower) || (inicioRef > 0 && sujoRelMap.get(fLower) < inicioRef))) {
           // Arquivo já estava sujo antes desta task (ex.: plano já arquivado ou edição manual do usuário).
           arquivosPreExistentes.push(f);
           ignorarNoDiff.add(fLower);
@@ -307,13 +319,17 @@ export function checarDiff(cfg, { taskId = '', task: taskPassada = null, tasks: 
   // Analisa linhas adicionadas/removidas do diff para volume, segredos e mudanças de assinatura pública.
   let linhasAdicionadas = 0;
   let linhasRemovidas = 0;
+  let arquivoOrigem = '';
   let arquivoAtual = '';
   let linhaOrig = 0;
   const removidasPorArq = new Map();
   const adicionadasPorArq = new Map();
 
   for (const linha of String(coletado.diffTexto || '').split(/\r?\n/)) {
+    if (linha.startsWith('diff --git ')) { arquivoOrigem = ''; arquivoAtual = ''; linhaOrig = 0; continue; }
+    if (linha.startsWith('--- a/')) { arquivoOrigem = barras(linha.slice(6)); continue; }
     if (linha.startsWith('+++ b/')) { arquivoAtual = barras(linha.slice(6)); linhaOrig = 0; continue; }
+    if (linha.startsWith('+++ /dev/null')) { arquivoAtual = arquivoOrigem; linhaOrig = 0; continue; }
     if (linha.startsWith('@@ ')) {
       const mh = linha.match(/^@@ -(\d+)/);
       linhaOrig = mh ? Number(mh[1]) : 0;
@@ -322,20 +338,21 @@ export function checarDiff(cfg, { taskId = '', task: taskPassada = null, tasks: 
     if (linha.startsWith('--- ') || linha.startsWith('+++ ')) continue;
     if (INTERNO_KIT.test(arquivoAtual) || ignorarNoDiff.has(arquivoAtual.toLowerCase())) continue;
     if (listaTasks.length && ehDocumento(arquivoAtual, cfg.docsDir) && !emEscrita(arquivoAtual)) continue;
+    const ehDoc = Boolean(arquivoAtual && ehDocumento(arquivoAtual, cfg.docsDir));
     if (linha.startsWith('+')) {
       linhasAdicionadas++;
       const corpo = linha.slice(1);
       if (SEGREDO_LITERAL.test(corpo) && !ehTeste(arquivoAtual)) {
         bloqueantes.push(`possível segredo literal adicionado em ${arquivoAtual}`);
       }
-      if (arquivoAtual && !ehTeste(arquivoAtual)) {
+      if (arquivoAtual && !ehTeste(arquivoAtual) && !ehDoc) {
         if (!adicionadasPorArq.has(arquivoAtual)) adicionadasPorArq.set(arquivoAtual, new Set());
         adicionadasPorArq.get(arquivoAtual).add(normalizarLinhaAssinatura(corpo));
       }
     } else if (linha.startsWith('-')) {
       linhasRemovidas++;
       const corpo = linha.slice(1);
-      if (arquivoAtual && !ehTeste(arquivoAtual)) {
+      if (arquivoAtual && !ehTeste(arquivoAtual) && !ehDoc) {
         if (!removidasPorArq.has(arquivoAtual)) removidasPorArq.set(arquivoAtual, []);
         removidasPorArq.get(arquivoAtual).push({ texto: corpo, linha: linhaOrig });
       }
@@ -363,8 +380,11 @@ export function checarDiff(cfg, { taskId = '', task: taskPassada = null, tasks: 
   }
 
   const arquivosCodigo = relevantes.filter((f) => !ehDocumento(f, cfg.docsDir));
-  if (listaTasks.length && !arquivosCodigo.length && !linhasAdicionadas && !linhasRemovidas) {
-    bloqueantes.push(`nenhuma alteração de código encontrada para ${rotuloTask}`);
+  const arquivosNoDiff = listaTasks.length
+    ? relevantes.filter((f) => !ehDocumento(f, cfg.docsDir) || emEscrita(f))
+    : relevantes;
+  if (listaTasks.length && !arquivosNoDiff.length && !linhasAdicionadas && !linhasRemovidas) {
+    bloqueantes.push(`nenhuma alteração encontrada para ${rotuloTask}`);
   }
 
   const chamadores = buscarChamadores(raiz, assinaturasAlteradas, arquivosCodigo);
@@ -393,7 +413,7 @@ export function checarDiff(cfg, { taskId = '', task: taskPassada = null, tasks: 
   }
 
   const linhasOut = [
-    `DIFF${rotuloTask ? ` (${rotuloTask})` : ''}: ${arquivosCodigo.length} arquivo(s) · +${linhasAdicionadas} / -${linhasRemovidas} linhas`,
+    `DIFF${rotuloTask ? ` (${rotuloTask})` : ''}: ${arquivosNoDiff.length} arquivo(s) · +${linhasAdicionadas} / -${linhasRemovidas} linhas`,
   ];
   if (avisos.length) {
     linhasOut.push(`AVISOS:\n${avisos.map((a) => `- ${a}`).join('\n')}`);
@@ -440,7 +460,7 @@ export function checarDiff(cfg, { taskId = '', task: taskPassada = null, tasks: 
     ok,
     precisaRevisorLlm,
     motivoLlm,
-    arquivos: arquivosCodigo,
+    arquivos: arquivosNoDiff,
     arquivosForaArq,
     arquivosOutrasTasks,
     arquivosPreExistentes,

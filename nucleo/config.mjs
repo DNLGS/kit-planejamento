@@ -19,6 +19,8 @@ export const PADRAO = {
   comandosExtras: [],
   // Caminhos ou curingas somente leitura extras para subagentes de task (ex.: ["dist/emissor/*.xml"]).
   leituraLivre: [],
+  // Caminhos ou curingas pré-existentes ignorados no checar-diff (útil em cópias SVN com várias frentes abertas).
+  ignorarNoDiff: [],
   coberturaMinima: 60,
   ias: { opencode: {}, claude: {}, antigravity: {} },
   // Agentes locais via Ollama (útil para economizar cota de nuvem em tarefas básicas e programação rotineira).

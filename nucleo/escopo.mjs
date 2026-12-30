@@ -192,10 +192,14 @@ function conferirLeitura(ctx, perfil, rel, abs, regras, { diagnostico = false, s
   if (janela && !livre && perfil.le === 'docs' && total > max && !comFolga.some(([a, b]) => ini >= a && ini + qtd - 1 <= b)) {
     return `${rel}: leia só ${janela.flatMap((f) => emPedacos(f, max)).join(' ou ')} (${dicaFaixa}; uma por leitura)`;
   }
-  if (qtd > max) {
+  const limite = ctx.faixa ? max + 1 : max;
+  if (qtd > limite) {
     const dica = 'use as linhas do MAPA no pacote ou busque o termo';
     const pediu = ctx.faixa ? ` (pediu ${qtd}; comece por ${ini}-${ini + max - 1})` : '';
-    return `${rel}: ${total} linhas. Leia por faixa de até ${max}${pediu}${{ antigravity: ' (StartLine e EndLine)', ollama: ' (informe inicio e fim)' }[ctx.ia] || ''}; ${dica}`;
+    const dicaTool = ctx.viaCliLer
+      ? ` (use: ${ctx.cli || 'kit'} ler ${rel} ${ini}-${ini + max - 1})`
+      : ({ antigravity: ' (StartLine e EndLine)', ollama: ' (informe inicio e fim)' }[ctx.ia] || '');
+    return `${rel}: ${total} linhas. Leia por faixa de até ${max}${pediu}${dicaTool}; ${dica}`;
   }
   const teto = tetoLeitura(cfg, perfil, { task: ctx.task, liberados: ctx.liberados, raiz: ctx.worktree || cfg.raiz });
   if ((ctx.linhasLidas || 0) + qtd > teto) return `teto de ${teto} linhas lidas nesta task. Devolva o que já tem e diga o que falta: FALTA: <trecho> — <motivo>`;
@@ -425,7 +429,7 @@ function rodarKit(ctx, perfil, cmd, dir) {
   const [, verbo, aspas, solto, ini, fim] = m;
   const alvo = { ...ctx, dir, caminho: aspas || solto };
   if (verbo === 'trocar') return escrever({ ...alvo, acao: 'editar' }, perfil);
-  const pedido = { ...alvo, acao: 'ler', faixa: ini ? { ini: Number(ini) || 1, qtd: Math.max(1, Number(fim) - Number(ini) + 1) } : null };
+  const pedido = { ...alvo, acao: 'ler', viaCliLer: true, faixa: ini ? { ini: Number(ini) || 1, qtd: Math.max(1, Number(fim) - Number(ini) + 1) } : null };
   const motivo = ler(pedido, perfil);
   ctx.linhas = pedido.linhas;
   return motivo;

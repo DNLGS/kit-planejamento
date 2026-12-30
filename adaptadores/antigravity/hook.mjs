@@ -81,7 +81,7 @@ function ultimaRespostaDe(arquivo) {
         }
       }
       if (!texto && j?.type !== 'GENERIC') {
-        const t = extrairTexto(j?.text || j?.content || j?.message?.content || j?.response || j?.plannerResponse?.response);
+        const t = extrairTexto(j?.text || j?.content || j?.message?.content || j?.response || j?.output || j?.plannerResponse?.response || j?.plannerResponse?.text);
         if (t) texto = t;
       }
       if (msg && texto) break;
@@ -233,7 +233,7 @@ export function tratar(e) {
   if (evento === 'PostToolUse') {
     const v = cfg.ativo ? acharSub(cfg, e) : null;
     if (call.name === 'send_message' && !e.error && cfg.ativo) {
-      const msg = String(args.Message || args.message || '');
+      const msg = desembrulhar(args.Message || args.message);
       if (v && msg) {
         formatarPendentes(cfg, e.conversationId);
         encerrar(cfg, e.conversationId, msg, { uso: usoDe(e.transcriptPath) });
@@ -297,7 +297,12 @@ export function tratar(e) {
       );
       if (esperandoBg) return { decision: 'allow' };
       formatarPendentes(cfg, e.conversationId);
-      const r = encerrar(cfg, e.conversationId, ultimaRespostaDe(e.transcriptPath), { uso: usoDe(e.transcriptPath), cobrar: true });
+      const respEvento = extrairTexto(e.lastAssistantMessage || e.response || e.output);
+      const respTranscript = ultimaRespostaDe(e.transcriptPath);
+      const resposta = respEvento && (!respTranscript || !respTranscript.includes(respEvento))
+        ? [respTranscript, respEvento].filter(Boolean).join('\n')
+        : respTranscript;
+      const r = encerrar(cfg, e.conversationId, resposta, { uso: usoDe(e.transcriptPath), cobrar: true });
       return r?.cobrar ? { decision: 'continue', reason: `[kit] ${r.cobrar.texto}` } : { decision: 'allow' };
     }
     const estado = lerEstado(cfg.principal);

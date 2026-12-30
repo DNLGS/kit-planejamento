@@ -43,12 +43,12 @@ import { rodarSuite } from './nucleo/testes.mjs';
 import { executarBuildDireto, executarVerificacaoDireta } from './nucleo/verificar.mjs';
 
 const [cmd = 'ajuda', ...resto] = process.argv.slice(2);
-const COM_VALOR = new Set(['--forcar', '--ia', '--modelo', '--esforco', '--modelos', '--limite', '--minutos', '--minutos-total', '--custo-max', '--tasks-por-sessao', '--fonte', '--projeto', '--auto-aplicar', '--task', '--pasta', '--ler', '--fallback', '--max-passos', '--porta', '--tentativas', '--rodadas', '--casos', '--opcoes', '--salvar', '--contexto', '--chave-env', '--config', '--platform', '--extra', '--max', '--dias', '--desde', '--commit', '--publicar']);
+const COM_VALOR = new Set(['--forcar', '--ia', '--modelo', '--esforco', '--modelos', '--limite', '--minutos', '--minutos-total', '--custo-max', '--tasks-por-sessao', '--fonte', '--projeto', '--auto-aplicar', '--task', '--pasta', '--ler', '--ignorar', '--fallback', '--max-passos', '--porta', '--tentativas', '--rodadas', '--casos', '--opcoes', '--salvar', '--contexto', '--chave-env', '--config', '--platform', '--extra', '--max', '--dias', '--desde', '--commit', '--publicar']);
 const OPCOES = {
   analisar: ['--todos', '--projeto', '--dias', '--desde', '--json'],
   compilar: ['--config', '--platform', '--task', '--pasta', '--sem-cache'],
   verificar: ['--pasta', '--cobertura', '--extra', '--sem-cache'],
-  'checar-diff': ['--pasta'],
+  'checar-diff': ['--pasta', '--ignorar'],
   fechar: ['--commit', '--publicar', '--cobertura', '--sem-commits', '--sem-cache'],
   procurar: ['--pasta', '--ler', '--max'],
   formato: ['--corrigir'],
@@ -268,7 +268,8 @@ const COMANDOS = {
   'checar-diff'() {
     const c = projeto();
     const taskId = args[0] ? id(args[0]) : '';
-    const r = checarDiff(c, { taskId, pasta: valorDe('pasta') });
+    const ignorar = valorDe('ignorar').split(/[,\s]+/).map((s) => s.trim()).filter(Boolean);
+    const r = checarDiff(c, { taskId, pasta: valorDe('pasta'), outrasPermitidas: ignorar });
     dizer(r.texto);
     if (!r.ok) process.exitCode = 1;
   },

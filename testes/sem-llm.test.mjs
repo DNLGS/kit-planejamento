@@ -3,8 +3,9 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
+import { tratar as tratarAgy } from '../adaptadores/antigravity/hook.mjs';
 import { globais } from '../adaptadores/gerar.mjs';
-import { enfileirar, lerFila, lerPendentes } from '../nucleo/aprendizados.mjs';
+import { enfileirar, filaEmUso, lerDoEscriba, lerFila, lerPendentes } from '../nucleo/aprendizados.mjs';
 import { lerConfig } from '../nucleo/config.mjs';
 import { encerrar, preparar, vincular } from '../nucleo/despacho.mjs';
 import { lerEstado } from '../nucleo/estado.mjs';
@@ -178,5 +179,96 @@ test('escriba híbrido: fila vazia ou resolvida sem LLM bloqueia escriba; itens 
   ], { task: 'T-014', agente: 'programador', data: '2026-12-29' });
   const auto = preparar({ cfg: p.cfg, agente: 'escriba', prompt: 'organize', ia: 'claude', cli: 'kit' });
   assert.match(auto.negar, /fila de aprendizados resolvida sem LLM/);
+  assert.equal(lerPendentes(p.cfg).length, 2);
+});
+
+test('escriba no Antigravity: aceita linha em branco/###/negrito, persiste no Stop e cobra quando declara PENDENTES sem notas válidas', (t) => {
+  const p = usar(t);
+
+  // 1) lerDoEscriba aceita linha em branco entre campos, ### e negrito no valor, sem engolir texto solto depois de linha em branco.
+  const notas = lerDoEscriba([
+    'PENDENTES: 2',
+    'DESCARTADOS: 1',
+    'VEREDITO: OK',
+    '',
+    '### Erro de encoding em relatorio Delphi',
+    'TIPO: bug',
+    '',
+    'SINTOMA: acento corrompido ao gravar UTF-8 em .pas',
+    'CAUSA: **editor gravou sem Windows-1252**',
+    'SOLUCAO: usar kit trocar para preservar CP1252',
+    'ONDE: Relatorios/Relatorio.Saidas.pas',
+    'ORIGEM: T-020 · 2026-12-30',
+    'GERAL: sim',
+    '',
+    'Resumo final fora da secao.',
+    '',
+    '**## Chave duplicada no envio**',
+    '- **TIPO:** falha',
+    '- **CAUSA:** reenvio sem consultar chave',
+    '- **SOLUCAO:** consultar protocolo antes',
+    '- **GERAL:** nao',
+  ].join('\n'));
+  assert.equal(notas.length, 2);
+  assert.match(notas[0], /^## Erro de encoding em relatorio Delphi/);
+  assert.match(notas[0], /CAUSA: editor gravou sem Windows-1252/);
+  assert.doesNotMatch(notas[0], /Resumo final fora da secao/);
+  assert.match(notas[1], /^## Chave duplicada no envio/);
+  assert.match(notas[1], /SOLUCAO: consultar protocolo antes/);
+
+  // 2) Hook Antigravity no Stop captura resposta (mesmo via payload e.response) e grava pendentes + limpa fila.
+  enfileirar(p.raiz, [
+    { tipo: 'padrao', texto: 'Sempre conferir o tamanho do buffer antes de serializar relatorio grande no Delphi' },
+  ], { task: 'T-021', agente: 'revisor', data: '2026-12-30' });
+  const prep = preparar({ cfg: p.cfg, agente: 'escriba', prompt: 'organize', ia: 'antigravity', cli: 'kit' });
+  assert.equal(prep.negar, undefined);
+  assert.equal(filaEmUso(p.raiz), true);
+
+  const trRuim = path.join(p.raiz, '.kit', 'tr-escriba.jsonl');
+  fs.writeFileSync(trRuim, `${JSON.stringify({ type: 'USER_INPUT', content: prep.prompt })}\n${JSON.stringify({ type: 'PLANNER_RESPONSE', content: 'PENDENTES: 1\nDESCARTADOS: 0\nVEREDITO: OK\nSem secao estruturada.' })}\n`);
+  const stopCobra = tratarAgy({
+    hookEventName: 'Stop',
+    cwd: p.raiz,
+    conversationId: 'sub-esc-1',
+    transcriptPath: trRuim,
+    terminationReason: 'NO_TOOL_CALL',
+  });
+  assert.equal(stopCobra.decision, 'continue');
+  assert.match(stopCobra.reason, /PENDENTES: 1.*nenhuma seção/);
+  assert.equal(filaEmUso(p.raiz), true);
+
+  // Na resposta seguinte (via fallback e.response), grava pendentes e conclui a fila.
+  const stopOk = tratarAgy({
+    hookEventName: 'Stop',
+    cwd: p.raiz,
+    conversationId: 'sub-esc-1',
+    transcriptPath: trRuim,
+    terminationReason: 'NO_TOOL_CALL',
+    response: 'PENDENTES: 1\nDESCARTADOS: 0\n**VEREDITO:** OK\n\n## Buffer grande no relatorio Delphi\nTIPO: padrao\n\nCAUSA: buffer pequeno trunca relatorio\nSOLUCAO: conferir tamanho antes de serializar\nGERAL: nao',
+  });
+  assert.deepEqual(stopOk, { decision: 'allow' });
+  assert.equal(filaEmUso(p.raiz), false);
+  assert.equal(lerFila(p.raiz).length, 0);
+  assert.equal(lerPendentes(p.cfg).length, 1);
+  assert.match(lerPendentes(p.cfg)[0], /## Buffer grande no relatorio Delphi/);
+
+  // 3) PostToolUse(send_message) desembrulha mensagem JSON-encoded e limpa fila.
+  enfileirar(p.raiz, [
+    { tipo: 'bug', texto: 'Timeout intermitente ao abrir conexao sem pool configurado no servico de emissao' },
+  ], { task: 'T-022', agente: 'programador', data: '2026-12-30' });
+  const prep2 = preparar({ cfg: p.cfg, agente: 'escriba', prompt: 'organize', ia: 'antigravity', cli: 'kit' });
+  assert.ok(vincular(p.cfg, 'sub-esc-2', 'escriba', prep2.prompt));
+  tratarAgy({
+    hookEventName: 'PostToolUse',
+    cwd: p.raiz,
+    conversationId: 'sub-esc-2',
+    toolCall: {
+      name: 'send_message',
+      args: {
+        Message: JSON.stringify('PENDENTES: 1\nDESCARTADOS: 0\nVEREDITO: OK\n\n## Pool de conexao no servico\nTIPO: bug\nCAUSA: conexao sem pool estoura timeout\nSOLUCAO: configurar pool com limite explicito\nGERAL: sim'),
+      },
+    },
+  });
+  assert.equal(filaEmUso(p.raiz), false);
   assert.equal(lerPendentes(p.cfg).length, 2);
 });

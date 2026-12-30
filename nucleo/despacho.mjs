@@ -141,7 +141,8 @@ function prepararPedido({ cfg, agente, prompt, ia, cli, sessao }) {
   if (task && despacho.escreve) salvarBaseSemGit(cfg, task, worktree || cfg.raiz);
   let revisaoPrevia = null;
   if (perfil.base === 'revisor' && tasksLote.length && ia !== 'ollama') {
-    try { revisaoPrevia = checarDiff(cfg, { tasks: tasksLote, pasta: worktree || '', gravarEstado: false }); } catch { /* segue sem prévia */ }
+    const ignorarPedido = lerLista(campo(texto, 'IGNORAR'));
+    try { revisaoPrevia = checarDiff(cfg, { tasks: tasksLote, pasta: worktree || '', outrasPermitidas: ignorarPedido, gravarEstado: false }); } catch { /* segue sem prévia */ }
   }
   const metaPacote = {};
   const pacote = montar({
@@ -323,11 +324,16 @@ export function encerrar(cfg, agenteId, resposta, extra = {}) {
     });
   }
   // Por último: se o Obsidian falhar, o agente já está encerrado e a fila continua guardada.
-  // Sem fila em uso é evento repetido. A fila só esvazia se veio anotação ou se ele disse que descartou todas.
-  if (base === 'escriba' && filaEmUso(cfg.principal) && /^\W*VEREDITO\W+(APROVADO|OK)/im.test(texto)) {
+  // Sem fila em uso é evento repetido. A fila só esvazia se veio anotação válida ou se ele disse que descartou todas.
+  if (base === 'escriba' && filaEmUso(cfg.principal)) {
+    const temVereditoOk = /(?:^\W*VEREDITO\W+|\bVEREDITO\**:\W*)(APROVADO|OK)\b/im.test(texto);
     const novos = lerDoEscriba(texto);
-    if (novos.length) anotarPendentes(cfg, novos);
-    if (novos.length || /^\W*PENDENTES\W+0\b/m.test(texto)) concluirFila(cfg.principal);
+    if (novos.length && (temVereditoOk || /^\W*PENDENTES\W+[1-9]\d*\b/im.test(texto))) {
+      anotarPendentes(cfg, novos);
+      concluirFila(cfg.principal);
+    } else if (temVereditoOk && /^\W*PENDENTES\W+0\b/im.test(texto)) {
+      concluirFila(cfg.principal);
+    }
   }
   return { anotados: itens.length, veredito, semVeredito, cobrar: cobrar ? problema : null };
 }
