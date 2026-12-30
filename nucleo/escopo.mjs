@@ -394,13 +394,16 @@ function ehBuscaEscopadaSegura(ctx, perfil, cmd) {
 // "kit ler", "kit trocar" e "kit formato" seguem as mesmas travas das ferramentas de leitura e edição. undefined = não é um deles.
 function rodarKit(ctx, perfil, cmd, dir) {
   const cli = ctx.cli && normal(ctx.cli);
-  const m = cli && cmd.startsWith(`${cli} `) && cmd.slice(cli.length + 1).match(/^(ler|trocar|formato)\s+(?:"([^"$`\r\n]+)"|([^\s"'$`;&|<>(){}]+))(?:\s+(\d+)-(\d+))?$/);
+  if (!cli || !cmd.startsWith(`${cli} `)) return undefined;
+  const resto = cmd.slice(cli.length + 1);
+  const m = resto.match(/^(ler)\s+(?:"([^"$`\r\n]+)"|([^\s"'$`;&|<>(){}]+))(?:\s+(\d+)(?:[-:]|\s+)(\d+))?$/)
+    || resto.match(/^(trocar|formato)\s+(?:"([^"$`\r\n]+)"|([^\s"'$`;&|<>(){}]+))$/);
   if (!m) return undefined;
   const [, verbo, aspas, solto, ini, fim] = m;
   const alvo = { ...ctx, dir, caminho: aspas || solto };
   if (verbo === 'trocar') return escrever({ ...alvo, acao: 'editar' }, perfil);
   if (verbo === 'formato') return ler({ ...alvo, acao: 'buscar' }, perfil);
-  const pedido = { ...alvo, acao: 'ler', faixa: ini ? { ini: Number(ini) || 1, qtd: Math.max(1, fim - ini + 1) } : null };
+  const pedido = { ...alvo, acao: 'ler', faixa: ini ? { ini: Number(ini) || 1, qtd: Math.max(1, Number(fim) - Number(ini) + 1) } : null };
   const motivo = ler(pedido, perfil);
   ctx.linhas = pedido.linhas;
   return motivo;
@@ -461,7 +464,10 @@ function rodar(ctx, perfil) {
     ? 'comando fixo do projeto entra em comandosExtras (lista ou por agente) no .kit/config.json'
     : `comando fixo do projeto para ${perfil.base} entra em comandosExtras.${perfil.base} (ou comandosExtras["*"]) no .kit/config.json`;
   const dicaSaida = perfil.shell.length ? ` ${dicaSaidaLonga(ctx.ia)}` : '';
-  return `${perfil.base} só roda, um por vez e sem juntar com outro: ${lista.join(' | ') || 'nada (nenhum comando em .kit/config.json)'}.${dicaSaida}${dicaBusca} Ler e editar arquivo é só pelas ferramentas dedicadas, mesmo que a sessão sugira o shell; ${dicaExtras}`;
+  const dicaKit = ctx.cli && cmd.startsWith(`${normal(ctx.cli)} `) && /^(ler|trocar|formato)(?:\s|$)/.test(cmd.slice(normal(ctx.cli).length + 1))
+    ? ` Sintaxe válida do kit: ${ctx.cli} ler <arquivo> <início>-<fim> | ${ctx.cli} formato <arquivo> (um arquivo por vez, sem encadear).`
+    : '';
+  return `${perfil.base} só roda, um por vez e sem juntar com outro: ${lista.join(' | ') || 'nada (nenhum comando em .kit/config.json)'}.${dicaSaida}${dicaBusca}${dicaKit} Ler e editar arquivo é só pelas ferramentas dedicadas, mesmo que a sessão sugira o shell; ${dicaExtras}`;
 }
 
 const BLOQUEADAS = {

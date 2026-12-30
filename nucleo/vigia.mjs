@@ -113,8 +113,12 @@ export function acompanhar(cfg, e, a, { ia, acao, comando, caminho, faixa, motiv
     return null;
   }
   if (!local && perfilDe(a.agente).base === 'revisor' && ['ler', 'buscar', 'listar', 'shell'].includes(acao)) {
-    const tetoRev = Number(cfg.limites?.maxAcoesRevisor ?? 6);
-    if (tetoRev > 0) {
+    const baseRev = Number(cfg.limites?.maxAcoesRevisor ?? 6);
+    if (baseRev > 0) {
+      // Escala o teto padrão (6) em revisão de lote ou quando o diff veio cortado; respeita sobrescrita manual do config.
+      const extraLote = baseRev === 6 && Array.isArray(a.tasks) && a.tasks.length > 1 ? (a.tasks.length - 1) * 3 : 0;
+      const extraDiff = baseRev === 6 && a.diffCortado ? 4 : 0;
+      const tetoRev = baseRev + extraLote + extraDiff;
       a.acoesRev = (a.acoesRev || 0) + 1;
       if (a.acoesRev > tetoRev) {
         return {

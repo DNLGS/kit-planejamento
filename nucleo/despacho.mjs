@@ -140,16 +140,19 @@ function prepararPedido({ cfg, agente, prompt, ia, cli, sessao }) {
   };
   if (task && despacho.escreve) salvarBaseSemGit(cfg, task, worktree || cfg.raiz);
   let revisaoPrevia = null;
-  if (perfil.base === 'revisor' && task && ia !== 'ollama') {
-    try { revisaoPrevia = checarDiff(cfg, { task, pasta: worktree || '', gravarEstado: false }); } catch { /* segue sem prévia */ }
+  if (perfil.base === 'revisor' && tasksLote.length && ia !== 'ollama') {
+    try { revisaoPrevia = checarDiff(cfg, { tasks: tasksLote, pasta: worktree || '', gravarEstado: false }); } catch { /* segue sem prévia */ }
   }
+  const metaPacote = {};
   const pacote = montar({
     cfg, ia, agente, task, tasks: tasksLote, worktree, liberados, cli, nivel: campo(texto, 'NIVEL'),
     buscaPrevia: gateLeitor?.buscaPrevia || null,
     rodarPreviaLeitor: Boolean(gateLeitor?.rodarPrevia),
     consultaLeitor: perfil.base === 'leitor' ? texto : '',
     revisaoPrevia,
+    meta: metaPacote,
   });
+  if (metaPacote.diffCortado) despacho.diffCortado = true;
   atualizar(cfg.principal, (e) => {
     e.despachos = [...e.despachos.filter((d) => Date.now() - d.quando < DIA), despacho];
     if (id && despacho.escreve) {

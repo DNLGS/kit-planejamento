@@ -355,3 +355,160 @@ test('T-008: rodarFila agrupa cadeia sequencial de RISCO baixo na mesma sessão 
   assert.match(txt, /voltas\/task: 1 subagentes\/task · 1 ações\/task/);
   assert.match(txt, /economia sem LLM: 1 revisão\(ões\) sem LLM · 1 prova\(s\) reaproveitada\(s\)/);
 });
+
+test('T-009: cli.mjs ler aceita faixa com espaço, dois-pontos e hífen no hook e CLI; sintaxe inválida devolve dica clara', (t) => {
+  const linhas = Array.from({ length: 30 }, (_, i) => `linha ${i + 1}`).join('\n');
+  const p = usar(t, {
+    arquivos: {
+      'docs/planos/cfop.md': `# Plano\n\n${TASK_BAIXO}`,
+      'src/cfop.mjs': `${linhas}\n`,
+    },
+  });
+  const task = acharTask(p.cfg, 'T-012');
+
+  // Hook aceita "ler arq 1-10", "ler arq 1 10" e "ler arq 1:10" para revisor.
+  assert.equal(decidir({ cfg: p.cfg, agente: 'revisor', task, acao: 'shell', comando: 'kit ler src/cfop.mjs 1-10', dir: p.raiz, cli: 'kit' }), null);
+  assert.equal(decidir({ cfg: p.cfg, agente: 'revisor', task, acao: 'shell', comando: 'kit ler src/cfop.mjs 1 10', dir: p.raiz, cli: 'kit' }), null);
+  assert.equal(decidir({ cfg: p.cfg, agente: 'revisor', task, acao: 'shell', comando: 'kit ler src/cfop.mjs 1:10', dir: p.raiz, cli: 'kit' }), null);
+
+  // Sintaxe inválida de "kit ler" inclui dica de sintaxe válida do kit.
+  const err = decidir({ cfg: p.cfg, agente: 'revisor', task, acao: 'shell', comando: 'kit ler src/cfop.mjs --lines 1-10', dir: p.raiz, cli: 'kit' });
+  assert.match(err, /Sintaxe válida do kit: kit ler <arquivo> <início>-<fim>/);
+
+  // CLI real `ler` lê corretamente tanto com espaço quanto com dois-pontos.
+  const rEspaco = spawnSync(process.execPath, [CLI, 'ler', 'src/cfop.mjs', '5', '7'], { cwd: p.raiz, encoding: 'utf8', windowsHide: true });
+  assert.equal(rEspaco.status, 0);
+  assert.match(rEspaco.stdout, /5: linha 5/);
+  assert.match(rEspaco.stdout, /7: linha 7/);
+  assert.doesNotMatch(rEspaco.stdout, /8: linha 8/);
+
+  const rPontos = spawnSync(process.execPath, [CLI, 'ler', 'src/cfop.mjs', '10:12'], { cwd: p.raiz, encoding: 'utf8', windowsHide: true });
+  assert.equal(rPontos.status, 0);
+  assert.match(rPontos.stdout, /10: linha 10/);
+  assert.match(rPontos.stdout, /12: linha 12/);
+});
+
+test('T-010: revisão em lote une ARQ de todas as tasks, escala teto padrão do revisor e ignora arquivos de tasks concluídas sem commit', (t) => {
+  const task1 = TASK_BAIXO;
+  const task2 = TASK_BAIXO
+    .replace('T-012', 'T-013')
+    .replace('src/cfop.mjs', 'src/outro.mjs')
+    .replace('tests/cfop.test.mjs (novo, teste)', 'tests/outro.test.mjs (novo, teste)');
+  const taskConcluida = TASK_BAIXO
+    .replace('T-012', 'T-011')
+    .replace('- [ ] Concluída', '- [x] Concluída')
+    .replace('src/cfop.mjs', 'src/antigo.mjs')
+    .replace('tests/cfop.test.mjs (novo, teste)', 'tests/antigo.test.mjs (novo, teste)');
+
+  const p = usar(t, {
+    git: true,
+    arquivos: {
+      'docs/planos/cfop.md': `# Plano\n\n${taskConcluida}\n${task1}\n${task2}`,
+      'src/antigo.mjs': 'export const old = 1;\n',
+      'src/cfop.mjs': 'export const a = 1;\n',
+      'src/outro.mjs': 'export const b = 1;\n',
+      'tests/antigo.test.mjs': 'export const t0 = 1;\n',
+      'tests/cfop.test.mjs': 'export const t1 = 1;\n',
+      'tests/outro.test.mjs': 'export const t2 = 1;\n',
+    },
+  });
+
+  // Arquivo de task já concluída (T-011) ainda sujo sem commit + edições do lote T-012/T-013.
+  fs.writeFileSync(path.join(p.raiz, 'src/antigo.mjs'), 'export const old = 999;\n');
+  fs.writeFileSync(path.join(p.raiz, 'src/cfop.mjs'), 'export const a = 2;\n');
+  fs.writeFileSync(path.join(p.raiz, 'src/outro.mjs'), 'export const b = 2;\n');
+
+  const prep = preparar({ cfg: p.cfg, agente: 'revisor', prompt: 'TASK: T-012, T-013\nRevise o lote.', ia: 'antigravity', cli: 'kit' });
+  assert.equal(prep.negar, undefined);
+  // CHECAGEM AUTOMÁTICA não acusa src/outro.mjs nem src/antigo.mjs como bloqueante fora de ARQ!
+  assert.doesNotMatch(prep.prompt, /BLOQUEANTES \(sem LLM\)/);
+  assert.match(prep.prompt, /outra\(s\) task\(s\) sem commit.*src\/antigo\.mjs/);
+
+  // Com teto padrão (6) em lote de 2 tasks, o teto escala para 9 (6 + 3): 7ª leitura passa, 10ª bloqueia.
+  assert.ok(vincular(p.cfg, 'rev-escala', 'revisor', prep.prompt));
+  for (let i = 0; i < 9; i++) {
+    assert.equal(conferir({ cfg: p.cfg, ia: 'antigravity', agenteId: 'rev-escala', agente: 'revisor', acao: 'ler', caminho: 'src/cfop.mjs', dir: p.raiz, cli: 'kit' }), null);
+  }
+  const bloq10 = conferir({ cfg: p.cfg, ia: 'antigravity', agenteId: 'rev-escala', agente: 'revisor', acao: 'ler', caminho: 'src/cfop.mjs', dir: p.raiz, cli: 'kit' });
+  assert.match(bloq10, /teto de 9 leituras\/buscas do revisor atingido/);
+});
+
+test('T-011: checarDiff em Delphi ignora método private/protected/implementation e detecta alteração de assinatura public', (t) => {
+  const unitAntes = [
+    'unit Relatorio.Builder;',
+    'interface',
+    'type',
+    '  TRelatorioBuilder = class',
+    '  private',
+    '    procedure HelperPrivado(A: Integer);',
+    '  protected',
+    '    function AuxiliarProtegido: Boolean;',
+    '  public',
+    '    procedure Gerar(const Titulo: string);',
+    '  end;',
+    'implementation',
+    'procedure TRelatorioBuilder.HelperPrivado(A: Integer);',
+    'begin',
+    'end;',
+    'function TRelatorioBuilder.AuxiliarProtegido: Boolean;',
+    'begin',
+    '  Result := True;',
+    'end;',
+    'procedure TRelatorioBuilder.Gerar(const Titulo: string);',
+    'begin',
+    'end;',
+    'end.',
+    '',
+  ].join('\r\n');
+
+  const taskDelphi = TASK_BAIXO
+    .replace('src/cfop.mjs', 'src/Relatorio.Builder.pas')
+    .replace('tests/cfop.test.mjs (novo, teste)', 'tests/cfop.test.mjs');
+
+  const p = usar(t, {
+    git: true,
+    arquivos: {
+      'docs/planos/cfop.md': `# Plano\n\n${taskDelphi}`,
+      'src/Relatorio.Builder.pas': unitAntes,
+      'tests/cfop.test.mjs': 'export const ok = 1;\n',
+    },
+  });
+
+  // 1) Alterar assinatura private + implementation NÃO deve disparar ASSINATURAS ALTERADAS.
+  const unitPrivado = unitAntes
+    .replace('procedure HelperPrivado(A: Integer);', 'procedure HelperPrivado(A, B: Integer);')
+    .replace('procedure TRelatorioBuilder.HelperPrivado(A: Integer);', 'procedure TRelatorioBuilder.HelperPrivado(A, B: Integer);');
+  fs.writeFileSync(path.join(p.raiz, 'src/Relatorio.Builder.pas'), unitPrivado);
+  const rPriv = checarDiff(p.cfg, { taskId: 'T-012' });
+  assert.equal(rPriv.ok, true);
+  assert.deepEqual(rPriv.assinaturasAlteradas, []);
+  assert.equal(rPriv.precisaRevisorLlm, false);
+
+  // 2) Alterar assinatura public na seção interface DEVE disparar ASSINATURAS ALTERADAS.
+  const unitPublico = unitPrivado
+    .replace('procedure Gerar(const Titulo: string);', 'procedure Gerar(const Titulo: string; Logo: Boolean);')
+    .replace('procedure TRelatorioBuilder.Gerar(const Titulo: string);', 'procedure TRelatorioBuilder.Gerar(const Titulo: string; Logo: Boolean);');
+  fs.writeFileSync(path.join(p.raiz, 'src/Relatorio.Builder.pas'), unitPublico);
+  const rPub = checarDiff(p.cfg, { taskId: 'T-012' });
+  assert.equal(rPub.ok, true);
+  assert.deepEqual(rPub.assinaturasAlteradas, ['Gerar']);
+  assert.equal(rPub.precisaRevisorLlm, true);
+});
+
+test('T-012: pacote do leitor instrui cli ler para Windows-1252 e pacote Delphi do programador cita cli formato', (t) => {
+  const p = usar(t, {
+    arquivos: {
+      'docs/planos/cfop.md': `# Plano\n\n${TASK_BAIXO}`,
+      'SgMat.dproj': '<Project/>\n',
+      'src/cfop.mjs': 'export const a = 1;\n',
+    },
+  });
+  const task = acharTask(p.cfg, 'T-012');
+
+  const pktLeitor = montar({ cfg: p.cfg, ia: 'antigravity', agente: 'leitor', cli: 'kit' });
+  assert.match(pktLeitor, /WINDOWS-1252 \/ BINÁRIO/);
+  assert.match(pktLeitor, /kit ler <arquivo> <início>-<fim>/);
+
+  const pktProg = montar({ cfg: p.cfg, ia: 'antigravity', agente: 'programador', task, cli: 'kit' });
+  assert.match(pktProg, /kit formato <arquivo>/);
+});

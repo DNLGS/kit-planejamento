@@ -227,7 +227,7 @@ function trechosEscopo(raiz, itens, { maxLinhasArquivo = 200, maxLinhasFaixa = 3
   return blocos.join('\n\n');
 }
 
-export function montar({ cfg, ia, agente, task, tasks = null, worktree, liberados = [], cli, nivel, buscaPrevia = null, rodarPreviaLeitor = false, consultaLeitor = '', revisaoPrevia = null }) {
+export function montar({ cfg, ia, agente, task, tasks = null, worktree, liberados = [], cli, nivel, buscaPrevia = null, rodarPreviaLeitor = false, consultaLeitor = '', revisaoPrevia = null, meta = null }) {
   const perfil = perfilDe(agente);
   const raiz = worktree || cfg.raiz;
   const listaTasks = Array.isArray(tasks) && tasks.length ? tasks : (task ? [task] : []);
@@ -311,7 +311,7 @@ export function montar({ cfg, ia, agente, task, tasks = null, worktree, liberado
       }
     }
     if (['teste', 'codigo'].includes(perfil.escreve) && cfg.normalizarDelphi !== false && projetoDelphi(raiz)) {
-      fixos.push('DELPHI (CRLF/Windows-1252): o kit normaliza automaticamente ao gravar .pas/.dpr/.dfm/.dpk/.inc; não rode script para converter encoding/EOL.');
+      fixos.push(`DELPHI (CRLF/Windows-1252): o kit normaliza automaticamente ao gravar .pas/.dpr/.dfm/.dpk/.inc; não rode script para converter ou conferir encoding/EOL${cli ? ` (se precisar inspecionar, use: ${cli} formato <arquivo>)` : ''}.`);
     }
   }
 
@@ -325,6 +325,9 @@ export function montar({ cfg, ia, agente, task, tasks = null, worktree, liberado
     }
     if (resumoPrevia) {
       partes.push(`# BUSCA PRÉVIA DO KIT (arquivo:linha já localizados sem LLM; comece por eles)\n${resumoPrevia}`);
+    }
+    if (ia !== 'ollama' && cli) {
+      fixos.push(`WINDOWS-1252 / BINÁRIO: se a ferramenta de leitura recusar um arquivo (ex.: .pas/.dpr/.dfm grande em Windows-1252), leia por faixa com \`${cli} ler <arquivo> <início>-<fim>\` (até ${cfg.limites.linhasPorLeitura} linhas). Nunca adivinhe ou invente conteúdo; se não conseguir ler, devolva FALTA.`);
     }
   }
 
@@ -435,9 +438,21 @@ export function montar({ cfg, ia, agente, task, tasks = null, worktree, liberado
     const alvosDiff = [...new Set((listaTasks.length ? escritaTodas : liberados).map((a) => a.caminho))];
     const d = diff(raiz, alvosDiff, { cfg, task });
     if (d) {
-      const cortado = d.length > 24000;
+      const limiteDiff = Math.min(36000, 24000 + Math.max(0, listaTasks.length - 1) * 4000);
+      const cortado = d.length > limiteDiff;
+      if (cortado && meta) meta.diffCortado = true;
+      const trecho = d.slice(0, limiteDiff);
+      const omitidos = cortado
+        ? alvosDiff.filter((f) => {
+          const norm = barras(f);
+          return !trecho.includes(`+++ b/${norm}`) && !trecho.includes(`--- novo: ${norm}`) && !trecho.includes(`--- arquivo (sem git): ${norm}`);
+        })
+        : [];
       const cab = cortado ? '# DIFF' : '# DIFF (completo; não releia inteiros os arquivos já mostrados abaixo)';
-      corpo += `\n\n${cab}\n${d.slice(0, 24000)}${cortado ? '\n… diff cortado; leia o resto por faixa nos arquivos do escopo' : ''}`;
+      const notaCorte = omitidos.length
+        ? `\n… diff cortado (arquivos omitidos: ${omitidos.join(', ')}); leia por faixa nos arquivos do escopo`
+        : '\n… diff cortado; leia o resto por faixa nos arquivos do escopo';
+      corpo += `\n\n${cab}\n${trecho}${cortado ? notaCorte : ''}`;
     }
   }
   return corpo;

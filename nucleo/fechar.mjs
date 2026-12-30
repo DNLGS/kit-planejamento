@@ -73,7 +73,8 @@ export function fecharLote(cfg, {
     const temWt = fs.existsSync(wt);
     const jaRevisada = estadoInicial.vereditos?.[t.id]?.revisor?.veredito === 'APROVADO';
     if (!jaRevisada && !direta(t)) {
-      const diff = checarDiff(cfg, { task: t, pasta: temWt ? wt : '' });
+      const outrasLote = !temWt && tasks.length > 1 ? tasks.filter((x) => x.id !== t.id).flatMap((x) => x.escrita || []) : [];
+      const diff = checarDiff(cfg, { task: t, outrasPermitidas: outrasLote, pasta: temWt ? wt : '' });
       if (!diff.ok) {
         linhas.push(diff.texto);
         return { ok: false, etapaFalhou: 'checar-diff', taskFalhou: t.id, diff, texto: linhas.join('\n') };
