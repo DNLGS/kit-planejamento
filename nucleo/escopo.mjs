@@ -29,7 +29,7 @@ export function perfilDe(agente) {
   return { base, ...PERFIS[base] };
 }
 
-const SEM_COPIA = 'não faça cópia: o git guarda o que foi commitado e o "trocar" do kit já salva uma';
+const SEM_COPIA = 'não faça cópia: o git guarda o que foi commitado e o "trocar" do kit já salva uma em .kit/base (SVN)';
 const COPIA = /\b(cp|copy|Copy-Item)\b[^\n]*\.bak\b/i;
 const FALTA = 'Não contorne. Devolva ao orquestrador: FALTA: <arquivo> — <motivo>';
 
@@ -294,12 +294,50 @@ const GIT_CONFIG_FLAG = /(?:^|\s)-c(?:=|\s|$)/;
 const FLAG_PADRAO = /^(-e|--regexp|-Pattern)$/i;
 // Pipes somente-leitura seguros de formatação/recorte no fim de consultas (sem scriptblock, sem $(), sem redirecionamento).
 const PIPE_LEITURA_SEGURO = /(?:\s*\|\s*(?:Select-Object(?:\s+(?:-(?:First|Last|Skip)\s+\d+|-(?:ExpandProperty|Property)\s+[A-Za-z_][\w,]*|-Unique|[A-Za-z_][\w]*(?:,[A-Za-z_][\w]*)*))*|Measure-Object(?:\s+-[A-Za-z]+)*|Sort-Object(?:\s+(?:-[A-Za-z]+|[A-Za-z_]\w*))*|(?:head|tail)(?:\s+-n?\s*\d+|\s+-\d+)?|wc(?:\s+-[lwcm]+)?))+$/i;
+const PIPE_WHERE_SEGURO = /\s*\|\s*(?:Where-Object|where|\?)\s*\{([^{}]*)\}\s*$/i;
+
+export function ehFiltroLineNumberSeguro(bloco) {
+  if (typeof bloco !== 'string') return false;
+  const texto = bloco.trim();
+  if (!texto) return false;
+  const tokens = [];
+  let pos = 0;
+  const re = /\s*(\(|\)|\$_\.LineNumber\b|-(?:ge|le|gt|lt|eq|ne|and|or)\b|\d+)/gi;
+  while (pos < texto.length) {
+    re.lastIndex = pos;
+    const m = re.exec(texto);
+    if (!m || m.index !== pos) return false;
+    tokens.push(m[1]);
+    pos = re.lastIndex;
+  }
+  let nivel = 0;
+  let temLineNumber = false;
+  for (const t of tokens) {
+    if (t === '(') nivel++;
+    else if (t === ')') {
+      if (--nivel < 0) return false;
+    } else if (/^\$_\.LineNumber$/i.test(t)) {
+      temLineNumber = true;
+    }
+  }
+  return temLineNumber && nivel === 0;
+}
 
 // Perfis de código (qualquer um fora de docs-only) podem rodar consulta/busca/git somente-leitura no projeto/worktree.
 function ehBuscaLivreSegura(ctx, perfil, cmd) {
   if (perfil.le === 'docs') return false;
   if (perigo(cmd) || comandoTocaSegredo(cmd)) return false;
-  const baseCmd = cmd.replace(PIPE_LEITURA_SEGURO, '').trim();
+  let baseCmd = cmd.trim();
+  while (true) {
+    const semPipe = baseCmd.replace(PIPE_LEITURA_SEGURO, '').trim();
+    if (semPipe !== baseCmd) { baseCmd = semPipe; continue; }
+    const whereM = baseCmd.match(PIPE_WHERE_SEGURO);
+    if (whereM && ehFiltroLineNumberSeguro(whereM[1])) {
+      baseCmd = baseCmd.slice(0, whereM.index).trim();
+      continue;
+    }
+    break;
+  }
   if (!BUSCA_SHELL.test(baseCmd) || BUSCA_PERIGOSA.test(baseCmd) || GIT_CONFIG_FLAG.test(baseCmd)) return false;
   if (META.test(semSeguroBusca(baseCmd))) return false;
   const raiz = path.resolve(ctx.worktree || ctx.cfg.raiz);
@@ -313,13 +351,22 @@ function ehBuscaLivreSegura(ctx, perfil, cmd) {
   const tokens = baseCmd.match(/"[^"]*"|'[^']*'|\S+/g) || [];
   for (let i = 1; i < tokens.length; i++) {
     const t = tokens[i].replace(/^["']|["']$/g, '');
-    if (/^\.\.(?:[\\/]|$)|[\\/]\.\.(?:[\\/]|$)|^~(?:[\\/]|$)/.test(t)) return false;
-    if (gitGrep || FLAG_PADRAO.test(tokens[i - 1])) continue;
-    if (/^[a-zA-Z]:[\\/]/.test(t) && process.platform !== 'win32') return false;
-    if (/^[a-zA-Z]:[\\/]/.test(t) || /^\/[^/\s]/.test(t)) {
-      const abs = path.resolve(ctx.dir || raiz, t);
-      const livreAbs = Array.isArray(ctx.cfg.leituraLivre) && ctx.cfg.leituraLivre.some((p) => p && path.isAbsolute(p) && casa(barras(p), barras(abs)));
-      if (relativo(raiz, abs) === null && !livreAbs) return false;
+    if (gitGrep || FLAG_PADRAO.test(tokens[i - 1])) {
+      if (/^\.\.(?:[\\/]|$)|[\\/]\.\.(?:[\\/]|$)|^~(?:[\\/]|$)/.test(t)) return false;
+      continue;
+    }
+    const partes = t.includes(',') ? t.split(',') : [t];
+    if (t.includes(',') && partes.some((p) => !p.trim())) return false;
+    for (const bruto of partes) {
+      const p = bruto.trim().replace(/^["']|["']$/g, '');
+      if (t.includes(',') && !p) return false;
+      if (/^\.\.(?:[\\/]|$)|[\\/]\.\.(?:[\\/]|$)|^~(?:[\\/]|$)/.test(p)) return false;
+      if (/^[a-zA-Z]:[\\/]/.test(p) && process.platform !== 'win32') return false;
+      if (/^[a-zA-Z]:[\\/]/.test(p) || /^\/[^/\s]/.test(p)) {
+        const abs = path.resolve(ctx.dir || raiz, p);
+        const livreAbs = Array.isArray(ctx.cfg.leituraLivre) && ctx.cfg.leituraLivre.some((l) => l && path.isAbsolute(l) && casa(barras(l), barras(abs)));
+        if (relativo(raiz, abs) === null && !livreAbs) return false;
+      }
     }
   }
   return true;
@@ -345,7 +392,15 @@ function ehBuscaEscopadaSegura(ctx, perfil, cmd) {
       const t = tokens[i];
       if (/^-(Literal)?Path$/i.test(t)) {
         if (i + 1 >= tokens.length) return false;
-        alvos.push(desaspar(tokens[++i]));
+        const valor = desaspar(tokens[++i]);
+        if (valor.includes(',')) {
+          if (/["'`$;&|<>(){}]/.test(valor)) return false;
+          const partes = valor.split(',');
+          if (partes.some((p) => !p.trim())) return false;
+          alvos.push(...partes.map((p) => p.trim()));
+        } else {
+          alvos.push(valor);
+        }
       } else if (/^-(Pattern|Context|Encoding)$/i.test(t)) {
         if (i + 1 >= tokens.length) return false;
         if (/^-Pattern$/i.test(t)) temPadrao = true;
