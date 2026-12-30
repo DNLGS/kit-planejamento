@@ -114,12 +114,12 @@ function prepararPedido({ cfg, agente, prompt, ia, cli, sessao }) {
       }
     }
   }
-  if (perfil.base === 'testador' && task && semTestador(task, cfg)) {
-    return { negar: `${id}: task sem etapa de testador (TDD integrado). Delegue direto ao programador para escrever o teste e o código` };
-  }
   if (task && ['teste', 'codigo'].includes(perfil.escreve)) {
     const p = impeditivos(validar(cfg, task));
     if (p.length) return { negar: `${id} não está pronta para executar:\n- ${p.join('\n- ')}\nCorrija a task e tente de novo` };
+    if (perfil.base === 'testador' && semTestador(task, cfg)) {
+      return { negar: `${id}: task sem etapa de testador (TDD integrado). Delegue direto ao programador para escrever o teste e o código` };
+    }
     const n = estado.rodadas[id] || 0;
     if (n >= cfg.limites.rodadas) return { negar: `${id}: ${n} rodadas reprovadas. Pare e mostre ao usuário o que falhou. Com o OK dele: ${cli} rodadas ${id} --zerar` };
     if (n >= 2 && agente === 'programador' && cfg.ias[ia]?.['programar.forte']) return { negar: `${id}: ${n} rodadas reprovadas. Use o agente programador-forte` };
