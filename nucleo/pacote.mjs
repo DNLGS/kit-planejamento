@@ -188,6 +188,7 @@ function trechosAnsi(raiz, itens, { maxLinhas = 500, maxChars = 10000 } = {}) {
     const cortadoPorTamanho = !faixasBrutas.length && totalLinhas > maxLinhas;
     for (const [ini, fimOriginal] of faixas) {
       const fim = Math.min(fimOriginal, ini + maxLinhas - 1, totalLinhas);
+      if (fim < ini) continue;
       const corpo = lerFaixa(abs, ini, fim);
       const aviso = (fim < fimOriginal || cortadoPorTamanho)
         ? `\n… arquivo tem ${totalLinhas} linhas; se precisar de outro trecho, peça FALTA: ${caminho}:<ini>-<fim>`
@@ -252,7 +253,7 @@ export function montar({ cfg, ia, agente, task, tasks = null, worktree, liberado
   const raiz = worktree || cfg.raiz;
   const listaTasks = Array.isArray(tasks) && tasks.length ? tasks : (task ? [task] : []);
   // Se o projeto/teste ajustou limites.pacote manualmente (<> 8000 padrão), respeita esse valor; na nuvem, agentes de código usam pacoteNuvem para pré-injetar trechos.
-  const usaTetoNuvem = ia !== 'ollama' && cfg.limites.pacote === 8000 && ['programador', 'testador', 'revisor'].includes(perfil.base);
+  const usaTetoNuvem = ia !== 'ollama' && cfg.limites.pacote === 8000 && ['programador', 'testador', 'revisor', 'planejador'].includes(perfil.base);
   const teto = usaTetoNuvem
     ? Number(cfg.limites.pacoteNuvem ?? 32000)
     : cfg.limites.pacote;
@@ -279,6 +280,7 @@ export function montar({ cfg, ia, agente, task, tasks = null, worktree, liberado
 
   const escritaTodas = listaTasks.flatMap((t) => t.escrita);
   const leituraTodas = listaTasks.flatMap((t) => t.leitura);
+  let ansiSemShell = null;
   if (['task', 'docs'].includes(perfil.le) && perfil.base !== 'escriba') {
     const vistos = new Set();
     const mapas = [...leituraTodas, ...escritaTodas, ...liberados].map((a) => {
@@ -317,8 +319,8 @@ export function montar({ cfg, ia, agente, task, tasks = null, worktree, liberado
     if (ansi.length) {
       if (!agenteTemShell) {
         const pre = trechosAnsi(raiz, itensEscopo, { maxLinhas: cfg.limites.linhasPorLeitura, maxChars: Math.min(10000, Math.floor(teto * 0.35)) });
-        if (pre) partes.push(`# WINDOWS-1252 (já decodificado em UTF-8; você não tem shell e read_file recusa CP1252)\n${pre}`);
-        fixos.push(`# WINDOWS-1252: ${ansi.join(' · ')}\nOs trechos no escopo já foram decodificados acima em UTF-8. NÃO tente read_file/Read neles; se faltar outra faixa, devolva: FALTA: <arquivo>:<início>-<fim> — <motivo>`);
+        if (pre) partes.unshift(`# WINDOWS-1252 (já decodificado em UTF-8; você não tem shell e read_file recusa CP1252)\n${pre}`);
+        ansiSemShell = ansi;
       } else if (cli) {
         const editar = perfil.escreve === 'codigo' || perfil.escreve === 'teste'
           ? `\nAlterar: nunca com a ferramenta de edição. Crie <arquivo>${TROCAS} com um bloco por troca, em linhas inteiras:\n<<<<<<<\n<linhas atuais>\n=======\n<linhas novas>\n>>>>>>>\ne rode: ${cli} trocar <arquivo>` : '';
@@ -437,19 +439,32 @@ export function montar({ cfg, ia, agente, task, tasks = null, worktree, liberado
   const outraPasta = fs.existsSync(path.join(raiz, '.worktrees')) ? ' (vale esta pasta, mesmo que o ambiente mostre uma worktree)' : '';
   const onde = worktree ? '' : `Rode na raiz: ${mudarPasta(raiz)}${outraPasta}\n`;
   if (comandos.length) fixos.push(`# COMANDOS PERMITIDOS (só estes, um por vez; nunca leia/edite por shell)\n${onde}${comandos.join('\n')}`);
-  if (['teste', 'codigo'].includes(perfil.escreve)) fixos.push('CÓPIA DE SEGURANÇA: não crie .bak nem copie arquivo (git e "trocar" já guardam).');
+  if (['teste', 'codigo'].includes(perfil.escreve)) fixos.push('CÓPIA DE SEGURANÇA: não crie .bak nem copie arquivo (git, .kit/base em SVN e "trocar" já guardam).');
 
   if (perfil.suite && cfg.comandos.coverage) fixos.push(`COBERTURA MÍNIMA: ${cfg.coberturaMinima}%`);
 
-  const fixo = fixos.join('\n\n');
+  const avisoAnsiOk = ansiSemShell
+    ? `# WINDOWS-1252: ${ansiSemShell.join(' · ')}\nOs trechos no escopo já foram decodificados acima em UTF-8. NÃO tente read_file/Read neles; se faltar outra faixa, devolva: FALTA: <arquivo>:<início>-<fim> — <motivo>`
+    : '';
+  const avisoAnsiCortado = ansiSemShell
+    ? `# WINDOWS-1252: ${ansiSemShell.join(' · ')}\nO trecho foi cortado pelo teto do pacote ou não coube acima. NÃO tente read_file/Read neles; devolva: FALTA: <arquivo>:<início>-<fim> — <motivo>`
+    : '';
+  const reservaAnsi = ansiSemShell ? Math.max(avisoAnsiOk.length, avisoAnsiCortado.length) + 2 : 0;
+
+  const fixoBase = fixos.join('\n\n');
   const inteiro = inteiras.join('\n\n');
   // Task longa não pode zerar o resto: regra citada e mapa sempre têm um pedaço.
-  const cabe = Math.max(teto - fixo.length - inteiro.length, Math.floor(teto * PARTE_DO_RESTO));
+  const cabe = Math.max(teto - fixoBase.length - reservaAnsi - inteiro.length, Math.floor(teto * PARTE_DO_RESTO));
   let resto = partes.join('\n\n');
-  if (resto.length > cabe) {
+  const restoCortado = resto.length > cabe;
+  if (restoCortado) {
     const aviso = `\n… pacote cortado aqui (${teto} caracteres)${inteiro ? '; a task acima está inteira' : ''}`;
     resto = `${resto.slice(0, Math.max(0, cabe - aviso.length))}${aviso}`;
   }
+  if (ansiSemShell) {
+    fixos.push(resto.includes('# WINDOWS-1252 (') && !restoCortado ? avisoAnsiOk : avisoAnsiCortado);
+  }
+  const fixo = fixos.join('\n\n');
   let corpo = [inteiro, resto, fixo].filter(Boolean).join('\n\n');
 
   if (perfil.base === 'revisor') {
