@@ -293,6 +293,57 @@ test('T-007: kbLeituraOrquestrador padrão 60 KB libera 45 KB e bloqueia 70 KB; 
   assert.match(antes({ cfg: cfg30, ia: 'antigravity', acao: 'ler', caminho: path.join(p.raiz, 'src/medio.txt') }), /Não leia inteiro/);
 });
 
+test('leitura grande pelo shell: despejar o arquivo inteiro bloqueia; recorte, redirecionamento e citação passam', (t) => {
+  const p = usar(t, {
+    arquivos: {
+      'src/medio.txt': 'a'.repeat(45 * 1024),
+      'src/grande.txt': 'a'.repeat(70 * 1024),
+      'src/com espaco.txt': 'a'.repeat(70 * 1024),
+    },
+  });
+  const shell = (comando, extra) => antes({ cfg: p.cfg, ia: 'claude', acao: 'shell', comando, dir: p.raiz, ...extra });
+  const abs = path.join(p.raiz, 'src/grande.txt');
+
+  for (const c of [
+    'cat src/grande.txt',
+    'cat -n ./src/grande.txt 2>/dev/null',
+    'cat src/medio.txt src/grande.txt',
+    'cat "src/com espaco.txt"',
+    'git status; cat src/grande.txt || true',
+    'cd src && cat grande.txt',
+    `cd "${p.raiz}/src" && cat grande.txt`,
+    'Get-Content src\\grande.txt',
+    'Get-Content -Path src/grande.txt -Raw -Encoding utf8',
+    'gc src/medio.txt,src/grande.txt',
+    'type src\\grande.txt',
+    'rtk proxy cat src/grande.txt',
+    `cat "${abs}"`,
+    ...(process.platform === 'win32' ? [`cat ${abs.replace(/\\/g, '/').replace(/^([A-Z]):/, (_, d) => `/${d.toLowerCase()}`)}`] : []),
+  ]) assert.match(shell(c) || 'PASSOU', /grande\.txt: 70 KB\. Não leia inteiro|com espaco\.txt: 70 KB\. Não leia inteiro/, c);
+
+  for (const c of [
+    'cat src/medio.txt',
+    'cat src/nao-existe.txt',
+    'cat src/grande.txt | head -50',
+    'cat src/grande.txt > copia.txt',
+    'head -50 src/grande.txt',
+    'Get-Content src/grande.txt -TotalCount 50',
+    'Get-Content src/grande.txt -Tail 50',
+    'Get-Content src/grande.txt | Select-Object -First 50',
+    'grep -n erro src/grande.txt',
+    'wc -c src/grande.txt',
+    'type node',
+    'echo "leia; cat src/grande.txt"',
+    'git commit -m "troca\ncat src/grande.txt\npor busca"',
+    "cat > rodar.sh <<'EOF'\ncat src/grande.txt\nEOF",
+  ]) assert.equal(shell(c), null, c);
+
+  // Mesmo limite da ferramenta de leitura, e subagente segue com as regras da task.
+  const com = (kb) => ({ cfg: { ...p.cfg, limites: { ...p.cfg.limites, kbLeituraOrquestrador: kb } } });
+  assert.match(shell('cat src/medio.txt', com(30)), /Não leia inteiro/);
+  assert.equal(shell('cat src/grande.txt', com(0)), null);
+});
+
 test('T-008: rodarFila agrupa cadeia sequencial de RISCO baixo na mesma sessão e analisar exibe métricas de voltas/task', (t) => {
   const mk = (id, dep, arq, risco = 'baixo') => `### ${id}: Task ${id}\n- [ ] Concluída\n- TIPO: api · DEP: ${dep} · RISCO: ${risco}\n- ARQ: ${arq}\n`;
   const p = usar(t, {

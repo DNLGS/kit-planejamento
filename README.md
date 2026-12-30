@@ -171,7 +171,7 @@ Leia antes de instalar: algumas travas valem em **todos** os projetos, e o `/kit
 **Em todos os projetos**, mesmo sem `/kit-iniciar`, a IA:
 
 - não roda comando destrutivo (`rm -rf`, `git push --force`, `git reset --hard`, `git add .`, `git checkout -- pasta/`, `find -delete`...), também por apelido, abreviação ou com opção no meio, como `git -C pasta`. Citar um deles em mensagem de commit, `echo`, busca ou script Node/Python que só mexe em texto não bloqueia;
-- não lê inteiro arquivo acima de 30 KB;
+- não lê inteiro arquivo acima de 60 KB, nem pela ferramenta de leitura nem por `cat`, `type` ou `Get-Content` no terminal (`limites.kbLeituraOrquestrador` muda o limite);
 - não abre arquivo de segredo (`.env`, `.pfx`, chaves), no Claude Code e no Antigravity. No OpenCode a trava vale só para os subagentes.
 
 **Em projeto com kit:**
