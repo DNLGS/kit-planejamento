@@ -16,7 +16,7 @@ import { vault } from './obsidian.mjs';
 import { montar, salvarBaseSemGit } from './pacote.mjs';
 import { decidirGateLeitor } from './procurar.mjs';
 import { checarDiff } from './revisao-rapida.mjs';
-import { acharTask, impeditivos, validar } from './tarefas.mjs';
+import { acharTask, impeditivos, revisaoDispensavel, semTestador, validar } from './tarefas.mjs';
 import { acompanhar, conferirRelato, retomar } from './vigia.mjs';
 
 const DIA = 24 * 3600e3;
@@ -54,6 +54,14 @@ export function preparar(pedido) {
 
 const AGENTES_SEM_LLM = new Set(['construtor', 'verificador']);
 const agentesLlm = () => Object.keys(PERFIS).filter((p) => !AGENTES_SEM_LLM.has(p));
+const ORCAMENTO_PAPEIS = new Set(['testador', 'programador', 'revisor']);
+
+function pastaWorktree(cfg, id) {
+  const legado = path.join(path.dirname(cfg.principal), `wt-${path.basename(cfg.principal)}-${id}`);
+  if (fs.existsSync(legado)) return legado;
+  const padrao = path.join(cfg.principal, '.worktrees', id);
+  return fs.existsSync(padrao) ? padrao : null;
+}
 
 function prepararPedido({ cfg, agente, prompt, ia, cli, sessao }) {
   const texto = String(prompt || '');
@@ -106,6 +114,9 @@ function prepararPedido({ cfg, agente, prompt, ia, cli, sessao }) {
       }
     }
   }
+  if (perfil.base === 'testador' && task && semTestador(task, cfg)) {
+    return { negar: `${id}: task sem etapa de testador (TDD integrado). Delegue direto ao programador para escrever o teste e o código` };
+  }
   if (task && ['teste', 'codigo'].includes(perfil.escreve)) {
     const p = impeditivos(validar(cfg, task));
     if (p.length) return { negar: `${id} não está pronta para executar:\n- ${p.join('\n- ')}\nCorrija a task e tente de novo` };
@@ -119,6 +130,48 @@ function prepararPedido({ cfg, agente, prompt, ia, cli, sessao }) {
     worktree = path.resolve(cfg.raiz, worktree);
     if (mesmo(worktree, cfg.raiz)) worktree = null;
     else if (!fs.existsSync(worktree) || !mesmo(raizPrincipal(worktree), cfg.principal)) return { negar: `PASTA ${worktree}: não é worktree deste projeto` };
+  }
+  if (!worktree && tasksLote.length === 1 && task) {
+    const wtAtiva = pastaWorktree(cfg, task.id);
+    if (wtAtiva && !mesmo(wtAtiva, cfg.raiz)) worktree = wtAtiva;
+  }
+  if (perfil.base === 'revisor' && tasksLote.length > 1) {
+    const comWt = tasksLote.filter((t) => pastaWorktree(cfg, t.id));
+    if (comWt.length) {
+      return { negar: `lote de revisão contém task(s) com worktree aberta (${comWt.map((t) => t.id).join(', ')}). Revise cada worktree com "PASTA: <caminho>" ou integre antes de revisar em lote` };
+    }
+  }
+  if (id && ORCAMENTO_PAPEIS.has(perfil.base)) {
+    const cont = estado.delegacoes?.[id] || {};
+    const maxTestador = cfg.limites?.maxTestadorPorTask ?? 2;
+    const maxRevisor = cfg.limites?.maxRevisorPorTask ?? 3;
+    const maxTotal = cfg.limites?.maxDelegacoesPorTask ?? 6;
+    const cmd = cli || 'kit';
+    if (maxTestador > 0 && perfil.base === 'testador' && (cont.testador || 0) >= maxTestador) {
+      return { negar: `${id}: limite de ${maxTestador} delegação(ões) ao testador atingido. Pare e escale com CRITICO: ou rode \`${cmd} rodadas ${id} --zerar\`` };
+    }
+    if (maxRevisor > 0 && perfil.base === 'revisor' && (cont.revisor || 0) >= maxRevisor) {
+      return { negar: `${id}: limite de ${maxRevisor} delegação(ões) ao revisor atingido. Pare e escale com CRITICO: ou rode \`${cmd} rodadas ${id} --zerar\`` };
+    }
+    if (maxTotal > 0 && (cont.total || 0) >= maxTotal) {
+      return { negar: `${id}: limite de ${maxTotal} delegações na task atingido. Pare e escale com CRITICO: ou rode \`${cmd} rodadas ${id} --zerar\`` };
+    }
+  }
+  if (perfil.base === 'revisor' && tasksLote.length) {
+    const alvo = path.resolve(worktree || cfg.raiz);
+    const sujoAlvo = Object.entries(estado.sujo || {}).filter(([k]) => {
+      const rel = path.relative(alvo, path.resolve(k));
+      return rel && !rel.startsWith('..') && !path.isAbsolute(rel);
+    });
+    const todasAprovadas = tasksLote.every((t) => {
+      const v = estado.vereditos?.[t.id]?.revisor;
+      if (v?.veredito !== 'APROVADO') return false;
+      const quando = v.quando || 0;
+      return !sujoAlvo.some(([, ts]) => (ts || 0) > quando);
+    });
+    if (todasAprovadas) {
+      return { negar: `${tasksLote.map((t) => t.id).join(', ')} já aprovada(s) pelo revisor sem edição posterior. Siga para \`${cli || 'kit'} fechar\`` };
+    }
   }
   if (task && !worktree && ['teste', 'codigo'].includes(perfil.escreve)) {
     const outro = Object.values(estado.agentes).find((a) => emAndamento(a) && !a.worktree && a.task && a.task !== id && a.escreve && !acharTask(cfg, a.task)?.feita);
@@ -143,6 +196,22 @@ function prepararPedido({ cfg, agente, prompt, ia, cli, sessao }) {
   if (perfil.base === 'revisor' && tasksLote.length && ia !== 'ollama') {
     const ignorarPedido = lerLista(campo(texto, 'IGNORAR'));
     try { revisaoPrevia = checarDiff(cfg, { tasks: tasksLote, pasta: worktree || '', outrasPermitidas: ignorarPedido, gravarEstado: false }); } catch { /* segue sem prévia */ }
+    if (revisaoPrevia && !revisaoPrevia.ok) {
+      const bloq = revisaoPrevia.bloqueantes || [];
+      const foraArq = (revisaoPrevia.arquivosForaArq || []).length > 0;
+      const bloqSeg = bloq.some((b) => /segredo|\.bak|c[oó]pia|config.*lint|lint.*config|eslint|prettier|tsconfig/i.test(b));
+      if (foraArq || bloqSeg) {
+        return { negar: `revisão prévia reprovou (sem abrir LLM):\n- ${bloq.join('\n- ')}` };
+      }
+    }
+    if (revisaoPrevia && revisaoPrevia.ok && !revisaoPrevia.precisaRevisorLlm) {
+      const dispensar = (tasksLote.length === 1 && revisaoDispensavel(task, cfg))
+        || (tasksLote.every((t) => revisaoDispensavel(t, cfg)) && ['nunca', 'sem-llm'].includes(cfg.execucao?.revisaoBaixoRisco));
+      if (dispensar) {
+        try { checarDiff(cfg, { tasks: tasksLote, pasta: worktree || '', outrasPermitidas: ignorarPedido, gravarEstado: true }); } catch { /* segue */ }
+        return { negar: `${tasksLote.map((t) => t.id).join(', ')} já aprovada(s) pelo checar-diff sem LLM. Siga para \`${cli || 'kit'} fechar\`` };
+      }
+    }
   }
   const metaPacote = {};
   const pacote = montar({
@@ -156,6 +225,11 @@ function prepararPedido({ cfg, agente, prompt, ia, cli, sessao }) {
   if (metaPacote.diffCortado) despacho.diffCortado = true;
   atualizar(cfg.principal, (e) => {
     e.despachos = [...e.despachos.filter((d) => Date.now() - d.quando < DIA), despacho];
+    if (id && ORCAMENTO_PAPEIS.has(perfil.base)) {
+      const d = ((e.delegacoes ||= {})[id] ||= {});
+      d.total = (d.total || 0) + 1;
+      d[perfil.base] = (d[perfil.base] || 0) + 1;
+    }
     if (id && despacho.escreve) {
       // 1ª delegação de cada perfil de escrita (testador/programador) na task é fluxo normal; só retrabalho soma em reprocessos.
       const chavePapel = `${id}:${perfil.base}`;

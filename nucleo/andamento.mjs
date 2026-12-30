@@ -107,7 +107,7 @@ export function concluir(cfg, id, { forcar = '' } = {}) {
   if (!marcadas.length) throw new Error(`${id}: falta a linha "- [ ] Concluída" na task`);
   fs.writeFileSync(t.arquivo, md);
   try { fs.rmSync(path.join(cfg.principal, '.kit', 'base', id), { recursive: true, force: true }); } catch { /* ok */ }
-  atualizar(cfg.principal, (x) => { delete x.rodadas[id]; delete x.reprocessos[id]; delete x.vereditos[id]; if (x.revisoesRapidas) delete x.revisoesRapidas[id]; if (x.iniciados) for (const k of Object.keys(x.iniciados)) if (k.startsWith(`${id}:`)) delete x.iniciados[k]; });
+  atualizar(cfg.principal, (x) => { delete x.rodadas[id]; delete x.reprocessos[id]; delete x.vereditos[id]; if (x.revisoesRapidas) delete x.revisoesRapidas[id]; if (x.delegacoes) delete x.delegacoes[id]; if (x.iniciados) for (const k of Object.keys(x.iniciados)) if (k.startsWith(`${id}:`)) delete x.iniciados[k]; });
   return `${id} concluída${faltas.length ? ` (forçada: ${forcar}; pendências: ${faltas.join('; ')})` : ''}`;
 }
 
@@ -168,6 +168,6 @@ export function desfazer(cfg, id, { semGit = false, simular = false, sessao } = 
   const { md, reaberta } = reabrirTask(fs.readFileSync(t.arquivo, 'utf8'), id);
   if (reaberta) fs.writeFileSync(t.arquivo, md);
   try { fs.rmSync(path.join(cfg.principal, '.kit', 'base', id), { recursive: true, force: true }); } catch { /* ok */ }
-  atualizar(cfg.principal, (x) => { delete x.rodadas[id]; delete x.reprocessos[id]; delete x.vereditos[id]; if (x.revisoesRapidas) delete x.revisoesRapidas[id]; if (x.iniciados) for (const k of Object.keys(x.iniciados)) if (k.startsWith(`${id}:`)) delete x.iniciados[k]; });
+  atualizar(cfg.principal, (x) => { delete x.rodadas[id]; delete x.reprocessos[id]; delete x.vereditos[id]; if (x.revisoesRapidas) delete x.revisoesRapidas[id]; if (x.delegacoes) delete x.delegacoes[id]; if (x.iniciados) for (const k of Object.keys(x.iniciados)) if (k.startsWith(`${id}:`)) delete x.iniciados[k]; });
   return `${id} desfeita e reaberta em ${barras(path.relative(cfg.raiz, t.arquivo))}${revertidos.length ? ` (revert: ${revertidos.join(', ')})` : ''}`;
 }
