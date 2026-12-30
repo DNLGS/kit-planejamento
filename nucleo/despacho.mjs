@@ -248,7 +248,7 @@ export function encerrar(cfg, agenteId, resposta, extra = {}) {
   let anotar = false;
   let registrarAgora = false;
   let registrarUso = false;
-  const temUso = Boolean(extra.uso && (extra.uso.entrada || extra.uso.saida || extra.uso.cache || extra.uso.custoUsd));
+  const temUso = Boolean(extra.uso && (extra.uso.entrada || extra.uso.saida || extra.uso.cache || extra.uso.gravacao || extra.uso.custoUsd));
   const notasBrutas = base === 'escriba' ? [] : colher(texto);
   let notas = [];
   atualizar(cfg.principal, (e) => {

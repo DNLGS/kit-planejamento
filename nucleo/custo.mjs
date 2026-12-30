@@ -9,11 +9,35 @@ const MAX_BYTES = 5 * 1024 * 1024;
 const MANTER_BYTES = 2 * 1024 * 1024;
 const arquivo = () => path.join(INSTALADO(), 'custo.jsonl');
 
+// Claude, por versão, da mais específica para a mais nova: platform.claude.com/docs/en/about-claude/pricing (29/12/2026).
+// Nome sem versão conhecida ("opus") vale a mais nova. "-d(?!d)" separa a versão (5-6) da data (5-20260115).
+const PRECOS_CLAUDE = [
+  [/(fable|mythos)-5-1/, [10, 50, 0.25]],
+  [/(fable|mythos)-5(?!-\d(?!\d))/, [10, 50, 1]],
+  [/fable|mythos/, [8, 40, 0.2]],
+  [/opus-4(?!-\d)|opus-4-([01](?!\d)|20\d{6})|3-opus/, [15, 75, 1.5]],
+  [/opus-4|opus-5(?!-\d(?!\d))/, [5, 25, 0.5]],
+  [/opus/, [4, 20, 0.2]],
+  [/sonnet-[34]|3-\d-sonnet|3-sonnet/, [3, 15, 0.3]],
+  [/sonnet-5(?!-\d(?!\d))/, [2, 10, 0.2]],
+  [/sonnet/, [2, 10, 0.1]],
+  [/haiku-4/, [1, 5, 0.1]],
+  [/haiku-3|3-\d-haiku|3-haiku/, [0.8, 4, 0.08]],
+];
+// Haiku 5.5: o preço depende do tamanho do pedido inteiro, com o cache.
+const precoHaiku = (pedido) => (pedido > 100_000 ? [0.5, 2.5, 0.05] : [0.1, 0.5, 0.01]);
+// Gravar cache custa mais que a entrada: 1,25x por 5 minutos, 2x por 1 hora.
+const GRAVACAO_5M = 1.25;
+const GRAVACAO_1H = 2;
+
+function precoClaude(modelo, pedido) {
+  const nome = String(modelo || '').toLowerCase().replace(/\./g, '-');
+  if (!/opus|sonnet|haiku|fable|mythos/.test(nome)) return null;
+  return PRECOS_CLAUDE.find(([re]) => re.test(nome))?.[1] || precoHaiku(pedido);
+}
+
 // Preços de referência por 1 milhão de tokens (USD): [entrada, saída, cacheLeitura].
 const PRECOS = [
-  [/opus/i, [15, 75, 1.5]],
-  [/sonnet/i, [3, 15, 0.3]],
-  [/haiku/i, [0.8, 4, 0.08]],
   [/gemini.*(neon|carbon|pro)|(?:^|[\s()._-])(neon|carbon|argon|orchestrator|pro)(?:$|[\s()._-])/i, [1.25, 10, 0.31]],
   [/flash[_-]?lite|(?:^|[\s()._-])lite(?:$|[\s()._-])/i, [0.075, 0.3, 0.02]],
   [/gemini.*(helium|hydrogen|flash)|(?:^|[\s()._-])(helium|hydrogen|flash)(?:$|[\s()._-])/i, [0.3, 2.5, 0.075]],
@@ -24,16 +48,39 @@ const PRECOS = [
   [/deepseek/i, [0.27, 1.10, 0.07]],
 ];
 
+// tokens de UM pedido, porque o preço pode depender do tamanho dele; vários → somarUso.
+// gravacao: total gravado em cache; gravacao1h: quanto dele é de 1 hora.
 export function estimarCustoUsd(modelo, tokens = {}, ia = '') {
   if (ia === 'ollama' || ia === 'local') return 0;
   const entrada = Number(tokens?.entrada || 0);
   const saida = Number(tokens?.saida || 0);
   const cache = Number(tokens?.cache || 0);
-  if (!entrada && !saida && !cache) return 0;
-  const achado = PRECOS.find(([re]) => re.test(String(modelo || '')));
-  if (!achado) return 0;
-  const [pIn, pOut, pCache] = achado[1];
-  return Number((((entrada * pIn) + (saida * pOut) + (cache * pCache)) / 1e6).toFixed(6));
+  const gravacao = Number(tokens?.gravacao || 0);
+  if (!entrada && !saida && !cache && !gravacao) return 0;
+  const claude = precoClaude(modelo, entrada + cache + gravacao);
+  const preco = claude || PRECOS.find(([re]) => re.test(String(modelo || '')))?.[1];
+  if (!preco) return 0;
+  const [pIn, pOut, pCache] = preco;
+  const hora = Math.min(Number(tokens?.gravacao1h || 0), gravacao);
+  const pGravacao = claude ? ((gravacao - hora) * GRAVACAO_5M) + (hora * GRAVACAO_1H) : gravacao;
+  return Number((((entrada * pIn) + (saida * pOut) + (cache * pCache) + (pGravacao * pIn)) / 1e6).toFixed(6));
+}
+
+// Soma o uso das respostas de um agente: [{ id, modelo, entrada, saida, cache, gravacao, gravacao1h }].
+// O mesmo id é a mesma resposta, gravada em mais de uma linha: vale a de maior saída, que é a completa.
+export function somarUso(respostas, ia = '') {
+  const unicas = new Map();
+  for (const [i, r] of respostas.entries()) {
+    const chave = r.id || `#${i}`;
+    if (!unicas.has(chave) || r.saida >= unicas.get(chave).saida) unicas.set(chave, r);
+  }
+  const uso = { modelo: respostas.at(-1)?.modelo || '', entrada: 0, saida: 0, cache: 0, gravacao: 0, custoUsd: 0 };
+  for (const r of unicas.values()) {
+    for (const k of ['entrada', 'saida', 'cache', 'gravacao']) uso[k] += r[k];
+    uso.custoUsd += estimarCustoUsd(r.modelo, r, ia);
+  }
+  uso.custoUsd = Number(uso.custoUsd.toFixed(6));
+  return uso.entrada || uso.saida || uso.cache || uso.gravacao ? uso : null;
 }
 
 export function rotacionarCusto({ maxBytes = MAX_BYTES, manterBytes = MANTER_BYTES, forcar = false } = {}) {
@@ -71,8 +118,9 @@ function normalizarTokens(local, uso) {
   const entrada = Number(src.entrada ?? src.input ?? src.prompt ?? 0) || 0;
   const saida = Number(src.saida ?? src.output ?? src.completion ?? 0) || 0;
   const cache = Number(src.cache ?? src.cacheRead ?? 0) || 0;
-  if (!entrada && !saida && !cache) return null;
-  return { entrada, saida, ...(cache ? { cache } : {}) };
+  const gravacao = Number(src.gravacao ?? 0) || 0;
+  if (!entrada && !saida && !cache && !gravacao) return null;
+  return { entrada, saida, ...(cache ? { cache } : {}), ...(gravacao ? { gravacao } : {}) };
 }
 
 // v: agente do estado. Nunca lança: medir não pode atrapalhar o encerramento.
@@ -113,7 +161,7 @@ export function lerExecucoes() {
 }
 
 function somar(mapa, chave, base, x) {
-  if (!mapa.has(chave)) mapa.set(chave, { ...base, vezes: 0, ms: 0, reprovacoes: 0, tokensEntrada: 0, tokensSaida: 0, tokensCache: 0, custoUsd: 0 });
+  if (!mapa.has(chave)) mapa.set(chave, { ...base, vezes: 0, ms: 0, reprovacoes: 0, tokensEntrada: 0, tokensSaida: 0, tokensCache: 0, tokensGravacao: 0, custoUsd: 0 });
   const g = mapa.get(chave);
   g.vezes++;
   g.ms += x.ms;
@@ -121,6 +169,7 @@ function somar(mapa, chave, base, x) {
     g.tokensEntrada += Number(x.tokens.entrada || 0);
     g.tokensSaida += Number(x.tokens.saida || 0);
     g.tokensCache += Number(x.tokens.cache || 0);
+    g.tokensGravacao += Number(x.tokens.gravacao || 0);
   }
   if (Number(x.custoUsd || 0) > 0) g.custoUsd = Number((g.custoUsd + Number(x.custoUsd)).toFixed(6));
   return g;
@@ -132,7 +181,7 @@ export function custos({ projeto = null, task = '', desde = '' } = {}) {
   const agentes = new Map();
   const modelosLocais = new Map();
   const autor = new Map();
-  const total = { vezes: 0, ms: 0, reprovacoes: 0, tokensEntrada: 0, tokensSaida: 0, tokensCache: 0, custoUsd: 0 };
+  const total = { vezes: 0, ms: 0, reprovacoes: 0, tokensEntrada: 0, tokensSaida: 0, tokensCache: 0, tokensGravacao: 0, custoUsd: 0 };
   const filtradas = lerExecucoes().filter((e) => (!projeto || e.projeto === projeto) && (!task || e.task === task) && (!desde || e.quando >= desde));
   for (const x of filtradas) {
     total.vezes++;
@@ -140,6 +189,7 @@ export function custos({ projeto = null, task = '', desde = '' } = {}) {
     total.tokensEntrada += Number(x.tokens?.entrada || 0);
     total.tokensSaida += Number(x.tokens?.saida || 0);
     total.tokensCache += Number(x.tokens?.cache || 0);
+    total.tokensGravacao += Number(x.tokens?.gravacao || 0);
     if (Number(x.custoUsd || 0) > 0) total.custoUsd = Number((total.custoUsd + Number(x.custoUsd)).toFixed(6));
 
     const a = somar(agentes, `${x.agente}|${x.ia}`, { agente: x.agente, ia: x.ia }, x);

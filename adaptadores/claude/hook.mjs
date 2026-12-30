@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { mesmo } from '../../nucleo/caminhos.mjs';
 import { lerConfig } from '../../nucleo/config.mjs';
+import { somarUso } from '../../nucleo/custo.mjs';
 import { encerrar, preparar, vincular } from '../../nucleo/despacho.mjs';
 import { lerEstado } from '../../nucleo/estado.mjs';
 import { antes, aoIniciar, aoPedir, depoisDeEditar, formatarPendentes, motivoFalha, pedirBuild, precisaTestar, verificarPressaoContexto } from '../../nucleo/eventos.mjs';
@@ -43,11 +44,9 @@ function respostaDe(e) {
   return !relatorio || texto.includes(relatorio) ? texto : `${relatorio}\n${texto}`;
 }
 
-// Soma uso de tokens e pega o último modelo citado na transcrição do subagente (Claude Code).
+// Uso de tokens na transcrição do subagente. O Claude Code grava uma linha por bloco da resposta e repete o uso em todas.
 function usoDaTranscricao(e) {
-  let entrada = 0;
-  let saida = 0;
-  let cache = 0;
+  const respostas = [];
   let modelo = '';
   for (const linha of transcricaoDe(e).split('\n')) {
     let x;
@@ -56,11 +55,16 @@ function usoDaTranscricao(e) {
     if (m?.model) modelo = String(m.model);
     const u = m?.usage || x?.usage;
     if (!u || typeof u !== 'object') continue;
-    entrada += Number(u.input_tokens || 0);
-    saida += Number(u.output_tokens || 0);
-    cache += Number(u.cache_read_input_tokens || 0);
+    respostas.push({
+      id: m?.id, modelo,
+      entrada: Number(u.input_tokens || 0),
+      saida: Number(u.output_tokens || 0),
+      cache: Number(u.cache_read_input_tokens || 0),
+      gravacao: Number(u.cache_creation_input_tokens || 0),
+      gravacao1h: Number(u.cache_creation?.ephemeral_1h_input_tokens || 0),
+    });
   }
-  return (entrada || saida || cache) ? { modelo, entrada, saida, cache } : null;
+  return somarUso(respostas, 'claude');
 }
 
 // Lê apenas a cauda (últimos 32 KB) da transcrição principal para medir a pressão de contexto da sessão.
