@@ -1,0 +1,161 @@
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+import test from 'node:test';
+import { lerEstado } from '../nucleo/estado.mjs';
+import { fecharLote } from '../nucleo/fechar.mjs';
+import { criar, integrar, pastaDe } from '../nucleo/paralelo.mjs';
+import { projeto } from './apoio.mjs';
+
+const aprovarRevisor = (raiz, id) => {
+  const estado = lerEstado(raiz);
+  estado.vereditos[id] = { revisor: { veredito: 'APROVADO' } };
+  fs.mkdirSync(path.join(raiz, '.kit'), { recursive: true });
+  fs.writeFileSync(path.join(raiz, '.kit', 'estado.json'), JSON.stringify(estado, null, 2));
+};
+
+const git = (dir, ...a) => execFileSync('git', ['-C', dir, '-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'core.autocrlf=false', ...a], {
+  encoding: 'utf8',
+  stdio: ['ignore', 'pipe', 'pipe'],
+  windowsHide: true,
+}).trim();
+
+function comDuasTasks(risco = 'fiscal') {
+  return projeto({
+    git: true,
+    config: {
+      comandos: { test: `${process.execPath} -e "process.exit(0)"`, build: '' },
+    },
+    arquivos: {
+      '.env': null,
+      'docs/planos/lote.md': `# Lote\n\n### T-001: Primeira task\n- [ ] Concluída\n- TIPO: api · DEP: nenhuma · RISCO: ${risco}\n- OBJ: criar a\n- LIB: nenhuma\n- ARQ: src/a.mjs (novo)\n- LER: src/cte.mjs\n- FAZER: 1) criar a\n- TESTES: ok\n- NUNCA: nada\n- PRONTO: ok\n\n### T-002: Segunda task\n- [ ] Concluída\n- TIPO: api · DEP: nenhuma · RISCO: ${risco}\n- OBJ: criar b\n- LIB: nenhuma\n- ARQ: src/b.mjs (novo)\n- LER: src/cte.mjs\n- FAZER: 1) criar b\n- TESTES: ok\n- NUNCA: nada\n- PRONTO: ok\n`,
+    },
+  });
+}
+
+const projetoLimpo = (opts = {}) => projeto({ git: true, ...opts, arquivos: { '.env': null, ...(opts.arquivos || {}) } });
+
+test('criar() com branch órfã sem pasta e sem commits extras remove a branch e cria worktree', (t) => {
+  const p = projetoLimpo();
+  t.after(p.fim);
+  git(p.raiz, 'branch', 'kit/T-012');
+  assert.equal(git(p.raiz, 'branch', '--list', 'kit/T-012').replace(/^\*\s*/, '').trim(), 'kit/T-012');
+
+  const destino = criar(p.cfg, 'T-012');
+  assert.ok(fs.existsSync(destino));
+  assert.equal(git(destino, 'rev-parse', '--abbrev-ref', 'HEAD'), 'kit/T-012');
+});
+
+test('criar() com branch órfã contendo commit não integrado lança erro preservando branch e commit', (t) => {
+  const p = projetoLimpo();
+  t.after(p.fim);
+  git(p.raiz, 'checkout', '-qb', 'kit/T-012');
+  fs.writeFileSync(path.join(p.raiz, 'src/extra.mjs'), 'export const extra = 1;\n');
+  git(p.raiz, 'add', 'src/extra.mjs');
+  git(p.raiz, 'commit', '-qm', 'extra nao integrado');
+  const sha = git(p.raiz, 'rev-parse', 'HEAD');
+  git(p.raiz, 'checkout', '-q', 'main');
+
+  assert.throws(() => criar(p.cfg, 'T-012'), /kit\/T-012 já existe/);
+  assert.equal(git(p.raiz, 'rev-parse', 'kit/T-012'), sha);
+  assert.equal(git(p.raiz, 'rev-list', '--count', 'HEAD..kit/T-012'), '1');
+});
+
+test('integrar() sem user.name/user.email git globais commita e integra normalmente', (t) => {
+  const p = projetoLimpo();
+  t.after(p.fim);
+  git(p.raiz, 'config', 'core.autocrlf', 'false');
+  const destino = criar(p.cfg, 'T-012');
+  fs.writeFileSync(path.join(destino, 'src/cfop.mjs'), 'export function validarCfop() { return ""; }\n');
+
+  aprovarRevisor(p.cfg.principal, 'T-012');
+
+  const oldHome = process.env.HOME;
+  const oldUserProfile = process.env.USERPROFILE;
+  const oldNoSystem = process.env.GIT_CONFIG_NOSYSTEM;
+  process.env.GIT_CONFIG_NOSYSTEM = '1';
+  process.env.HOME = p.raiz;
+  process.env.USERPROFILE = p.raiz;
+  t.after(() => {
+    process.env.HOME = oldHome;
+    process.env.USERPROFILE = oldUserProfile;
+    if (oldNoSystem === undefined) delete process.env.GIT_CONFIG_NOSYSTEM;
+    else process.env.GIT_CONFIG_NOSYSTEM = oldNoSystem;
+  });
+
+  const msg = integrar(p.cfg, 'T-012');
+  assert.match(msg, /T-012 integrada/);
+  assert.ok(fs.existsSync(path.join(p.raiz, 'src/cfop.mjs')));
+});
+
+test('integrar() com MERGE_HEAD ou CHERRY_PICK_HEAD preso no principal falha com mensagem clara antes do cherry-pick', (t) => {
+  const p = projetoLimpo();
+  t.after(p.fim);
+  const destino = criar(p.cfg, 'T-012');
+  fs.writeFileSync(path.join(destino, 'src/cfop.mjs'), 'export function validarCfop() { return ""; }\n');
+
+  aprovarRevisor(p.cfg.principal, 'T-012');
+
+  const head = git(p.raiz, 'rev-parse', 'HEAD');
+  const mergeHead = path.join(p.raiz, '.git', 'MERGE_HEAD');
+  fs.writeFileSync(mergeHead, `${head}\n`);
+  assert.throws(() => integrar(p.cfg, 'T-012'), /MERGE_HEAD/);
+  fs.unlinkSync(mergeHead);
+
+  const cpHead = path.join(p.raiz, '.git', 'CHERRY_PICK_HEAD');
+  fs.writeFileSync(cpHead, `${head}\n`);
+  assert.throws(() => integrar(p.cfg, 'T-012'), /CHERRY_PICK_HEAD/);
+  fs.unlinkSync(cpHead);
+});
+
+test('fecharLote() com 2 worktrees precisando revisor emite delegações separadas com TASK: e PASTA:', (t) => {
+  const p = comDuasTasks('fiscal');
+  t.after(p.fim);
+  const wt1 = criar(p.cfg, 'T-001');
+  const wt2 = criar(p.cfg, 'T-002');
+  fs.writeFileSync(path.join(wt1, 'src/a.mjs'), 'export const a = 1;\n');
+  fs.writeFileSync(path.join(wt2, 'src/b.mjs'), 'export const b = 2;\n');
+
+  const r = fecharLote(p.cfg, { ids: ['T-001', 'T-002'], semCommits: true });
+  assert.equal(r.ok, false);
+  assert.equal(r.etapaFalhou, 'revisor');
+  assert.ok(!r.texto.includes('1 único agente `revisor`'));
+  assert.ok(r.texto.includes(`TASK: T-001 · PASTA: ${wt1}`));
+  assert.ok(r.texto.includes(`TASK: T-002 · PASTA: ${wt2}`));
+});
+
+test('fecharLote() com 2 tasks no mesmo checkout precisando revisor mantém instrução de 1 único revisor em lote', (t) => {
+  const p = comDuasTasks('fiscal');
+  t.after(p.fim);
+  fs.writeFileSync(path.join(p.raiz, 'src/a.mjs'), 'export const a = 1;\n');
+  fs.writeFileSync(path.join(p.raiz, 'src/b.mjs'), 'export const b = 2;\n');
+
+  const r = fecharLote(p.cfg, { ids: ['T-001', 'T-002'], semCommits: true });
+  assert.equal(r.ok, false);
+  assert.equal(r.etapaFalhou, 'revisor');
+  assert.ok(r.texto.includes('Delegue 1 único agente `revisor`'));
+  assert.ok(!r.texto.includes('PASTA:'));
+});
+
+test('fecharLote() com commit vindo só de integrar(), commitMsg e publicarAoConcluir: true inclui PUBLICAR: na saída', (t) => {
+  const p = projetoLimpo({
+    config: {
+      publicarAoConcluir: true,
+      comandos: { test: `"${process.execPath}" -e "process.exit(0)"`, build: '' },
+    },
+    arquivos: {
+      'docs/planos/lote.md': `# Lote\n\n### T-001: Primeira task\n- [ ] Concluída\n- TIPO: api · DEP: nenhuma · RISCO: baixo\n- OBJ: criar a\n- LIB: nenhuma\n- ARQ: src/a.mjs (novo)\n- LER: src/cte.mjs\n- FAZER: 1) criar a\n- TESTES: ok\n- NUNCA: nada\n- PRONTO: ok\n`,
+    },
+  });
+  t.after(p.fim);
+  const wt = criar(p.cfg, 'T-001');
+  fs.writeFileSync(path.join(wt, 'src/a.mjs'), 'export const a = 1;\n');
+  aprovarRevisor(p.cfg.principal, 'T-001');
+
+  // Sem remoto configurado, publicar() deve ser chamada e retornar aviso em PUBLICAR:.
+  const r = fecharLote(p.cfg, { ids: ['T-001'], commitMsg: 'T-001: criar a' });
+  assert.equal(r.ok, true, r.texto);
+  assert.ok(fs.existsSync(pastaDe(p.cfg, 'T-001')) === false);
+  assert.ok(r.texto.includes('PUBLICAR:'), r.texto);
+});

@@ -88,10 +88,21 @@ export function fecharLote(cfg, {
   }
 
   if (precisamRevisor.length) {
-    const listaIds = precisamRevisor.map((x) => x.id).join(', ');
-    const motivos = precisamRevisor.map((x) => `${x.id}: ${x.motivo}`).join(' · ');
-    linhas.push(`PRECISA REVISOR LLM: TASK: ${listaIds} (${motivos})`);
-    linhas.push('Delegue 1 único agente `revisor` com essas tasks e rode `fechar` novamente após APROVADO.');
+    const pastasDistintas = new Set(precisamRevisor.map((x) => x.pasta)).size > 1;
+    const variasComPasta = precisamRevisor.length > 1 && precisamRevisor.some((x) => x.pasta);
+    if (pastasDistintas || variasComPasta) {
+      linhas.push('PRECISA REVISOR LLM (delegue separadamente por worktree/pasta):');
+      for (const x of precisamRevisor) {
+        const pasta = x.pasta ? ` · PASTA: ${x.pasta}` : '';
+        linhas.push(`- TASK: ${x.id}${pasta} (${x.motivo})`);
+      }
+      linhas.push('Rode `fechar` novamente após APROVADO.');
+    } else {
+      const listaIds = precisamRevisor.map((x) => x.id).join(', ');
+      const motivos = precisamRevisor.map((x) => `${x.id}: ${x.motivo}`).join(' · ');
+      linhas.push(`PRECISA REVISOR LLM: TASK: ${listaIds} (${motivos})`);
+      linhas.push('Delegue 1 único agente `revisor` com essas tasks e rode `fechar` novamente após APROVADO.');
+    }
     return { ok: false, etapaFalhou: 'revisor', precisamRevisor, texto: linhas.join('\n') };
   }
 
@@ -162,24 +173,27 @@ export function fecharLote(cfg, {
   // 7) Commit explícito (opcional, apenas caminhos de ARQ + docsDir).
   let commit = null;
   let pub = null;
-  if (commitMsg && !semCommits && temGit(cfg.raiz)) {
-    const { selecionados, paraAdd, ignorados } = arquivosParaCommit(cfg, tasks);
-    if (selecionados.length) {
-      if (paraAdd.length) git(cfg.raiz, 'add', '--', ...paraAdd);
-      const ident = (() => {
-        try { git(cfg.raiz, 'var', 'GIT_COMMITTER_IDENT'); git(cfg.raiz, 'var', 'GIT_AUTHOR_IDENT'); return []; }
-        catch { return ['-c', 'user.name=kit-agentes', '-c', 'user.email=kit-agentes@localhost']; }
-      })();
-      git(cfg.raiz, ...ident, 'commit', '-m', commitMsg);
-      const sha = git(cfg.raiz, 'rev-parse', '--short', 'HEAD');
-      commit = { sha, arquivos: selecionados, ignorados };
-      linhas.push(`COMMIT: ${sha} (${selecionados.length} arquivo(s): ${selecionados.join(', ')})`);
-      if (ignorados.length) linhas.push(`FORA DO COMMIT: ${ignorados.join(', ')}`);
-    } else {
-      linhas.push('COMMIT: nenhuma alteração pendente no escopo para commitar');
+  if (!semCommits && temGit(cfg.raiz)) {
+    if (commitMsg) {
+      const { selecionados, paraAdd, ignorados } = arquivosParaCommit(cfg, tasks);
+      if (selecionados.length) {
+        if (paraAdd.length) git(cfg.raiz, 'add', '--', ...paraAdd);
+        const ident = (() => {
+          try { git(cfg.raiz, 'var', 'GIT_COMMITTER_IDENT'); git(cfg.raiz, 'var', 'GIT_AUTHOR_IDENT'); return []; }
+          catch { return ['-c', 'user.name=kit-agentes', '-c', 'user.email=kit-agentes@localhost']; }
+        })();
+        git(cfg.raiz, ...ident, 'commit', '-m', commitMsg);
+        const sha = git(cfg.raiz, 'rev-parse', '--short', 'HEAD');
+        commit = { sha, arquivos: selecionados, ignorados };
+        linhas.push(`COMMIT: ${sha} (${selecionados.length} arquivo(s): ${selecionados.join(', ')})`);
+        if (ignorados.length) linhas.push(`FORA DO COMMIT: ${ignorados.join(', ')}`);
+      } else {
+        linhas.push('COMMIT: nenhuma alteração pendente no escopo para commitar');
+      }
     }
-    if (publicarTitulo) {
-      pub = publicar(cfg, { titulo: publicarTitulo, sessao });
+    const tituloPub = publicarTitulo || (commitMsg && cfg.publicarAoConcluir === true ? commitMsg : '');
+    if (tituloPub) {
+      pub = publicar(cfg, { titulo: tituloPub, sessao });
       linhas.push(`PUBLICAR: ${pub}`);
     }
   }
