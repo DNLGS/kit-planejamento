@@ -23,7 +23,15 @@ export function lerEstado(raiz) {
     try {
       return { ...structuredClone(VAZIO), ...JSON.parse(fs.readFileSync(f, 'utf8')) };
     } catch (e) {
-      if (e.code === 'ENOENT' || i === 4) return structuredClone(VAZIO);
+      if (e.code === 'ENOENT') return structuredClone(VAZIO);
+      if (i === 4) {
+        try {
+          if (fs.existsSync(f) && fs.statSync(f).size > 0) {
+            fs.copyFileSync(f, `${f}.corrompido`);
+          }
+        } catch { /* cópia diagnóstica best-effort */ }
+        return structuredClone(VAZIO);
+      }
       dormir(15);
     }
   }

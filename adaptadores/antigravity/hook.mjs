@@ -243,11 +243,15 @@ export function tratar(e) {
     const f = extrairCaminho(args);
     const avisos = [];
     if (acaoDe(call.name) === 'shell' && !e.error && cfg.ativo) {
+      const brutoExit = e.toolResult?.exitCode ?? e.toolResult?.exit_code ?? e.response?.exitCode ?? e.response?.exit_code;
+      const temExit = brutoExit !== undefined && brutoExit !== null;
+      const exitOk = temExit && typeof brutoExit === 'number' && brutoExit === 0;
       const saidaCmd = String(e.toolResult?.output || e.toolResult || e.response?.output || e.output || '');
+      const saidaTextoOk = saidaCmd.trim().length > 0 && saidaCmd.trim() !== '[object Object]';
       const bg = /running as a background task/i.test(saidaCmd);
       const mExit = saidaCmd.match(/exited with code (-?\d+)/i);
-      const falhou = bg || (mExit && Number(mExit[1]) !== 0);
-      if (!falhou) {
+      const falhou = bg || (mExit && Number(mExit[1]) !== 0) || (temExit && !exitOk);
+      if (!falhou && (exitOk || saidaTextoOk)) {
         registrarProvaComando(cfg, { comando: args.CommandLine || args.command, raiz: v?.worktree || dirBase, sessao: e.conversationId });
       }
     }

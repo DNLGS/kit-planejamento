@@ -1097,7 +1097,7 @@ test('testes: arquivo temporário preso não derruba o resultado nem deixa a tra
   const original = fs.rmSync;
   const presos = [];
   t.mock.method(fs, 'rmSync', (f, op) => {
-    if (!/kit-testes-/.test(f)) return original(f, op);
+    if (!path.basename(String(f)).startsWith('kit-testes-')) return original(f, op);
     presos.push(f);
     throw Object.assign(new Error('EPERM'), { code: 'EPERM' });
   });
