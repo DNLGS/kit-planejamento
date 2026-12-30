@@ -802,7 +802,7 @@ test('veredito: aceita variações de escrita, recusa pedido sem TASK e avisa qu
   const p = usar(t);
   let n = 0;
   const julgar = (resposta, agente = 'revisor', pedido = 'TASK: T-012') => {
-    atualizar(p.raiz, (e) => { e.vereditos = {}; e.rodadas = {}; });
+    atualizar(p.raiz, (e) => { e.vereditos = {}; e.rodadas = {}; e.delegacoes = {}; });
     const id = `v${n++}`;
     const ia = agente === 'verificador' ? 'ollama' : 'claude';
     vincular(p.cfg, id, agente, preparar({ cfg: p.cfg, agente, prompt: pedido, ia, cli: 'kit' }).prompt);

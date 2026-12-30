@@ -695,8 +695,9 @@ test('T-015: checarDiff ignora markdown deletado na análise de assinaturas, rec
   assert.equal(checarDiff(cfgIgn, { taskId: 'T-012' }).ok, true);
 
   const prepRev = preparar({ cfg: p.cfg, agente: 'revisor', prompt: 'TASK: T-012\nIGNORAR: src/manual.mjs\nRevise.', ia: 'antigravity', cli: 'kit' });
-  assert.equal(prepRev.negar, undefined);
-  assert.doesNotMatch(prepRev.prompt, /BLOQUEANTES \(sem LLM\)/);
+  assert.match(prepRev.negar, /T-012 já aprovada\(s\) pelo checar-diff sem LLM/);
+  const semIgnorar = preparar({ cfg: p.cfg, agente: 'revisor', prompt: 'TASK: T-012\nRevise.', ia: 'antigravity', cli: 'kit' });
+  assert.match(semIgnorar.negar, /revisão prévia reprovou[\s\S]*src\/manual\.mjs/);
 
   // 3) Task que altera apenas documento listado em ARQ conta 1 arquivo(s) no cabeçalho (nunca 0 arquivo(s)).
   const taskDoc = [

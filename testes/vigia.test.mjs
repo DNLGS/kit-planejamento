@@ -121,7 +121,7 @@ test('vigia: aprovou sem prova numa mensagem e encerrou sem repetir o veredito: 
 });
 
 test('vigia: FEITO sem gravar é cobrado; ARQ: nenhum, FALTA e quem gravou não são', (t) => {
-  const p = usar(t);
+  const p = usar(t, { config: { limites: { maxTestadorPorTask: 0 } } }); // são casos independentes, não retrabalho
   for (const agente of ['programador', 'testador']) {
     const a = p.agente(agente);
     const r = a.fim('FEITO: validarCfop\nARQ: src/cfop.mjs');

@@ -144,6 +144,8 @@ function coletarDiffGit(raiz, { escrita = [], sujoRelMap = new Map() } = {}) {
   }
   // Checkout limpo: confere o último commit (HEAD), caso a task já tenha sido integrada/commitada.
   const doHead = git('show', '--name-only', '--relative', '--format=', 'HEAD').split('\n').map(barras).filter(Boolean);
+  // Commit que não toca em nada de ARQ é de outro trabalho: não vira "fora de ARQ" desta task.
+  if (escrita.length && !doHead.some((f) => escrita.some((a) => casa(a.caminho, f)))) return { arquivos: [], novos: [], diffTexto: '' };
   const diffTexto = doHead.length ? git('show', '-U0', '--format=', 'HEAD') : '';
   return { arquivos: doHead, novos: [], diffTexto };
 }

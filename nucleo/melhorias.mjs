@@ -102,6 +102,8 @@ export function registrar(cfg, { tipo, texto, alvo, ia = '', agente = '' }) {
         && l.projeto === item.projeto
         && chaveDe(l) !== chave
         && (agora - Date.parse(l.quando)) < RECENTE
+        // Número diferente é outra sugestão ("limite para 400" x "para 500"): na dúvida, grava.
+        && numerosSugestao(l.texto) === numerosSugestao(item.texto)
         && jaccardSugestao(l.texto, item.texto) >= 0.65
       ));
       if (abertaSimilar) return false;
@@ -130,6 +132,7 @@ const normalizarSugestao = (s) => String(s || '')
   .replace(/[^\p{L}\p{N}\s]+/gu, ' ')
   .replace(/\s+/g, ' ')
   .trim();
+const numerosSugestao = (s) => (normalizarSugestao(s).match(/\d+/g) || []).sort().join(' ');
 const tokensSugestao = (s) => new Set(normalizarSugestao(s).split(' ').filter((t) => t.length >= 4));
 function jaccardSugestao(a, b) {
   const ta = tokensSugestao(a);

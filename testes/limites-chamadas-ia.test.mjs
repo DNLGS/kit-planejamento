@@ -124,6 +124,26 @@ test('revisor com arquivo fora de ARQ eh negado com o bloqueante sem abrir LLM',
   assert.match(r.negar, /outro\.mjs|ARQ|escopo/i);
 });
 
+test('checkout limpo: commit alheio no HEAD nao nega o revisor; commit da task com arquivo fora de ARQ nega', (t) => {
+  const p = projeto({
+    git: true,
+    arquivos: { 'docs/planos/cfop.md': `# Plano\n\n${taskMd({ id: 'T-012', risco: 'fiscal', arq: 'src/cfop.mjs' })}` },
+  });
+  t.after(p.fim);
+  const commitar = (...arqs) => {
+    for (const f of arqs) fs.appendFileSync(path.join(p.raiz, f), '// ajuste\n');
+    gitCmd(p.raiz, 'add', '--', ...arqs);
+    gitCmd(p.raiz, 'commit', '-qm', 'x');
+    return preparar({ cfg: p.cfg, agente: 'revisor', prompt: 'TASK: T-012\nrevise', ia: 'claude', cli: 'kit' });
+  };
+
+  const alheio = commitar('src/outro.mjs');
+  assert.equal(alheio.negar, undefined);
+  assert.match(alheio.prompt, /nenhuma alteração encontrada para T-012/);
+
+  assert.match(commitar('src/cfop.mjs', 'src/outro.mjs').negar, /fora de ARQ da T-012: src\/outro\.mjs/);
+});
+
 test('revisor apos APROVADO sem edicao posterior eh negado orientando fechar; com edicao posterior em sujo permite', (t) => {
   const p = projeto({
     git: true,

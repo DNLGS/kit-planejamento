@@ -265,6 +265,9 @@ test('hook do Antigravity: delega com pacote, fecha o escopo, colhe anotação e
   assert.equal(estado.vereditos['T-012']?.revisor?.veredito, 'APROVADO');
 
   // Fallback pelo Stop lendo transcript_full.jsonl quando transcript.jsonl truncou send_message, sem contar rodada duplicada.
+  // Aprovada e sem edição, a task não volta ao revisor: o caso começa sem veredito.
+  estado.vereditos = {};
+  fs.writeFileSync(path.join(p.raiz, '.kit/estado.json'), JSON.stringify(estado));
   const dRev2 = pre('invoke_subagent', { TypeName: 'revisor', Role: 'Code Reviewer', Prompt: 'TASK: T-012' });
   const rev2Extra = { conversationId: 'conv-rev-2', lastUserInput: dRev2.overwrite.Prompt };
   assert.deepEqual(pre('read_file', { Path: path.join(p.raiz, 'src/cte.mjs') }, rev2Extra), {});
@@ -376,6 +379,8 @@ test('hook do Claude: relatório entregue por SubagentHandback vale como respost
   assert.equal(parar('h1', entrega('ok\nANOTAR: bug: emitir aceita CFOP vazio\nVEREDITO: APROVADO')), null);
   assert.equal(veredito(), 'APROVADO');
   assert.match(ler(path.join(p.raiz, '.kit/fila/aprendizados.jsonl')), /CFOP vazio/);
+  // Só volta ao revisor depois de aprovada se houve edição.
+  c.hook({ ...base, hook_event_name: 'PostToolUse', tool_name: 'Edit', tool_input: { file_path: path.join(p.raiz, 'src/cte.mjs') } });
   // Relatório de antes de um pedido novo não responde a ele.
   assert.equal(parar('h2', [...entrega('VEREDITO: REPROVADO'), linha('user', 'confira de novo')], { last_assistant_message: 'conferi' }).decision, 'block');
   assert.equal(veredito(), 'APROVADO');

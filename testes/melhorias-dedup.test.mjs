@@ -100,6 +100,19 @@ test('sugestao reformulada com Jaccard >= 0.65 no mesmo projeto em menos de 2h r
   assert.equal(lista[0].vezes, 1);
 });
 
+test('sugestao que so muda o numero nao e duplicata, mesmo com texto longo', () => {
+  limparCaixa();
+  const cfg = cfgDe('proj-a');
+  for (const n of [400, 500]) {
+    assert.equal(registrar(cfg, {
+      tipo: 'sugestao',
+      texto: `subir limite de linhas por leitura do revisor em arquivo grande para ${n}`,
+      alvo: 'cli',
+    }), true);
+  }
+  assert.equal(listarMelhorias().length, 2);
+});
+
 test('sugestao distinta no mesmo projeto ou igual em projeto diferente e gravada normalmente', () => {
   limparCaixa();
   const cfgA = cfgDe('proj-a');
