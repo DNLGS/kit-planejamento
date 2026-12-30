@@ -272,7 +272,7 @@ export function montar({ cfg, ia, agente, task, tasks = null, worktree, liberado
     const tetoLinhas = tetoLeitura(cfg, perfil, { task, liberados: [...liberados, ...listaTasks.slice(1).flatMap((t) => [...t.leitura, ...t.escrita])], raiz });
     const dicaFaixa = { antigravity: 'StartLine e EndLine', ollama: 'inicio e fim' }[ia] || 'início e quantidade';
     const lista = grandes(raiz, [...leituraTodas, ...escritaTodas, ...liberados], cfg.limites.linhasPorLeitura);
-    fixos.push(`LEITURA: até ${cfg.limites.linhasPorLeitura} linhas por vez, mesmo com faixa (teto: ${tetoLinhas}). Arquivo maior: informe ${dicaFaixa}.${lista.length ? `\nSÓ COM FAIXA (uma por vez): ${lista.join(' · ')}` : ''}${perfil.le === 'task' && !perfil.busca ? '\nBusca: um arquivo do escopo por vez, não pasta, nem com glob (no shell, pode usar Select-String/rg/grep em arquivo individual de ARQ/LER; referências externas no projeto ficam para o build ou revisor/FALTA).' : ''}${perfil.base === 'planejador' ? `\nBusca: ${cfg.docsDir}/ inteira (exceto ${cfg.docsDir}/arquivo/, que é arquivo morto); fora dela, só os arquivos de LER, um por vez, não pasta. Outro arquivo → FALTA, todos de uma vez.` : ''}`);
+    fixos.push(`LEITURA: até ${cfg.limites.linhasPorLeitura} linhas por vez, mesmo com faixa (teto: ${tetoLinhas}). Arquivo maior: informe ${dicaFaixa}.${lista.length ? `\nSÓ COM FAIXA (uma por vez): ${lista.join(' · ')}` : ''}${perfil.le === 'task' && !perfil.busca ? '\nBusca: livre nos arquivos do projeto dentro da pasta de trabalho (no shell, pode usar Select-String/rg/grep/git diff; escrita continua restrita a ARQ).' : ''}${perfil.base === 'planejador' ? `\nBusca: ${cfg.docsDir}/ inteira (exceto ${cfg.docsDir}/arquivo/, que é arquivo morto); fora dela, só os arquivos de LER, um por vez, não pasta. Outro arquivo → FALTA, todos de uma vez.` : ''}`);
     const itensEscopo = [...leituraTodas, ...escritaTodas, ...liberados];
     const ansi = [...new Set(itensEscopo.map((a) => a.caminho))].filter((f) => ehAnsi(path.resolve(raiz, f)));
     const agenteTemShell = Boolean(perfil.build || perfil.shell.length > 0 || (ia === 'antigravity' && perfil.le !== 'docs'));
@@ -386,8 +386,9 @@ export function montar({ cfg, ia, agente, task, tasks = null, worktree, liberado
     if (usaGit) {
       const exemploBusca = worktree ? `git -C "${worktree}" grep -n "<termo>"` : 'git grep -n "<termo>"';
       const exemploLista = worktree ? `git -C "${worktree}" ls-files` : 'git ls-files';
+      const exemploDiff = worktree ? `git -C "${worktree}" diff -- <arq>` : 'git diff -- <arq>';
       const extras = [...(usaRg ? ['rg', 'rg --files'] : []), 'Select-String'].join(' / ');
-      comandos.push(`busca: ${exemploBusca} · listar arquivos: ${exemploLista} (ou ${extras} simples, sem ;, |, $ ou subexpressões)`);
+      comandos.push(`busca: ${exemploBusca} · diff: ${exemploDiff} · listar arquivos: ${exemploLista} (ou ${extras} simples, sem ;, $ ou redirecionamento)`);
     } else if (process.platform === 'win32') {
       const extras = usaRg ? ' (ou rg / rg --files)' : '';
       comandos.push(`busca: Select-String -Path "*.ext" -Pattern "A|B" · listar arquivos: Get-ChildItem -Recurse -Name${extras} (projeto sem git; não use git grep${usaRg ? '' : ' nem rg'}; sem ;, |, $ ou subexpressões)`);
@@ -450,8 +451,8 @@ export function montar({ cfg, ia, agente, task, tasks = null, worktree, liberado
         : [];
       const cab = cortado ? '# DIFF' : '# DIFF (completo; não releia inteiros os arquivos já mostrados abaixo)';
       const notaCorte = omitidos.length
-        ? `\n… diff cortado (arquivos omitidos: ${omitidos.join(', ')}); leia por faixa nos arquivos do escopo`
-        : '\n… diff cortado; leia o resto por faixa nos arquivos do escopo';
+        ? `\n… diff cortado (arquivos omitidos: ${omitidos.join(', ')}); leia por faixa ou rode git diff -- <arquivo>`
+        : '\n… diff cortado; leia o resto por faixa ou rode git diff -- <arquivo>';
       corpo += `\n\n${cab}\n${trecho}${cortado ? notaCorte : ''}`;
     }
   }

@@ -65,7 +65,7 @@ export const PADRAO = {
   // minutosPorSessao: cada sessão do rodar e da autocorreção é encerrada ao passar disso (0 = sem limite).
   // alertaContexto: avisa o orquestrador para usar /compact entre tasks quando a sessão passa desse total de tokens (0 = desligado).
   // pacoteNuvem: teto maior na nuvem para pré-injetar código real de LER/ARQ e cortar round-trips de leitura.
-  limites: { linhasPorLeitura: 500, linhasPorTask: 1500, linhasLeitor: 6000, pacote: 8000, pacoteNuvem: 32000, maxLinhasPreInjecao: 200, maxAcoesRevisor: 6, kbLeituraOrquestrador: 60, rodadas: 3, paralelo: 4, fila: 10, minutosPorSessao: 180, minutosTotaisRodar: 0, custoMaximoRodar: 0, alertaContexto: 150000, intervaloAlertaContexto: 50000 },
+  limites: { linhasPorLeitura: 800, linhasPorTask: 3000, linhasLeitor: 6000, pacote: 8000, pacoteNuvem: 32000, maxLinhasPreInjecao: 200, maxAcoesRevisor: 0, kbLeituraOrquestrador: 60, rodadas: 3, paralelo: 4, fila: 10, minutosPorSessao: 180, minutosTotaisRodar: 0, custoMaximoRodar: 0, alertaContexto: 150000, intervaloAlertaContexto: 50000 },
   // Pipeline adaptativo por risco: 'padrao' (TDD integrado + checar-diff em RISCO baixo) | 'rapido' | 'rigoroso' (fluxo completo em todas as tasks).
   execucao: {
     perfil: 'padrao',

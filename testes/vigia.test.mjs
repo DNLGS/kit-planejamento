@@ -182,11 +182,11 @@ test('vigia: suíte já verde e sem edição não roda de novo; editou, roda', (
 test('vigia: a mesma chamada recusada 3 vezes manda parar, e o bloqueio continua um grupo só na caixa', (t) => {
   const p = usar(t);
   const a = p.agente('programador');
-  const tenta = (rel) => antes({ cfg: p.cfg, ia: 'claude', agenteId: a.id, agente: 'programador', sub: true, acao: 'ler', caminho: path.join(p.raiz, rel), dir: p.raiz, cli: CLI });
+  const tenta = (rel) => antes({ cfg: p.cfg, ia: 'claude', agenteId: a.id, agente: 'programador', sub: true, acao: 'editar', caminho: path.join(p.raiz, rel), dir: p.raiz, cli: CLI });
   assert.doesNotMatch(tenta('src/outro.mjs'), /PARE/);
   assert.doesNotMatch(tenta('src/novo.mjs'), /PARE/); // outra chamada, outra conta
   assert.doesNotMatch(tenta('src/outro.mjs'), /PARE/);
-  assert.match(tenta('src/outro.mjs'), /fora do escopo[\s\S]*PARE: esta mesma chamada já foi recusada 3 vezes/);
+  assert.match(tenta('src/outro.mjs'), /fora de ARQ[\s\S]*PARE: esta mesma chamada já foi recusada 3 vezes/);
   assert.equal(p.caixa().filter((x) => x.tipo === 'bloqueio').length, 1);
   assert.deepEqual(p.vigia(), ['insistiu na mesma chamada recusada']);
 });
@@ -304,13 +304,13 @@ test('rodar: pendência colhida da sessão usa o ID como está no plano (T-042b)
 });
 
 test('validar: tamanho de arquivo criado por task anterior avisa, e o de arquivo que já existia impede', (t) => {
-  const grande = Array.from({ length: 700 }, (_, i) => `// ${i}`).join('\n');
+  const grande = Array.from({ length: 900 }, (_, i) => `// ${i}`).join('\n');
   const seguinte = TASK.replaceAll('T-012', 'T-013').replace('src/cfop.mjs (novo) · tests/cfop.test.mjs (novo, teste)', 'src/b.mjs (novo) · tests/b.test.mjs (novo, teste)');
   const montar = (ler) => `${TASK.replace('- [ ]', '- [x]')}\n${seguinte.replace('- LER: src/grande.mjs:400-480 · src/cte.mjs', `- LER: ${ler}`)}`;
   const p = usar(t, { arquivos: { 'docs/planos/cfop.md': montar('tests/cfop.test.mjs'), 'tests/cfop.test.mjs': grande } });
   const nasceu = validar(p.cfg, acharTask(p.cfg, 'T-013'));
   assert.deepEqual(impeditivos(nasceu), []);
-  assert.match(nasceu.join('\n'), /aviso: LER tests\/cfop\.test\.mjs: 700 linhas/);
+  assert.match(nasceu.join('\n'), /aviso: LER tests\/cfop\.test\.mjs: 900 linhas/);
   fs.writeFileSync(path.join(p.raiz, 'docs/planos/cfop.md'), montar('src/grande.mjs'));
   assert.match(impeditivos(validar(p.cfg, acharTask(p.cfg, 'T-013'))).join('\n'), /LER src\/grande\.mjs: 900 linhas; informe a faixa/);
 });

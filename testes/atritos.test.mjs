@@ -147,12 +147,13 @@ test('antigravity: recusa de arquivo existente e pacote citam edit_file', (t) =>
   assert.match(montar({ cfg: p.cfg, ia: 'antigravity', agente: 'programador', task, cli: 'kit' }), /JÁ EXISTE \(só edit_file, write_file é recusado/);
 });
 
-test('worktree: busca sem caminho já diz em quais arquivos buscar, sem mandar para a pasta que também seria recusada', (t) => {
+test('worktree: busca sem caminho fora da worktree informa o mesmo caminho dentro dela', (t) => {
   const p = usar(t, { arquivos: { '.worktrees/T-012/src/cte.mjs': '1' } });
   const worktree = path.join(p.raiz, '.worktrees/T-012');
   const d = (agente) => decidir({ cfg: p.cfg, agente, task: acharTask(p.cfg, 'T-012'), worktree, acao: 'buscar' });
-  assert.match(d('testador'), /^\.: fora de .*Dentro dela, \.: pasta fora do escopo de busca\. Busque em um arquivo por vez: .*src\/cte\.mjs/);
-  assert.doesNotMatch(d('testador'), /Use o mesmo caminho/);
-  // Quem busca na pasta inteira continua barrado fora da worktree, com o caminho certo.
+  // Subagentes de código podem buscar na pasta inteira dentro da worktree, mas fora dela continuam barrados com o caminho certo.
+  assert.match(d('testador'), /Use o mesmo caminho dentro dela/);
   assert.match(d('revisor'), /Use o mesmo caminho dentro dela/);
+  // Planejador segue restrito a docs/ e LER dentro da worktree.
+  assert.match(d('planejador'), /^\.: fora de .*Dentro dela, \.: pasta fora do escopo de busca\. Busque em um arquivo por vez: .*docs\//);
 });

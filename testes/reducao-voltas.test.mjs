@@ -424,12 +424,18 @@ test('T-010: revisão em lote une ARQ de todas as tasks, escala teto padrão do 
   assert.doesNotMatch(prep.prompt, /BLOQUEANTES \(sem LLM\)/);
   assert.match(prep.prompt, /outra\(s\) task\(s\) sem commit.*src\/antigo\.mjs/);
 
-  // Com teto padrão (6) em lote de 2 tasks, o teto escala para 9 (6 + 3): 7ª leitura passa, 10ª bloqueia.
-  assert.ok(vincular(p.cfg, 'rev-escala', 'revisor', prep.prompt));
-  for (let i = 0; i < 9; i++) {
-    assert.equal(conferir({ cfg: p.cfg, ia: 'antigravity', agenteId: 'rev-escala', agente: 'revisor', acao: 'ler', caminho: 'src/cfop.mjs', dir: p.raiz, cli: 'kit' }), null);
+  // Com teto padrão desligado (0), o revisor não toma bloqueio duro por número de leituras; quando configurado (6), escala para 9 em lote de 2 tasks.
+  assert.ok(vincular(p.cfg, 'rev-sem-teto', 'revisor', prep.prompt));
+  for (let i = 0; i < 12; i++) {
+    assert.equal(conferir({ cfg: p.cfg, ia: 'antigravity', agenteId: 'rev-sem-teto', agente: 'revisor', acao: 'ler', caminho: 'src/cfop.mjs', dir: p.raiz, cli: 'kit' }), null);
   }
-  const bloq10 = conferir({ cfg: p.cfg, ia: 'antigravity', agenteId: 'rev-escala', agente: 'revisor', acao: 'ler', caminho: 'src/cfop.mjs', dir: p.raiz, cli: 'kit' });
+  const cfgComTeto = { ...p.cfg, limites: { ...p.cfg.limites, maxAcoesRevisor: 6 } };
+  const prepTeto = preparar({ cfg: cfgComTeto, agente: 'revisor', prompt: 'TASK: T-012, T-013\nRevise o lote.', ia: 'antigravity', cli: 'kit' });
+  assert.ok(vincular(cfgComTeto, 'rev-escala', 'revisor', prepTeto.prompt));
+  for (let i = 0; i < 9; i++) {
+    assert.equal(conferir({ cfg: cfgComTeto, ia: 'antigravity', agenteId: 'rev-escala', agente: 'revisor', acao: 'ler', caminho: 'src/cfop.mjs', dir: p.raiz, cli: 'kit' }), null);
+  }
+  const bloq10 = conferir({ cfg: cfgComTeto, ia: 'antigravity', agenteId: 'rev-escala', agente: 'revisor', acao: 'ler', caminho: 'src/cfop.mjs', dir: p.raiz, cli: 'kit' });
   assert.match(bloq10, /teto de 9 leituras\/buscas do revisor atingido/);
 });
 
@@ -511,4 +517,86 @@ test('T-012: pacote do leitor instrui cli ler para Windows-1252 e pacote Delphi 
 
   const pktProg = montar({ cfg: p.cfg, ia: 'antigravity', agente: 'programador', task, cli: 'kit' });
   assert.match(pktProg, /kit formato <arquivo>/);
+});
+
+test('T-013: checarDiff ignora arquivo pré-existente fora de ARQ quando estado.sujo rastreia edições da task', (t) => {
+  const p = usar(t, {
+    git: true,
+    arquivos: {
+      'docs/planos/cfop.md': `# Plano\n\n${TASK_BAIXO}`,
+      'src/cfop.mjs': 'export function validarCfop(c) {\n  return c;\n}\n',
+      'src/preexistente.mjs': 'export const velho = 1;\n',
+      'src/antiga-sessao.mjs': 'export const antes = 1;\n',
+      'tests/cfop.test.mjs': 'export const ok = 1;\n',
+    },
+  });
+
+  // Arquivo já sujo antes da task (sem registro no sujo) + arquivo editado em sessão anterior (timestamp antigo no sujo).
+  fs.writeFileSync(path.join(p.raiz, 'src/preexistente.mjs'), 'export const velho = 2;\n');
+  fs.writeFileSync(path.join(p.raiz, 'src/antiga-sessao.mjs'), 'export const antes = 2;\n');
+  const agora = Date.now();
+  atualizar(p.raiz, (e) => {
+    e.sujo[path.join(p.raiz, 'src/antiga-sessao.mjs').replace(/\\/g, '/')] = agora - 60000;
+    e.agentes['prog-1'] = { id: 'p1', agente: 'programador', task: 'T-012', escreve: true, inicio: agora - 10000 };
+  });
+
+  // Task T-012 edita apenas src/cfop.mjs (em ARQ) e registra no sujo.
+  fs.writeFileSync(path.join(p.raiz, 'src/cfop.mjs'), 'export function validarCfop(c) {\n  return c || "";\n}\n');
+  registrarEdicao(p.cfg, path.join(p.raiz, 'src/cfop.mjs'), 'prog-1');
+
+  const r = checarDiff(p.cfg, { taskId: 'T-012' });
+  assert.equal(r.ok, true, r.texto);
+  assert.deepEqual(r.arquivosForaArq, []);
+  assert.ok(r.arquivosPreExistentes.includes('src/preexistente.mjs'));
+  assert.ok(r.arquivosPreExistentes.includes('src/antiga-sessao.mjs'));
+  assert.match(r.texto, /pré-existente\(s\) não alterado\(s\) nesta task/);
+
+  // Se a própria task editar um arquivo fora de ARQ depois do início, continua sendo bloqueante!
+  fs.writeFileSync(path.join(p.raiz, 'src/outro.mjs'), 'export const invasor = 1;\n');
+  registrarEdicao(p.cfg, path.join(p.raiz, 'src/outro.mjs'), 'prog-1');
+  const rInvasor = checarDiff(p.cfg, { taskId: 'T-012' });
+  assert.equal(rInvasor.ok, false);
+  assert.ok(rInvasor.arquivosForaArq.includes('src/outro.mjs'));
+});
+
+test('T-014: saída truncada do harness (.system_generated/steps/*/output.txt) e shell somente-leitura (git diff, Select-String | Select-Object) passam sem bloqueio', (t) => {
+  const longo = Array.from({ length: 900 }, (_, i) => `linha ${i + 1}`).join('\n');
+  const p = usar(t, {
+    git: true,
+    arquivos: {
+      'docs/planos/cfop.md': `# Plano\n\n${TASK_BAIXO}`,
+      'src/cfop.mjs': `${longo}\n`,
+      'src/outro.mjs': 'export const a = 1;\n',
+    },
+  });
+  const harnessDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kit-harness-'));
+  const stepDir = path.join(harnessDir, '.system_generated', 'steps', '4');
+  fs.mkdirSync(stepDir, { recursive: true });
+  const outFile = path.join(stepDir, 'output.txt');
+  fs.writeFileSync(outFile, longo);
+  t.after(() => fs.rmSync(harnessDir, { recursive: true, force: true, maxRetries: 3 }));
+
+  const task = acharTask(p.cfg, 'T-012');
+  const d = (agente, acao, extra) => decidir({ cfg: p.cfg, ia: 'antigravity', agente, task, acao, dir: p.raiz, cli: 'kit', ...extra });
+
+  // 1) output.txt do próprio harness (passado via saida pelo hook) passa inteiro mesmo acima de 800 linhas; sem saida (outra conversa) continua bloqueado.
+  assert.equal(d('revisor', 'ler', { caminho: outFile, saida: outFile }), null);
+  assert.equal(d('programador', 'ler', { caminho: outFile, saida: outFile, linhasLidas: 99999 }), null);
+  assert.match(d('revisor', 'ler', { caminho: outFile }), /fora de/);
+
+  // 2) Shell somente-leitura (git diff, git show, git log, Select-String com Select-Object -ExpandProperty) liberado para revisor/programador/testador.
+  for (const agente of ['revisor', 'programador', 'testador']) {
+    assert.equal(d(agente, 'shell', { comando: 'git diff src/cfop.mjs src/outro.mjs' }), null, agente);
+    assert.equal(d(agente, 'shell', { comando: 'Select-String -Path "src/cfop.mjs" -Pattern "linha 1" | Select-Object -ExpandProperty Line' }), null, agente);
+    assert.equal(d(agente, 'shell', { comando: 'kit formato src/cfop.mjs src/outro.mjs' }), null, agente);
+  }
+
+  // 3) Comandos com escrita/injeção/segredo/config git -c continuam bloqueados!
+  for (const ruim of [
+    'git -c core.hooksPath=/dev/null diff src/cfop.mjs',
+    'git diff src/cfop.mjs > out.txt',
+    'Select-String -Path "src/cfop.mjs" -Pattern "x" | ForEach-Object { $_.Line }',
+    'git diff .env',
+    'git diff src/cfop.mjs; rm -rf .',
+  ]) assert.ok(d('revisor', 'shell', { comando: ruim }), ruim);
 });

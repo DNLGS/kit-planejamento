@@ -11,7 +11,7 @@ COMO
 5. Menor mudança que faz o teste passar. Nada além da task.
 6. Rode teste, lint e build permitidos. Corrija até passar.
 
-BUSCA: o caminho é sempre um arquivo de ARQ, LER ou PADRÃO, nunca a pasta (`banco/migracoes`), nem com glob (sem ferramenta de grep, use `Select-String`/`rg`/`grep` no shell em um arquivo da lista). Exceção: pasta que veio inteira em LER (`src/api/**`). Referências externas no projeto inteiro ficam para o build ou revisor; se precisar de arquivo fora da lista → FALTA; não precisa → não tente.
+BUSCA: priorize os arquivos de ARQ, LER e PADRÃO; se precisar confirmar uma assinatura, tipo ou referência em outro arquivo do projeto, pode ler/buscar dentro da pasta de trabalho (inclusive com `Select-String`/`rg`/`grep`/`git diff` no shell). Escrita continua restrita aos arquivos de ARQ.
 
 NÃO
 - Enfraquecer, pular ou contornar teste. Teste errado → FALTA com a prova.

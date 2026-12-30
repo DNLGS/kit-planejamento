@@ -110,10 +110,10 @@ test('pacote: construtor é avisado de que compilar já roda o build citado em P
   assert.doesNotMatch(pacote('construtor', semBuild.cfg), /"build" já roda/);
 });
 
-test('leitura: faixas cujas folgas se encostam podem ser lidas de uma vez; as distantes, não', (t) => {
+test('leitura: faixas cujas folgas se encostam podem ser lidas de uma vez no planejador; as distantes, não', (t) => {
   const p = usar(t, { arquivos: { 'docs/planos/cfop.md': TASK.replace('src/grande.mjs:400-480', 'src/grande.mjs:347-384 · :413-438 · :500-520') } });
   const task = acharTask(p.cfg, 'T-012');
-  const ler = (ini, fim) => decidir({ cfg: p.cfg, agente: 'programador', task, acao: 'ler', caminho: 'src/grande.mjs', faixa: { ini, qtd: fim - ini + 1 } });
+  const ler = (ini, fim) => decidir({ cfg: p.cfg, agente: 'planejador', liberados: task.leitura, acao: 'ler', caminho: 'src/grande.mjs', faixa: { ini, qtd: fim - ini + 1 } });
   assert.equal(ler(347, 438), null);
   assert.equal(ler(327, 458), null);
   assert.match(ler(347, 459), /leia só 347-384 ou 413-438 ou 500-520/);

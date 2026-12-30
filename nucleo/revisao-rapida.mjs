@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { registrarAtividade } from './atividade.mjs';
-import { barras, casa, ehConfigDeLint, ehDocumento, ehTeste, lerTexto, mesmo, temGit, temSvn } from './caminhos.mjs';
+import { barras, casa, ehConfigDeLint, ehDocumento, ehTeste, lerTexto, mesmo, relativo, temGit, temSvn } from './caminhos.mjs';
 import { atualizar, lerEstado } from './estado.mjs';
 import { listarArquivos } from './procurar.mjs';
 import { ehSegredo } from './seguranca.mjs';
@@ -106,18 +106,29 @@ function lerAntesParaAssinatura(cfg, raiz, arq, listaTasks, usaGit) {
   return '';
 }
 
-function coletarDiffGit(raiz, { escrita = [], sujo = {} } = {}) {
+function mapearSujoRelativo(raiz, sujo) {
+  const mapa = new Map();
+  for (const [k, ts] of Object.entries(sujo || {})) {
+    const rel = path.isAbsolute(k) ? relativo(raiz, k) : barras(k);
+    if (!rel) continue;
+    const chave = barras(rel).toLowerCase();
+    const num = Number(ts || 0);
+    if (!mapa.has(chave) || num > mapa.get(chave)) mapa.set(chave, num);
+  }
+  return mapa;
+}
+
+function coletarDiffGit(raiz, { escrita = [], sujoRelMap = new Map() } = {}) {
   const git = (...a) => execFileSync('git', ['-C', raiz, ...a], { encoding: 'latin1', maxBuffer: 20e6, stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true })
     .split('\n').map(decodificarLinha).join('\n');
   const modificados = git('diff', '--name-only', '--relative', 'HEAD').split('\n').map(barras).filter(Boolean);
   const novosBrutos = git('ls-files', '--others', '--exclude-standard').split('\n').map(barras).filter(Boolean);
-  const sujoSet = new Set(Object.keys(sujo || {}).map((f) => barras(f).toLowerCase()));
   // Untracked pré-existentes fora do escopo (.env local, arquivos soltos do usuário) não são mudanças da task;
   // só entram novos de ARQ, arquivos tocados nesta sessão (sujo) ou sobras .bak.
   const novos = novosBrutos.filter((f) => !INTERNO_KIT.test(f) && (
     !escrita.length
     || escrita.some((a) => casa(a.caminho, f))
-    || sujoSet.has(f.toLowerCase())
+    || sujoRelMap.has(f.toLowerCase())
     || /\.bak$/i.test(f)
   ));
   const arquivos = [...new Set([...modificados, ...novos])];
@@ -213,14 +224,16 @@ export function checarDiff(cfg, { taskId = '', task: taskPassada = null, tasks: 
   const emEscrita = (f) => escritaTodos.some((a) => casa(a.caminho, f));
   const rotuloTask = listaTasks.length > 1 ? listaTasks.map((t) => t.id).join(', ') : (listaTasks[0]?.id || '');
 
-  const sujo = cfg?.ativo ? lerEstado(cfg.principal).sujo : {};
+  const estado = cfg?.ativo ? lerEstado(cfg.principal) : null;
+  const sujoRelMap = mapearSujoRelativo(raiz, estado?.sujo);
   const usaGit = temGit(raiz);
-  const coletado = usaGit ? coletarDiffGit(raiz, { escrita: escritaTodos, sujo }) : coletarDiffSemGit(cfg, raiz, listaTasks);
+  const coletado = usaGit ? coletarDiffGit(raiz, { escrita: escritaTodos, sujoRelMap }) : coletarDiffSemGit(cfg, raiz, listaTasks);
   const relevantesBrutos = coletado.arquivos.filter((f) => !INTERNO_KIT.test(f));
   const bloqueantes = [];
   const avisos = [];
   const arquivosForaArq = [];
   const arquivosOutrasTasks = [];
+  const arquivosPreExistentes = [];
 
   const idsAtuais = new Set(listaTasks.map((t) => t.id));
   const emSvn = temSvn(raiz);
@@ -230,14 +243,31 @@ export function checarDiff(cfg, { taskId = '', task: taskPassada = null, tasks: 
   const ehDeOutraTask = (f) => outrasPermitidas.some((a) => casa(a.caminho || a, f))
     || outrasTasks.some((t) => t.escrita.some((a) => casa(a.caminho, f)));
 
+  // Menor horário de início de agentes/despachos de escrita das tasks deste diff (quando há rastreio ativo).
+  const iniciosEscrita = [];
+  if (estado && idsAtuais.size) {
+    for (const a of Object.values(estado.agentes || {})) {
+      if (a?.escreve && idsAtuais.has(a.task) && a.inicio) iniciosEscrita.push(Number(a.inicio));
+    }
+    for (const d of estado.despachos || []) {
+      if (d?.escreve && idsAtuais.has(d.task) && d.quando) iniciosEscrita.push(Number(d.quando));
+    }
+  }
+  const inicioLote = iniciosEscrita.length ? Math.min(...iniciosEscrita) : 0;
+
   const ignorarNoDiff = new Set();
   if (listaTasks.length) {
     for (const f of relevantesBrutos) {
       if (ehDocumento(f, cfg.docsDir) && !emEscrita(f)) continue;
       if (!emEscrita(f)) {
+        const fLower = f.toLowerCase();
         if (ehDeOutraTask(f)) {
           arquivosOutrasTasks.push(f);
-          ignorarNoDiff.add(f.toLowerCase());
+          ignorarNoDiff.add(fLower);
+        } else if (cfg?.ativo && sujoRelMap.size > 0 && (!sujoRelMap.has(fLower) || (inicioLote > 0 && sujoRelMap.get(fLower) < inicioLote))) {
+          // Arquivo já estava sujo antes desta task (ex.: plano já arquivado ou edição manual do usuário).
+          arquivosPreExistentes.push(f);
+          ignorarNoDiff.add(fLower);
         } else {
           arquivosForaArq.push(f);
         }
@@ -245,6 +275,9 @@ export function checarDiff(cfg, { taskId = '', task: taskPassada = null, tasks: 
     }
     if (arquivosOutrasTasks.length) {
       avisos.push(`arquivo(s) de outra(s) task(s) sem commit (ignorados neste diff): ${arquivosOutrasTasks.join(', ')}`);
+    }
+    if (arquivosPreExistentes.length) {
+      avisos.push(`arquivo(s) pré-existente(s) não alterado(s) nesta task (ignorados neste diff): ${arquivosPreExistentes.join(', ')}`);
     }
     if (arquivosForaArq.length) bloqueantes.push(`arquivo(s) fora de ARQ da ${rotuloTask}: ${arquivosForaArq.join(', ')}`);
 
@@ -410,6 +443,7 @@ export function checarDiff(cfg, { taskId = '', task: taskPassada = null, tasks: 
     arquivos: arquivosCodigo,
     arquivosForaArq,
     arquivosOutrasTasks,
+    arquivosPreExistentes,
     linhasAdicionadas,
     linhasRemovidas,
     assinaturasAlteradas,

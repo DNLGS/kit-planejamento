@@ -113,9 +113,9 @@ export function acompanhar(cfg, e, a, { ia, acao, comando, caminho, faixa, motiv
     return null;
   }
   if (!local && perfilDe(a.agente).base === 'revisor' && ['ler', 'buscar', 'listar', 'shell'].includes(acao)) {
-    const baseRev = Number(cfg.limites?.maxAcoesRevisor ?? 6);
+    const baseRev = Number(cfg.limites?.maxAcoesRevisor ?? 0);
     if (baseRev > 0) {
-      // Escala o teto padrão (6) em revisão de lote ou quando o diff veio cortado; respeita sobrescrita manual do config.
+      // Quando configurado positivamente, escala o teto em revisão de lote ou diff cortado.
       const extraLote = baseRev === 6 && Array.isArray(a.tasks) && a.tasks.length > 1 ? (a.tasks.length - 1) * 3 : 0;
       const extraDiff = baseRev === 6 && a.diffCortado ? 4 : 0;
       const tetoRev = baseRev + extraLote + extraDiff;

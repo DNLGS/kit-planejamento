@@ -223,7 +223,7 @@ test('hook do Antigravity: delega com pacote, fecha o escopo, colhe anotação e
 
   const subExtra = { conversationId: 'conv-sub-1', lastUserInput: d.overwrite.Prompt };
   assert.deepEqual(pre('read_file', { Path: path.join(p.raiz, 'src/cte.mjs') }, subExtra), {});
-  assert.match(pre('read_file', { Path: path.join(p.raiz, 'src/outro.mjs') }, subExtra).reason, /FALTA/);
+  assert.deepEqual(pre('read_file', { Path: path.join(p.raiz, 'src/outro.mjs') }, subExtra), {});
   assert.match(pre('write_file', { Path: path.join(p.raiz, 'src/cte.mjs'), Content: '' }, subExtra).reason, /fora de ARQ/);
   assert.equal(pre('edit_file', { Path: path.join(p.raiz, 'tests/cfop.test.mjs') }, subExtra).decision, 'deny');
   assert.equal(pre('search_web', { query: 'x' }, subExtra).decision, 'deny');
@@ -316,7 +316,7 @@ test('hook do Claude: delega com pacote, fecha o escopo, colhe anotação e reag
   fs.mkdirSync(c.p('t/subagents'), { recursive: true });
   fs.writeFileSync(c.p('t/subagents/agent-a1.jsonl'), JSON.stringify({ message: { content: d.updatedInput.prompt } }));
   assert.equal(pre('Read', { file_path: path.join(p.raiz, 'src/cte.mjs') }, 'a1'), undefined);
-  assert.match(pre('Read', { file_path: path.join(p.raiz, 'src/outro.mjs') }, 'a1').permissionDecisionReason, /FALTA/);
+  assert.equal(pre('Read', { file_path: path.join(p.raiz, 'src/outro.mjs') }, 'a1'), undefined);
   assert.match(pre('Write', { file_path: path.join(p.raiz, 'src/cte.mjs'), content: '' }, 'a1').permissionDecisionReason, /fora de ARQ/);
   assert.equal(pre('Edit', { file_path: path.join(p.raiz, 'tests/cfop.test.mjs') }, 'a1').permissionDecision, 'deny');
   for (const [f, i] of [['WebFetch', { url: 'x' }], ['mcp__x__y', {}], ['Agent', {}], ['Bash', { command: 'type src\\outro.mjs' }]]) assert.equal(pre(f, i, 'a1').permissionDecision, 'deny', f);
@@ -577,8 +577,8 @@ test('melhorias: hook coleta bloqueio, erro, falta de veredito e sugestão; cli 
   const d = pre('Agent', { subagent_type: 'revisor', prompt: 'TASK: T-012' });
   fs.mkdirSync(c.p('t/subagents'), { recursive: true });
   fs.writeFileSync(c.p('t/subagents/agent-r1.jsonl'), JSON.stringify({ message: { content: d.updatedInput.prompt } }));
-  pre('Read', { file_path: path.join(p.raiz, 'src/outro.mjs') }, 'r1');
-  pre('Read', { file_path: path.join(p.raiz, 'src/novo/b.mjs') }, 'r1');
+  pre('Write', { file_path: path.join(p.raiz, 'src/outro.mjs'), content: '' }, 'r1');
+  pre('Write', { file_path: path.join(p.raiz, 'src/novo/b.mjs'), content: '' }, 'r1');
   const fim = c.hook({ ...base, hook_event_name: 'SubagentStop', agent_id: 'r1', agent_type: 'revisor', last_assistant_message: 'ok\nANOTAR: kit: revisor deveria ler o changelog; liberar\nANOTAR: bug: emitir aceita CFOP vazio' });
   assert.equal(fim.decision, 'block');
   const fila = ler(path.join(p.raiz, '.kit/fila/aprendizados.jsonl'));
@@ -596,7 +596,7 @@ test('melhorias: hook coleta bloqueio, erro, falta de veredito e sugestão; cli 
   assert.match(lista, /sugestao · 1x[^\n]*revisor[^\n]*\n {2}revisor deveria ler/);
   assert.match(lista, /mostrar tempo estimado/);
   assert.match(lista, /sem veredito · 1x/);
-  assert.match(lista, /bloqueio · 2x[^\n]*\n[^\n]*fora do escopo da task/); // dois arquivos, um problema
+  assert.match(lista, /bloqueio · 2x[^\n]*\n[^\n]*revisor não altera arquivos/); // dois arquivos, um problema
   assert.match(lista, /git add em massa[^\n]*\n {2}em: git add \./);
   assert.match(lista, /comando toca arquivo de segredo/);
   assert.doesNotMatch(lista, /valorsecreto/);
@@ -606,9 +606,9 @@ test('melhorias: hook coleta bloqueio, erro, falta de veredito e sugestão; cli 
   assert.match(c.rodar(p.raiz, 'melhorias', 'resolver', 'zzzzzz').tudo, /ERRO: não está na lista/);
   assert.match(c.rodar(p.raiz, 'melhorias', 'resolver', codigo).tudo, /1 tirado/);
   const depois = c.rodar(p.raiz, 'melhorias').stdout;
-  assert.doesNotMatch(depois, /fora do escopo/);
+  assert.doesNotMatch(depois, /revisor não altera arquivos/);
   assert.match(depois, /mostrar tempo estimado/);
-  pre('Read', { file_path: path.join(p.raiz, 'src/outro.mjs') }, 'r1');
+  pre('Write', { file_path: path.join(p.raiz, 'src/outro.mjs'), content: '' }, 'r1');
   assert.match(c.rodar(p.raiz, 'melhorias').stdout, /^\[\w{6}\] VOLTOU \(corrigido em [^\n]*kit \d[^\n]* instalado em /);
   assert.match(c.rodar(p.raiz, 'custo').stdout, /POR TASK[\s\S]*T-012 · 0 reprovação[\s\S]*POR AGENTE[\s\S]*revisor \(claude\) · 1x/);
   assert.match(c.rodar(c.dir, 'custo', '--todos').stdout, /T-012/);

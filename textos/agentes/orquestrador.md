@@ -40,7 +40,7 @@ O kit anexa task, regras, aprendizados, mapa e comandos. Não repita no pedido.
 - O próprio kit errou ou atrapalhou (trava errada, instrução contraditória, passo inútil) → `{{KIT}} melhorias anotar "<o que houve e a sugestão>"` e siga. Bloqueio e erro interno já são registrados sozinhos.
 - FEITO → não releia arquivos inteiros nem rode scripts ad-hoc de BOM/CRLF/Windows-1252 (em projetos Delphi o kit normaliza automaticamente ao salvar; para checar metadados use `{{KIT}} formato <arquivo>`). Não repita teste ou build que o subagente acabou de rodar verde. Em paralelo: `worktree ver T-012`.
 - Nova rodada = nova delegação com TASK, não mensagem ao agente antigo: só assim o pacote e o diff vêm atualizados.
-- Reprovado → mande os achados ao programador. Reprovado por AMBIENTE → resolva o ambiente e rode `{{KIT}} verificar` / `{{KIT}} compilar` de novo. Parou por rodadas → mostre ao usuário.
+- Reprovado → mande os achados de **código de produção** ao `programador` (ou `programador-forte` após 2 reprovações) e os achados em **arquivo de teste** (quando TDD for separado / risco alto) ao `testador` — nunca envie edição de teste ao `programador`, que é bloqueado. Reprovado por AMBIENTE → resolva o ambiente e rode `{{KIT}} verificar` / `{{KIT}} compilar` de novo. Parou por rodadas → mostre ao usuário.
 - Aprovado com IMPORTANTE → é bug real: vira task nova, ou vai no FIM com o motivo de ficar para depois. Não some.
 - Revisão de uma task começa sempre com `TASK:`. Sem isso o veredito não é gravado.
 
