@@ -134,32 +134,71 @@ function buscarChamadores(raiz, simbolos, ignorarArquivos) {
   return res;
 }
 
-// Inspeciona o diff de uma task (ou do checkout) sem LLM. Grava resultado em estado.revisoesRapidas quando há task.
-export function checarDiff(cfg, { taskId = '', task: taskPassada = null, pasta = '', gravarEstado = true } = {}) {
+export function ehPrivadaDelphi(linhas, numLinha) {
+  const idx = Math.max(0, Math.min(numLinha - 1, linhas.length - 1));
+  for (let i = idx; i >= 0; i--) {
+    const l = linhas[i].replace(/\/\/.*$/, '');
+    if (/^\s*implementation\b/i.test(l)) return true;
+  }
+  for (let i = idx; i >= 0; i--) {
+    const l = linhas[i].replace(/\/\/.*$/, '').trim();
+    if (!l) continue;
+    const vis = l.match(/^(?:strict\s+)?(private|protected|public|published)\b/i);
+    if (vis) return vis[1].toLowerCase() === 'private';
+    if (/\b(?:class|record|interface)\b/i.test(l) && /=/.test(l)) return false;
+    if (/^interface\b/i.test(l)) return false;
+  }
+  return false;
+}
+
+function lerAntesDelphi(raiz, cfg, tasks, arq) {
+  if (!/\.pas$/i.test(arq)) return null;
+  if (temGit(raiz)) {
+    try {
+      const bruto = execFileSync('git', ['-C', raiz, 'show', `HEAD:${arq}`], { encoding: 'latin1', maxBuffer: 20e6, stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true });
+      return bruto.split('\n').map(decodificarLinha);
+    } catch { return null; }
+  }
+  for (const t of tasks || []) {
+    if (!cfg?.principal || !t?.id) continue;
+    const copia = path.join(cfg.principal, '.kit', 'base', t.id, arq);
+    if (fs.existsSync(copia)) return lerTexto(copia).replace(/\r\n/g, '\n').split('\n');
+  }
+  return null;
+}
+
+// Inspeciona o diff de uma task (ou lote de tasks / checkout) sem LLM. Grava resultado em estado.revisoesRapidas quando há task única.
+export function checarDiff(cfg, { taskId = '', task: taskPassada = null, tasks: tasksPassadas = null, pasta = '', gravarEstado = true } = {}) {
   const raiz = pasta ? path.resolve(cfg.raiz, pasta) : cfg.raiz;
   const task = taskPassada || (taskId ? acharTask(cfg, taskId) : null);
   if (taskId && !task) throw new Error(`${taskId} não existe em ${cfg.docsDir}/`);
+  const listaTasks = Array.isArray(tasksPassadas) && tasksPassadas.length ? tasksPassadas : (task ? [task] : []);
+  const escritaCombinada = listaTasks.flatMap((t) => t.escrita || []);
+  const rotuloTasks = listaTasks.length > 1 ? listaTasks.map((t) => t.id).join(', ') : (task?.id || '');
+  const taskParaColeta = listaTasks.length > 1 ? { ...task, escrita: escritaCombinada } : task;
 
   const sujo = cfg?.ativo ? lerEstado(cfg.principal).sujo : {};
-  const coletado = temGit(raiz) ? coletarDiffGit(raiz, { task, sujo }) : coletarDiffSemGit(cfg, raiz, task);
+  const coletado = temGit(raiz) ? coletarDiffGit(raiz, { task: taskParaColeta, sujo }) : coletarDiffSemGit(cfg, raiz, taskParaColeta);
   const relevantes = coletado.arquivos.filter((f) => !INTERNO_KIT.test(f));
   const bloqueantes = [];
   const avisos = [];
   const arquivosForaArq = [];
 
-  if (task) {
+  if (listaTasks.length) {
     for (const f of relevantes) {
-      if (ehDocumento(f, cfg.docsDir) && !task.escrita.some((a) => casa(a.caminho, f))) continue;
-      if (!task.escrita.some((a) => casa(a.caminho, f))) arquivosForaArq.push(f);
+      if (ehDocumento(f, cfg.docsDir) && !escritaCombinada.some((a) => casa(a.caminho, f))) continue;
+      if (!escritaCombinada.some((a) => casa(a.caminho, f))) arquivosForaArq.push(f);
     }
-    if (arquivosForaArq.length) bloqueantes.push(`arquivo(s) fora de ARQ da ${task.id}: ${arquivosForaArq.join(', ')}`);
+    if (arquivosForaArq.length) bloqueantes.push(`arquivo(s) fora de ARQ ${listaTasks.length > 1 ? `do lote (${rotuloTasks})` : `da ${task.id}`}: ${arquivosForaArq.join(', ')}`);
 
     // Confere se os arquivos de teste declarados em ARQ existem (ou foram criados/editados) quando a task exige testes.
-    const exigeTeste = task.campos?.TESTES && !/^\s*(manual|nenhum)\b/i.test(task.campos.TESTES);
-    if (exigeTeste) {
-      for (const a of task.escrita.filter((x) => x.teste)) {
-        const abs = path.resolve(raiz, a.caminho);
-        if (!fs.existsSync(abs)) bloqueantes.push(`arquivo de teste previsto em ARQ não existe: ${a.caminho}`);
+    for (const t of listaTasks) {
+      const exigeTeste = t.campos?.TESTES && !/^\s*(manual|nenhum)\b/i.test(t.campos.TESTES);
+      if (exigeTeste) {
+        for (const a of (t.escrita || []).filter((x) => x.teste)) {
+          const abs = path.resolve(raiz, a.caminho);
+          if (!fs.existsSync(abs)) bloqueantes.push(`arquivo de teste previsto em ARQ (${t.id}) não existe: ${a.caminho}`);
+        }
       }
     }
   }
@@ -176,14 +215,20 @@ export function checarDiff(cfg, { taskId = '', task: taskPassada = null, pasta =
   let linhasAdicionadas = 0;
   let linhasRemovidas = 0;
   let arquivoAtual = '';
+  let linhaOrig = 0;
   const removidasPorArq = new Map();
   const adicionadasPorArq = new Map();
 
   for (const linha of String(coletado.diffTexto || '').split(/\r?\n/)) {
-    if (linha.startsWith('+++ b/')) { arquivoAtual = barras(linha.slice(6)); continue; }
-    if (linha.startsWith('--- ') || linha.startsWith('+++ ') || linha.startsWith('@@ ')) continue;
+    if (linha.startsWith('+++ b/')) { arquivoAtual = barras(linha.slice(6)); linhaOrig = 0; continue; }
+    if (linha.startsWith('@@ ')) {
+      const mHunk = linha.match(/^@@ -(\d+)/);
+      if (mHunk) linhaOrig = Number(mHunk[1]);
+      continue;
+    }
+    if (linha.startsWith('--- ') || linha.startsWith('+++ ')) continue;
     if (INTERNO_KIT.test(arquivoAtual)) continue;
-    if (task && ehDocumento(arquivoAtual, cfg.docsDir) && !task.escrita.some((a) => casa(a.caminho, arquivoAtual))) continue;
+    if (listaTasks.length && ehDocumento(arquivoAtual, cfg.docsDir) && !escritaCombinada.some((a) => casa(a.caminho, arquivoAtual))) continue;
     if (linha.startsWith('+')) {
       linhasAdicionadas++;
       const corpo = linha.slice(1);
@@ -197,20 +242,26 @@ export function checarDiff(cfg, { taskId = '', task: taskPassada = null, pasta =
     } else if (linha.startsWith('-')) {
       linhasRemovidas++;
       const corpo = linha.slice(1);
+      const num = linhaOrig;
+      if (linhaOrig > 0) linhaOrig++;
       if (arquivoAtual && !ehTeste(arquivoAtual)) {
         if (!removidasPorArq.has(arquivoAtual)) removidasPorArq.set(arquivoAtual, []);
-        removidasPorArq.get(arquivoAtual).push(corpo);
+        removidasPorArq.get(arquivoAtual).push({ corpo, num });
       }
+    } else if (linhaOrig > 0) {
+      linhaOrig++;
     }
   }
 
   const assinaturasAlteradas = [];
   for (const [arq, removidas] of removidasPorArq) {
     const adds = adicionadasPorArq.get(arq) || new Set();
-    for (const l of removidas) {
-      const simbolo = extrairSimboloAssinatura(l);
+    const antesDelphi = /\.pas$/i.test(arq) ? lerAntesDelphi(raiz, cfg, listaTasks, arq) : null;
+    for (const { corpo, num } of removidas) {
+      const simbolo = extrairSimboloAssinatura(corpo);
       if (!simbolo) continue;
-      if (!adds.has(normalizarLinhaAssinatura(l)) && !assinaturasAlteradas.includes(simbolo)) {
+      if (antesDelphi && num > 0 && ehPrivadaDelphi(antesDelphi, num)) continue;
+      if (!adds.has(normalizarLinhaAssinatura(corpo)) && !assinaturasAlteradas.includes(simbolo)) {
         assinaturasAlteradas.push(simbolo);
       }
     }

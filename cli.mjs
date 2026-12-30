@@ -150,9 +150,13 @@ const COMANDOS = {
   },
 
   ler() {
-    const [, ini, fim] = (args[1] || '').match(/^(\d+)-(\d+)$/) || [];
     if (!args[0]) throw new Error('uso: ler <arquivo> [início-fim]');
-    dizer(lerFaixa(args[0], Number(ini) || 1, Number(fim) || Infinity));
+    const [, iniH, fimH] = (args[1] || '').match(/^(\d+)-(\d+)$/) || [];
+    const iniE = !iniH && /^\d+$/.test(args[1] || '') && /^\d+$/.test(args[2] || '') ? args[1] : '';
+    const fimE = iniE ? args[2] : '';
+    const ini = Number(iniH || iniE) || 1;
+    const fim = Number(fimH || fimE) || Infinity;
+    dizer(lerFaixa(args[0], ini, fim));
   },
 
   trocar() {

@@ -113,7 +113,9 @@ export function acompanhar(cfg, e, a, { ia, acao, comando, caminho, faixa, motiv
     return null;
   }
   if (!local && perfilDe(a.agente).base === 'revisor' && ['ler', 'buscar', 'listar', 'shell'].includes(acao)) {
-    const tetoRev = Number(cfg.limites?.maxAcoesRevisor ?? 6);
+    const qtdTasks = Array.isArray(a.tasks) && a.tasks.length > 1 ? a.tasks.length : 1;
+    const explicit = cfg.limites?.maxAcoesRevisor;
+    const tetoRev = Number(explicit !== undefined && explicit !== 6 ? explicit : Math.min(6 + 2 * (qtdTasks - 1), 16));
     if (tetoRev > 0) {
       a.acoesRev = (a.acoesRev || 0) + 1;
       if (a.acoesRev > tetoRev) {

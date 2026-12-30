@@ -141,7 +141,7 @@ function prepararPedido({ cfg, agente, prompt, ia, cli, sessao }) {
   if (task && despacho.escreve) salvarBaseSemGit(cfg, task, worktree || cfg.raiz);
   let revisaoPrevia = null;
   if (perfil.base === 'revisor' && task && ia !== 'ollama') {
-    try { revisaoPrevia = checarDiff(cfg, { task, pasta: worktree || '', gravarEstado: false }); } catch { /* segue sem prévia */ }
+    try { revisaoPrevia = checarDiff(cfg, { task, tasks: tasksLote, pasta: worktree || '', gravarEstado: false }); } catch { /* segue sem prévia */ }
   }
   const pacote = montar({
     cfg, ia, agente, task, tasks: tasksLote, worktree, liberados, cli, nivel: campo(texto, 'NIVEL'),

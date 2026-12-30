@@ -394,7 +394,7 @@ function ehBuscaEscopadaSegura(ctx, perfil, cmd) {
 // "kit ler", "kit trocar" e "kit formato" seguem as mesmas travas das ferramentas de leitura e edição. undefined = não é um deles.
 function rodarKit(ctx, perfil, cmd, dir) {
   const cli = ctx.cli && normal(ctx.cli);
-  const m = cli && cmd.startsWith(`${cli} `) && cmd.slice(cli.length + 1).match(/^(ler|trocar|formato)\s+(?:"([^"$`\r\n]+)"|([^\s"'$`;&|<>(){}]+))(?:\s+(\d+)-(\d+))?$/);
+  const m = cli && cmd.startsWith(`${cli} `) && cmd.slice(cli.length + 1).match(/^(ler|trocar|formato)\s+(?:"([^"$`\r\n]+)"|([^\s"'$`;&|<>(){}]+))(?:\s+(\d+)(?:-|\s+)(\d+))?$/);
   if (!m) return undefined;
   const [, verbo, aspas, solto, ini, fim] = m;
   const alvo = { ...ctx, dir, caminho: aspas || solto };

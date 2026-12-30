@@ -16,7 +16,7 @@ import { atualizar, lerEstado } from '../nucleo/estado.mjs';
 import { antes } from '../nucleo/eventos.mjs';
 import { fecharLote } from '../nucleo/fechar.mjs';
 import { montar } from '../nucleo/pacote.mjs';
-import { checarDiff } from '../nucleo/revisao-rapida.mjs';
+import { checarDiff, ehPrivadaDelphi } from '../nucleo/revisao-rapida.mjs';
 import { promptDoLote, rodarFila, selecionarBloco } from '../nucleo/rodar.mjs';
 import { acharTask, marcarFeitas, semTestador } from '../nucleo/tarefas.mjs';
 import { executarBuildDireto, executarVerificacaoDireta } from '../nucleo/verificar.mjs';
@@ -354,4 +354,106 @@ test('T-008: rodarFila agrupa cadeia sequencial de RISCO baixo na mesma sessão 
   const txt = formatarAnalise(d);
   assert.match(txt, /voltas\/task: 1 subagentes\/task · 1 ações\/task/);
   assert.match(txt, /economia sem LLM: 1 revisão\(ões\) sem LLM · 1 prova\(s\) reaproveitada\(s\)/);
+});
+
+test('autocorrecao [be7301]: revisor pode rodar cli ler com faixa "1 400" (espaco) ou "1-400" (hifen) e mantem travas', (t) => {
+  const linhas = Array.from({ length: 120 }, (_, i) => `linha ${i + 1}`).join('\n');
+  const p = usar(t, {
+    arquivos: {
+      'docs/planos/cfop.md': `# Plano\n\n${TASK_BAIXO}`,
+      'src/cfop.mjs': `${linhas}\n`,
+    },
+  });
+  const task = acharTask(p.cfg, 'T-012');
+  const cli = 'node C:/kit/cli.mjs';
+
+  // Aceita hífen e espaço para arquivo no escopo.
+  assert.equal(decidir({ cfg: p.cfg, ia: 'antigravity', agente: 'revisor', task, acao: 'shell', comando: `${cli} ler src/cfop.mjs 1-40`, dir: p.raiz, cli }), null);
+  assert.equal(decidir({ cfg: p.cfg, ia: 'antigravity', agente: 'revisor', task, acao: 'shell', comando: `${cli} ler src/cfop.mjs 1 40`, dir: p.raiz, cli }), null);
+  // Continua bloqueando fora do escopo e segredos.
+  assert.match(decidir({ cfg: p.cfg, ia: 'antigravity', agente: 'revisor', task, acao: 'shell', comando: `${cli} ler .env 1 10`, dir: p.raiz, cli }), /segredo/);
+  assert.match(decidir({ cfg: p.cfg, ia: 'antigravity', agente: 'revisor', task, acao: 'shell', comando: `${cli} ler src/outro.mjs 1 10`, dir: p.raiz, cli }), /fora do escopo/);
+
+  // CLI real aceita "ler <arq> 1 5" e devolve apenas as 5 linhas pedidas.
+  const r = spawnSync(process.execPath, [CLI, 'ler', path.join(p.raiz, 'src/cfop.mjs'), '2', '4'], { encoding: 'utf8', windowsHide: true });
+  assert.equal(r.status, 0);
+  assert.match(r.stdout, /linha 2/);
+  assert.match(r.stdout, /linha 4/);
+  assert.doesNotMatch(r.stdout, /linha 5/);
+});
+
+test('autocorrecao [751af1]/[ba459a]: ehPrivadaDelphi e checarDiff ignoram metodos private/implementation em .pas', (t) => {
+  const unitAntes = [
+    'unit Relatorio.Builder;',
+    'interface',
+    'type',
+    '  TBuilder = class',
+    '  private',
+    '    procedure HelperPrivado;',
+    '  strict private',
+    '    function CalcInterno: Integer;',
+    '  public',
+    '    procedure GerarPublico;',
+    '  end;',
+    'implementation',
+    'procedure HelperLocal;',
+    'begin',
+    'end;',
+    'end.',
+  ];
+  assert.equal(ehPrivadaDelphi(unitAntes, 6), true);
+  assert.equal(ehPrivadaDelphi(unitAntes, 8), true);
+  assert.equal(ehPrivadaDelphi(unitAntes, 10), false);
+  assert.equal(ehPrivadaDelphi(unitAntes, 13), true);
+
+  const taskPas = TASK_BAIXO.replace('src/cfop.mjs', 'src/Builder.pas').replace('tests/cfop.test.mjs (novo, teste)', 'tests/cfop.test.mjs');
+  const p = usar(t, {
+    git: true,
+    arquivos: {
+      'docs/planos/cfop.md': `# Plano\n\n${taskPas}`,
+      'src/Builder.pas': `${unitAntes.join('\n')}\n`,
+      'tests/cfop.test.mjs': 'export const ok = true;\n',
+    },
+  });
+  const unitDepois = unitAntes.map((l) => (l.includes('HelperPrivado;') ? '    procedure HelperPrivadoNovo;' : l)).join('\n');
+  fs.writeFileSync(path.join(p.raiz, 'src/Builder.pas'), `${unitDepois}\n`);
+  const rPriv = checarDiff(p.cfg, { taskId: 'T-012' });
+  assert.equal(rPriv.ok, true);
+  assert.deepEqual(rPriv.assinaturasAlteradas, []);
+
+  const unitPub = unitAntes.map((l) => (l.includes('GerarPublico;') ? '    procedure GerarPublico(const AOpcao: string);' : l)).join('\n');
+  fs.writeFileSync(path.join(p.raiz, 'src/Builder.pas'), `${unitPub}\n`);
+  const rPub = checarDiff(p.cfg, { taskId: 'T-012' });
+  assert.equal(rPub.ok, true);
+  assert.deepEqual(rPub.assinaturasAlteradas, ['GerarPublico']);
+});
+
+test('autocorrecao [22b80d]/[34ccce]: revisao em lote usa ARQ combinado no checarDiff e escala teto padrao do revisor', (t) => {
+  const task2 = TASK_BAIXO
+    .replace('T-012', 'T-013')
+    .replace('src/cfop.mjs', 'src/outro.mjs')
+    .replace('tests/cfop.test.mjs (novo, teste)', 'tests/outro.test.mjs (novo, teste)');
+  const p = usar(t, {
+    git: true,
+    arquivos: {
+      'docs/planos/cfop.md': `# Plano\n\n${TASK_BAIXO}\n${task2}`,
+      'src/cfop.mjs': 'export const a = 1;\n',
+      'src/outro.mjs': 'export const b = 1;\n',
+      'tests/cfop.test.mjs': 'export const t1 = 1;\n',
+      'tests/outro.test.mjs': 'export const t2 = 1;\n',
+    },
+  });
+  fs.writeFileSync(path.join(p.raiz, 'src/cfop.mjs'), 'export const a = 2;\n');
+  fs.writeFileSync(path.join(p.raiz, 'src/outro.mjs'), 'export const b = 2;\n');
+
+  const prep = preparar({ cfg: p.cfg, agente: 'revisor', prompt: 'TASK: T-012, T-013\nRevise o lote.', ia: 'antigravity', cli: 'kit' });
+  assert.equal(prep.negar, undefined);
+  assert.doesNotMatch(prep.prompt, /arquivo\(s\) fora de ARQ/);
+  assert.ok(vincular(p.cfg, 'rev-lote-esc', 'revisor', prep.prompt));
+  // Teto padrão em lote de 2 tasks = 6 + 2 = 8 leituras permitidas.
+  for (let i = 0; i < 8; i++) {
+    assert.equal(conferir({ cfg: p.cfg, ia: 'antigravity', agenteId: 'rev-lote-esc', agente: 'revisor', acao: 'ler', caminho: 'src/cfop.mjs', dir: p.raiz, cli: 'kit' }), null);
+  }
+  const bloq = conferir({ cfg: p.cfg, ia: 'antigravity', agenteId: 'rev-lote-esc', agente: 'revisor', acao: 'ler', caminho: 'src/cfop.mjs', dir: p.raiz, cli: 'kit' });
+  assert.match(bloq, /teto de 8 leituras\/buscas do revisor atingido/);
 });
