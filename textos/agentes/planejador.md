@@ -46,5 +46,5 @@ SAÍDA: arquivos em `docsDir`, no modelo anexado.
 - IDs seguem de PRÓXIMO ID. Nunca reutilize. Encaixar entre duas tasks: letra minúscula no fim (`T-013b`).
 - O kit acha tasks também em subpasta de `tasks/` (`tasks/S-2/banco.md`).
 - Falta dado no DOSSIE → FALTA. Não chute.
-- Nunca ponha cópia de segurança (.bak) em FAZER, ARQ ou PRONTO: agente não copia arquivo.
+- Nunca ponha cópia de segurança (.bak) em FAZER, ARQ ou PRONTO: o kit já guarda backup automático (`.kit/base` em SVN sem Git e `trocar`); cópia de segurança exigida por convenção do projeto SVN fica com o orquestrador/usuário antes da execução.
 - Palavras-chave. Sem introdução, sem justificativa longa. Decisão: escolha + opção descartada + motivo, 1 linha.

@@ -93,7 +93,19 @@ export function registrar(cfg, { tipo, texto, alvo, ia = '', agente = '' }) {
   if (process.env.KIT_SEM_REGISTRO) return false;
   try {
     const item = { quando: new Date().toISOString(), tipo, projeto: path.basename(cfg.principal || cfg.raiz), ia, agente, kit: versaoKit(), texto: limpar(texto, 600), alvo: limpar(alvo, 300) };
-    if (tipo !== 'erro' && ehNormalMarcado(chaveDe(item))) return false;
+    const chave = chaveDe(item);
+    if (tipo !== 'erro' && ehNormalMarcado(chave)) return false;
+    if (tipo === 'sugestao') {
+      const agora = Date.now();
+      const abertaSimilar = lerLinhas().some((l) => (
+        l.tipo === 'sugestao'
+        && l.projeto === item.projeto
+        && chaveDe(l) !== chave
+        && (agora - Date.parse(l.quando)) < RECENTE
+        && jaccardSugestao(l.texto, item.texto) >= 0.65
+      ));
+      if (abertaSimilar) return false;
+    }
     if (cheia()) rotacionarMelhorias();
     anexar(arquivo(), item);
     return true;
@@ -111,9 +123,27 @@ export function registrarErro(cfg, ia, onde, erro) {
   } catch { /* sem onde registrar */ }
 }
 
-// O mesmo problema em arquivo, task ou projeto diferente conta como um só. Sugestão é texto livre: só junta se for igual.
-const molde = (x) => (x.tipo === 'sugestao' ? x.texto.toLowerCase()
-  : x.texto.replace(/"[^"]*"/g, '"…"').replace(/\S*[\\/]\S*|[^\s:]*\.[A-Za-z]\w*/g, '…').replace(/\d+/g, 'N').replace(/N-N(?: ou N-N)+/g, 'N-N'));
+const normalizarSugestao = (s) => String(s || '')
+  .normalize('NFD')
+  .replace(/[\u0300-\u036f]/g, '')
+  .toLowerCase()
+  .replace(/[^\p{L}\p{N}\s]+/gu, ' ')
+  .replace(/\s+/g, ' ')
+  .trim();
+const tokensSugestao = (s) => new Set(normalizarSugestao(s).split(' ').filter((t) => t.length >= 4));
+function jaccardSugestao(a, b) {
+  const ta = tokensSugestao(a);
+  const tb = tokensSugestao(b);
+  if (!ta.size || !tb.size) return 0;
+  let inter = 0;
+  for (const t of ta) if (tb.has(t)) inter++;
+  return inter / (ta.size + tb.size - inter);
+}
+// O mesmo problema em arquivo, task ou projeto diferente conta como um só. Sugestão normaliza acento e pontuação.
+const molde = (x) => (x.tipo === 'sugestao' ? normalizarSugestao(x.texto)
+  : x.texto
+    .replace(/(só roda, um por vez e sem juntar com outro:)\s*[\s\S]*/i, '$1 <comandos>')
+    .replace(/"[^"]*"/g, '"…"').replace(/\S*[\\/]\S*|[^\s:]*\.[A-Za-z]\w*/g, '…').replace(/\d+/g, 'N').replace(/N-N(?: ou N-N)+/g, 'N-N'));
 const chaveDe = (x) => createHash('sha1').update(`${x.tipo}|${molde(x)}`).digest('hex').slice(0, 6);
 
 const lerLinhas = () => (fs.existsSync(arquivo()) ? fs.readFileSync(arquivo(), 'utf8').split('\n') : []).flatMap((linha) => {
@@ -142,9 +172,10 @@ export function listarMelhorias({ projeto = '' } = {}) {
     const g = grupos.get(x.chave) || { vezes: 0, vezesRecentes: 0, recentes: 0, projetos: [] };
     const ts = Date.parse(x.quando);
     const naInst = Number.isFinite(ts) && ts >= desdeInst;
+    const anteriorInstalacao = Boolean(desdeInst && Number.isFinite(ts) && ts < desdeInst);
     const recentes = g.recentes + (naInst && (agora - ts) < RECENTE ? 1 : 0);
     const vezesRecentes = g.vezesRecentes + (Number.isFinite(ts) && ts >= corte ? 1 : 0);
-    grupos.set(x.chave, { ...x, voltou: marca && !marca.normal ? marca.quando : undefined, normal: Boolean(marca?.normal), recentes, vezesRecentes, vezes: g.vezes + 1, projetos: [...new Set([...g.projetos, proj])] });
+    grupos.set(x.chave, { ...x, voltou: marca && !marca.normal ? marca.quando : undefined, normal: Boolean(marca?.normal), anteriorInstalacao, recentes, vezesRecentes, vezes: g.vezes + 1, projetos: [...new Set([...g.projetos, proj])] });
   }
   return [...grupos.values()].sort((a, b) => Boolean(b.voltou) - Boolean(a.voltou) || ORDEM.indexOf(a.tipo) - ORDEM.indexOf(b.tipo) || b.vezes - a.vezes);
 }
