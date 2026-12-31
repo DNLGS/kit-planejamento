@@ -191,11 +191,18 @@ function saidaPropria(caminho, id) {
 
 const injetar = (texto) => ({ injectSteps: [{ systemMessage: { systemMessage: texto } }] });
 
+const dirBaseDe = (e) => e.cwd || e.workspacePaths?.[0] || process.cwd();
+
+export function configDe(e) {
+  const cfg = lerConfig(dirBaseDe(e));
+  return !cfg.ativo && e.workspacePaths?.[0] ? lerConfig(e.workspacePaths[0]) : cfg;
+}
+
+// O projeto vem sempre na entrada: o `{ projeto }` que o servidor de hooks passa só interessa ao Claude.
 export function tratar(e) {
   const evento = e.hookEventName;
-  const dirBase = e.cwd || e.workspacePaths?.[0] || process.cwd();
-  let cfg = lerConfig(dirBase);
-  if (!cfg.ativo && e.workspacePaths?.[0]) cfg = lerConfig(e.workspacePaths[0]);
+  const dirBase = dirBaseDe(e);
+  const cfg = configDe(e);
   const call = e.toolCall || {};
   const args = call.args || {};
 
@@ -333,23 +340,58 @@ export function tratar(e) {
   return {};
 }
 
+const anotarErro = (e, onde, erro) => {
+  try { registrarErro(lerConfig(e.cwd || e.workspacePaths?.[0]), 'antigravity', onde, erro); } catch { /* sem onde registrar */ }
+};
+
+// Vinculado, ou com a marca do despacho mas ainda sem vínculo (o erro pode ter sido justamente ao vincular). Na dúvida, é.
+function pareceSub(e) {
+  try {
+    const c = configDe(e);
+    if (!c.ativo) return false;
+    return Boolean(lerEstado(c.principal).agentes[e.conversationId]) || MARCA.test(String(e.lastUserInput || '')) || MARCA.test(lerTextoInicio(e.transcriptPath));
+  } catch { return true; }
+}
+
+// Erro do kit: trava o subagente, mas não o agente principal.
+export function falhar(e, erro) {
+  anotarErro(e, `${e.hookEventName || ''} ${e.toolCall?.name || ''}`.trim(), erro);
+  if (e.hookEventName === 'PreToolUse' && pareceSub(e)) return { decision: 'deny', reason: `[kit] erro interno: ${erro.message}. Devolva ao orquestrador` };
+  return e.hookEventName === 'Stop' ? { decision: 'allow' } : {};
+}
+
+// O curl já consumiu a entrada e não teve resposta do servidor: sem saber qual era a chamada, não dá para liberar.
+async function semEntrada(evento) {
+  if (evento === 'Stop') return { decision: 'allow' };
+  try {
+    const { esquecerServidorCaido } = await import('../../nucleo/servidor-hooks.mjs');
+    await esquecerServidorCaido();
+  } catch (erro) { anotarErro({}, `${evento} servidor`, erro); }
+  return { decision: 'deny', reason: '[kit] o servidor de hooks não respondeu. Repita a mesma chamada, sem mudar nada' };
+}
+
+async function manterServidor(e) {
+  if (e.hookEventName !== 'SessionStart' && !(e.hookEventName === 'PreInvocation' && Number(e.invocationNum || 0) === 0)) return;
+  try {
+    const { garantirServidor } = await import('../../nucleo/servidor-hooks.mjs');
+    if (await garantirServidor() === 'falhou') throw new Error('o servidor de hooks não subiu');
+  } catch (erro) { anotarErro(e, `${e.hookEventName} servidor`, erro); }
+}
+
 if (process.argv[1] && path.resolve(process.argv[1]) === import.meta.filename) {
   let e = {};
-  try {
-    const bruto = fs.readFileSync(0, 'utf8').trim();
-    if (bruto) e = JSON.parse(bruto);
-    const r = tratar(e);
-    process.stdout.write(JSON.stringify(r ?? {}));
-  } catch (erro) {
-    try { registrarErro(lerConfig(e.cwd || e.workspacePaths?.[0]), 'antigravity', `${e.hookEventName || ''} ${e.toolCall?.name || ''}`.trim(), erro); } catch { /* sem onde registrar */ }
-    if (e.hookEventName === 'PreToolUse') {
-      const c = lerConfig(e.cwd || e.workspacePaths?.[0]);
-      const ehSub = c.ativo && Boolean(lerEstado(c.principal).agentes[e.conversationId]);
-      if (ehSub) {
-        process.stdout.write(JSON.stringify({ decision: 'deny', reason: `[kit] erro interno: ${erro.message}. Devolva ao orquestrador` }));
-        process.exit(0);
-      }
+  let r;
+  let bruto = '';
+  try { bruto = fs.readFileSync(0, 'utf8').trim(); } catch (erro) { anotarErro(e, 'ler entrada', erro); }
+  if (!bruto && ['PreToolUse', 'Stop'].includes(process.argv[2])) r = await semEntrada(process.argv[2]);
+  else {
+    try {
+      if (bruto) e = JSON.parse(bruto);
+      await manterServidor(e);
+      r = tratar(e);
+    } catch (erro) {
+      r = falhar(e, erro);
     }
-    process.stdout.write(JSON.stringify(e.hookEventName === 'Stop' ? { decision: 'allow' } : {}));
   }
+  process.stdout.write(JSON.stringify(r ?? {}));
 }
