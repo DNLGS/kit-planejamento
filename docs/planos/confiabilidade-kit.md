@@ -73,7 +73,7 @@ ACEITE
 - PRONTO: `node --test testes/escopo-busca-segura.test.mjs` e `npm test` verdes
 
 ### T-003: Estabilizar chaves/deduplicação da caixa melhorias e alinhar regra .bak para SVN
-- [ ] Concluída
+- [x] Concluída
 - TIPO: api · DEP: nenhuma · RISCO: dados
 - OBJ: impedir explosão de chaves em bloqueios de shell, deduplicar sugestões quase idênticas, sinalizar itens pré-instalação e alinhar `planejador.md` para SVN
 - LIB: nenhuma
@@ -91,7 +91,7 @@ ACEITE
 - PRONTO: `node --test testes/melhorias-dedup.test.mjs` verde
 
 ### T-004: Corrigir teste kit-testes- aninhado, proteger estado.json corrompido e validar prova shell no Antigravity
-- [ ] Concluída
+- [x] Concluída
 - TIPO: api · DEP: nenhuma · RISCO: dados
 - OBJ: eliminar falso positivo de `kit testar` no próprio repo, preservar cópia diagnóstica de `estado.json` corrompido e bloquear prova `PASSOU` falsa no hook Antigravity
 - LIB: nenhuma
@@ -103,13 +103,13 @@ ACEITE
   export function tratar(e) // object
   ```
 - PADRÃO: copiar estilo de `testes/nucleo.test.mjs:1090-1120`, `nucleo/estado.mjs` e `adaptadores/antigravity/hook.mjs:220-270`
-- FAZER: 1) em `testes/nucleo.test.mjs:1100`, trocar `/kit-testes-/.test(f)` por `path.basename(String(f)).startsWith('kit-testes-')` 2) em `nucleo/estado.mjs` (`lerEstado`), quando falhar `JSON.parse` na última tentativa (`i === 4`) e `e.code !== 'ENOENT'`, copiar `estado.json` para `estado.json.corrompido` (best-effort em `try/catch`, apenas se existir e `size > 0`) antes de retornar `structuredClone(VAZIO)` 3) em `adaptadores/antigravity/hook.mjs` (`PostToolUse` shell, linhas 237-244), só chamar `registrarProvaComando` quando houver evidência não ambígua de sucesso: extrair `exitCode`/`exit_code` de `e.toolResult`/`e.response` (se presente, exigir numérico `=== 0`), rejeitar `running as a background task`, rejeitar `mExit && Number(mExit[1]) !== 0`, e quando não houver `exitCode === 0` explícito exigir saída textual não vazia diferente de `'[object Object]'`
-- TESTES: simulação com caminho pai contendo `kit-testes-` → `.kit/testes.lock` não casa com o filtro de `basename` e `nucleo.test.mjs` passa · `lerEstado` com JSON corrompido não vazio → cria `.kit/estado.json.corrompido` com conteúdo bruto e devolve estado limpo · `lerEstado` com arquivo ausente (`ENOENT`) ou vazio (0 bytes) → devolve estado limpo sem criar `.corrompido` · Antigravity `PostToolUse` `run_command` com `exited with code 0` ou `toolResult: { exitCode: 0 }` → grava prova em `estado.provas` · com `exited with code 1`, `toolResult: { exitCode: 1 }`, `running as a background task`, `toolResult: {}` vazio ou `toolResult: '[object Object]'` → não grava prova
+- FAZER: 1) em `testes/nucleo.test.mjs:1100`, trocar `/kit-testes-/.test(f)` por `path.basename(String(f)).startsWith('kit-testes-')` 2) em `nucleo/estado.mjs` (`lerEstado`), quando falhar `JSON.parse` na última tentativa (`i === 4`) e `e.code !== 'ENOENT'`, copiar `estado.json` para `estado.json.corrompido` (best-effort em `try/catch`, apenas se existir e `size > 0`) antes de retornar `structuredClone(VAZIO)` 3) em `adaptadores/antigravity/hook.mjs` (`PostToolUse` shell, linhas 237-244), só chamar `registrarProvaComando` quando houver evidência não ambígua de sucesso: extrair `exitCode`/`exit_code` de `e.toolResult`/`e.response` (se presente, exigir numérico `=== 0`), rejeitar `running as a background task`, rejeitar `mExit && Number(mExit[1]) !== 0`, e quando não houver `exitCode === 0` explícito exigir saída textual não vazia diferente de `'[object Object]'` 4) em `nucleo/estado.mjs`, incluir `estado.json.corrompido` em `IGNORAR` e, em `garantirPasta`, acrescentar essa linha ao `.kit/.gitignore` existente quando faltar, sem mexer no resto
+- TESTES: simulação com caminho pai contendo `kit-testes-` → `.kit/testes.lock` não casa com o filtro de `basename` e `nucleo.test.mjs` passa · `lerEstado` com JSON corrompido não vazio → cria `.kit/estado.json.corrompido` com conteúdo bruto e devolve estado limpo · `lerEstado` com arquivo ausente (`ENOENT`) ou vazio (0 bytes) → devolve estado limpo sem criar `.corrompido` · Antigravity `PostToolUse` `run_command` com `exited with code 0` ou `toolResult: { exitCode: 0 }` → grava prova em `estado.provas` · com `exited with code 1`, `toolResult: { exitCode: 1 }`, `running as a background task`, `toolResult: {}` vazio ou `toolResult: '[object Object]'` → não grava prova · `garantirPasta` em projeto novo e em projeto com `.kit/.gitignore` antigo → contém `estado.json.corrompido` uma única vez e preserva as linhas existentes
 - NUNCA: lançar exceção em `lerEstado` ou gravar prova sem saída/código válidos
 - PRONTO: `node --test testes/resiliencia-estado-hook.test.mjs` e `node --test testes/nucleo.test.mjs` verdes
 
 ### T-005: Gerar diff por hunks com número de linha em projetos sem Git (SVN)
-- [ ] Concluída
+- [x] Concluída
 - TIPO: api · DEP: T-001 · RISCO: baixo
 - OBJ: gerar diff unificado com hunks `@@` reais e números de linha em projetos sem Git e usar esses hunks em `coletarDiffSemGit`
 - LIB: nenhuma

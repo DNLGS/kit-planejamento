@@ -66,30 +66,142 @@ export function salvarBaseSemGit(cfg, task, raiz) {
   }
 }
 
-// Diff unificado compacto entre dois textos (com 3 linhas de contexto), para projetos sem Git.
-function diffLinhas(rel, antes, depois) {
+// Tetos do diff sem Git: acima de MAX_CELULAS_LCS o trecho é dividido por âncoras em vez de LCS (que é quadrático).
+const MAX_CELULAS_LCS = 4e6;
+const MAX_DIVISOES = 40;
+
+// Linhas que aparecem uma única vez em cada lado do trecho, na maior sequência em ordem crescente nos dois (LIS).
+function ancoras(a, b, [iniA, fimA, iniB, fimB]) {
+  const contar = (v, ini, fim) => {
+    const m = new Map();
+    for (let i = ini; i < fim; i++) m.set(v[i], m.has(v[i]) ? -1 : i);
+    return m;
+  };
+  const emB = contar(b, iniB, fimB);
+  const pares = [];
+  for (const [chave, i] of contar(a, iniA, fimA)) {
+    const j = emB.get(chave) ?? -1;
+    if (i >= 0 && j >= 0) pares.push({ i, j, anterior: null });
+  }
+  pares.sort((x, y) => x.i - y.i);
+  const topos = [];
+  for (const p of pares) {
+    let lo = 0;
+    let hi = topos.length;
+    while (lo < hi) {
+      const meio = (lo + hi) >> 1;
+      if (topos[meio].j < p.j) lo = meio + 1;
+      else hi = meio;
+    }
+    p.anterior = lo ? topos[lo - 1] : null;
+    topos[lo] = p;
+  }
+  const res = [];
+  for (let p = topos.at(-1); p; p = p.anterior) res.push(p);
+  return res.reverse();
+}
+
+// LCS clássico de um trecho pequeno: marca em par[i] a linha de b que corresponde à linha i de a.
+function lcsTrecho(a, b, [iniA, fimA, iniB, fimB], par) {
+  const larg = fimB - iniB + 1;
+  const tam = new Uint32Array((fimA - iniA + 1) * larg);
+  for (let i = fimA - 1; i >= iniA; i--) {
+    for (let j = fimB - 1; j >= iniB; j--) {
+      const c = (i - iniA) * larg + (j - iniB);
+      tam[c] = a[i] === b[j] ? tam[c + larg + 1] + 1 : Math.max(tam[c + larg], tam[c + 1]);
+    }
+  }
+  for (let i = iniA, j = iniB; i < fimA && j < fimB;) {
+    const c = (i - iniA) * larg + (j - iniB);
+    if (a[i] === b[j]) par[i++] = j++;
+    else if (tam[c + larg] >= tam[c + 1]) i++;
+    else j++;
+  }
+}
+
+// Para cada linha de a, o índice da linha igual em b (ou -1). Usa pilha própria: sem recursão em arquivo grande.
+function casarLinhas(a, b) {
+  const par = new Int32Array(a.length).fill(-1);
+  const pilha = [[0, a.length, 0, b.length, 0]];
+  while (pilha.length) {
+    let [iniA, fimA, iniB, fimB, nivel] = pilha.pop();
+    while (iniA < fimA && iniB < fimB && a[iniA] === b[iniB]) par[iniA++] = iniB++;
+    while (iniA < fimA && iniB < fimB && a[fimA - 1] === b[fimB - 1]) par[--fimA] = --fimB;
+    if (iniA === fimA || iniB === fimB) continue;
+    const trecho = [iniA, fimA, iniB, fimB];
+    if ((fimA - iniA + 1) * (fimB - iniB + 1) <= MAX_CELULAS_LCS) { lcsTrecho(a, b, trecho, par); continue; }
+    const fixas = nivel < MAX_DIVISOES ? ancoras(a, b, trecho) : [];
+    if (!fixas.length) {
+      // Trecho enorme sem linha única: compara posição a posição (linear, diff maior que o mínimo, mas correto).
+      for (; iniA < fimA && iniB < fimB; iniA++, iniB++) if (a[iniA] === b[iniB]) par[iniA] = iniB;
+      continue;
+    }
+    for (const { i, j } of fixas) {
+      par[i] = j;
+      pilha.push([iniA, i, iniB, j, nivel + 1]);
+      iniA = i + 1;
+      iniB = j + 1;
+    }
+    pilha.push([iniA, fimA, iniB, fimB, nivel + 1]);
+  }
+  return par;
+}
+
+// Diff unificado entre dois textos, com hunks e números de linha reais (formato do git), para projetos sem Git.
+export function diffLinhas(rel, antes, depois, { contexto = 3 } = {}) {
   if (antes === depois) return '';
-  const a = antes.replace(/\r\n/g, '\n').split('\n');
-  const b = depois.replace(/\r\n/g, '\n').split('\n');
-  // Arquivos muito longos: recorta pelo prefixo/sufixo em comum para manter O(n) rápido.
-  let ini = 0;
-  while (ini < a.length && ini < b.length && a[ini] === b[ini]) ini++;
-  let fimA = a.length - 1;
-  let fimB = b.length - 1;
-  while (fimA >= ini && fimB >= ini && a[fimA] === b[fimB]) { fimA--; fimB--; }
-  const subA = a.slice(ini, fimA + 1);
-  const subB = b.slice(ini, fimB + 1);
-  const ctxAntes = a.slice(Math.max(0, ini - 3), ini);
-  const ctxDepois = a.slice(fimA + 1, Math.min(a.length, fimA + 4));
-  const corpo = [
-    ...ctxAntes.map((l) => ` ${l}`),
-    ...subA.map((l) => `-${l}`),
-    ...subB.map((l) => `+${l}`),
-    ...ctxDepois.map((l) => ` ${l}`),
-  ];
-  const linA = Math.max(1, ini - ctxAntes.length + 1);
-  const linB = Math.max(1, ini - ctxAntes.length + 1);
-  return `--- a/${rel}\n+++ b/${rel}\n@@ -${linA},${ctxAntes.length + subA.length + ctxDepois.length} +${linB},${ctxAntes.length + subB.length + ctxDepois.length} @@\n${corpo.join('\n')}\n`;
+  // A última linha sem quebra final leva "\n" na chave para não casar com a mesma linha terminada em quebra.
+  const quebrar = (texto) => {
+    const linhas = texto.replace(/\r\n/g, '\n').split('\n');
+    if (linhas.at(-1) === '') linhas.pop();
+    else linhas[linhas.length - 1] += '\n';
+    return linhas;
+  };
+  const a = quebrar(antes);
+  const b = quebrar(depois);
+  const ids = new Map();
+  const numerar = (l) => { if (!ids.has(l)) ids.set(l, ids.size); return ids.get(l); };
+  const par = casarLinhas(a.map(numerar), b.map(numerar));
+
+  // Edições [iniA, fimA, iniB, fimB) agrupadas em hunks quando há até 2 * contexto linhas iguais entre elas.
+  const grupos = [];
+  for (let i = 0, j = 0; i < a.length || j < b.length;) {
+    if (i < a.length && par[i] === j) { i++; j++; continue; }
+    const iniA = i;
+    const iniB = j;
+    while (i < a.length && par[i] < 0) i++;
+    j = i < a.length ? par[i] : b.length;
+    const ultimo = grupos.at(-1);
+    if (ultimo && iniA - ultimo.at(-1)[1] <= 2 * contexto) ultimo.push([iniA, i, iniB, j]);
+    else grupos.push([[iniA, i, iniB, j]]);
+  }
+  if (!grupos.length) return '';
+
+  const saida = [`--- a/${rel}`, `+++ b/${rel}`];
+  const emitir = (sinal, linhas, ini, fim) => {
+    for (let k = ini; k < fim; k++) {
+      if (linhas[k].endsWith('\n')) saida.push(`${sinal}${linhas[k].slice(0, -1)}`, '\\ No newline at end of file');
+      else saida.push(`${sinal}${linhas[k]}`);
+    }
+  };
+  // Lado sem linhas aponta para a linha anterior, como o git faz.
+  const faixa = (ini, fim) => `${fim > ini ? ini + 1 : ini},${fim - ini}`;
+  for (const edicoes of grupos) {
+    const [priA, , priB] = edicoes[0];
+    const [, ultA, , ultB] = edicoes.at(-1);
+    const antesCtx = Math.min(contexto, priA);
+    const depoisCtx = Math.min(contexto, a.length - ultA);
+    saida.push(`@@ -${faixa(priA - antesCtx, ultA + depoisCtx)} +${faixa(priB - antesCtx, ultB + depoisCtx)} @@`);
+    let pos = priA - antesCtx;
+    for (const [iniA, fimA, iniB, fimB] of edicoes) {
+      emitir(' ', a, pos, iniA);
+      emitir('-', a, iniA, fimA);
+      emitir('+', b, iniB, fimB);
+      pos = fimA;
+    }
+    emitir(' ', a, pos, ultA + depoisCtx);
+  }
+  return `${saida.join('\n')}\n`;
 }
 
 function diffSemGit(cfg, raiz, task, arquivos) {

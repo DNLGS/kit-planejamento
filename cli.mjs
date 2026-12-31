@@ -321,7 +321,7 @@ const COMANDOS = {
   rodadas() {
     const c = projeto();
     const t = id(args[0]);
-    if (op('zerar')) atualizar(c.principal, (e) => { delete e.rodadas[t]; delete e.reprocessos[t]; if (e.iniciados) for (const k of Object.keys(e.iniciados)) if (k.startsWith(`${t}:`)) delete e.iniciados[k]; });
+    if (op('zerar')) atualizar(c.principal, (e) => { delete e.rodadas[t]; delete e.reprocessos[t]; if (e.delegacoes) delete e.delegacoes[t]; if (e.iniciados) for (const k of Object.keys(e.iniciados)) if (k.startsWith(`${t}:`)) delete e.iniciados[k]; });
     dizer(op('zerar') ? `${t}: rodadas zeradas` : 'use --zerar');
   },
 
