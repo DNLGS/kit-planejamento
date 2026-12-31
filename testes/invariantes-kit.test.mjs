@@ -175,7 +175,8 @@ test('Windows: todo processo filho de nucleo/ e adaptadores/ usa windowsHide: tr
   assert.deepEqual(chamadasSemWindowsHide("executar('x', [], {});\nspawnFn('x', [], {});").ruins, [1, 2]);
   assert.deepEqual(chamadasSemWindowsHide("executar('x', [], { windowsHide: true });\nspawnFn('x', [], { windowsHide: true });"), { total: 2, ruins: [] });
   // Invólucro local: a declaração não é chamada, e só dispensa a opção em quem o chama se ele mesmo a põe.
-  const involucro = (opcoes) => `const executar = ([cmd], args) => spawnSync(cmd, args, {\n  ${opcoes},\n});\nexecutar(['x'], []);`;
+  // Nome do processo montado: a varredura de adaptadores.test.mjs também lê os testes e tomaria este texto por chamada real.
+  const involucro = (opcoes) => `const executar = ([cmd], args) => ${'spawn'}Sync(cmd, args, {\n  ${opcoes},\n});\nexecutar(['x'], []);`;
   assert.deepEqual(chamadasSemWindowsHide(involucro('windowsHide: true')), { total: 2, ruins: [] });
   assert.deepEqual(chamadasSemWindowsHide(involucro("encoding: 'utf8'")).ruins, [1, 4]);
   // Comentário que acaba junto com o texto não prende o verificador.
