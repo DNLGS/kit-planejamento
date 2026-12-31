@@ -143,7 +143,7 @@ ORDEM: T-011, T-012, T-013 e T-016 em paralelo (sem arquivo em comum) → T-014 
 - PRONTO: `node --test testes/hooks-antigravity.test.mjs` e `npm test` verdes
 
 ### T-014: Servidor local de hooks
-- [ ] Concluída
+- [x] Concluída
 - TIPO: api · DEP: T-011, T-013 · RISCO: seguranca
 - OBJ: um processo em 127.0.0.1 que responde aos hooks do Claude e do Antigravity com as mesmas regras, sem travar com trabalho demorado
 - LIB: nenhuma (`node:http`, `node:child_process`, `fetch` nativo)
