@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { mockOllama, projeto, TASK } from './apoio.mjs';
+import { faltaVerde } from '../nucleo/andamento.mjs';
 import { compilar } from '../nucleo/build.mjs';
 import { conferir, encerrar, preparar, registrarEdicao, vincular } from '../nucleo/despacho.mjs';
 import { atualizar, lerEstado } from '../nucleo/estado.mjs';
@@ -99,6 +100,37 @@ test('vigia: a suíte de uma worktree não apaga a prova da outra', (t) => {
   assert.equal(lerEstado(p.raiz).testes.status, 'FALHOU');
   assert.equal(v.fim('VEREDITO: APROVADO').cobrar, null);
   assert.equal(p.veredito('verificador'), 'APROVADO');
+});
+
+test('concluir e publicar olham a suíte desta pasta, não a última do projeto', (t) => {
+  const p = usar(t);
+  // O build tem regra própria (faltaBuild) e não rodou aqui.
+  const daSuite = (cfg) => faltaVerde(cfg).filter((f) => !f.startsWith('build'));
+  rodarSuite(p.cfg);
+  const outra = { ...p.cfg, raiz: path.join(p.raiz, '.worktrees/T-099'), principal: p.raiz };
+  fs.mkdirSync(outra.raiz, { recursive: true });
+  assert.match(daSuite(outra).join(), /rode aqui/);
+
+  fs.writeFileSync(path.join(outra.raiz, 'ok.js'), '');
+  rodarSuite(outra);
+  assert.deepEqual(daSuite(p.cfg), []);
+  fs.writeFileSync(path.join(outra.raiz, 'ok.js'), 'process.exit(1)');
+  rodarSuite(outra);
+  assert.deepEqual(daSuite(p.cfg), []);
+  assert.match(daSuite(outra).join(), /não está verde \(FALHOU\)/);
+
+  // A vermelha daqui não some porque outra pasta passou depois.
+  fs.writeFileSync(path.join(p.raiz, 'ok.js'), 'process.exit(1)');
+  rodarSuite(p.cfg);
+  fs.writeFileSync(path.join(outra.raiz, 'ok.js'), '');
+  rodarSuite(outra);
+  assert.match(daSuite(p.cfg).join(), /não está verde \(FALHOU\)/);
+
+  fs.writeFileSync(path.join(p.raiz, 'ok.js'), '');
+  rodarSuite(p.cfg);
+  registrarEdicao(p.cfg, path.join(p.raiz, 'ok.js'), 's1');
+  rodarSuite(outra);
+  assert.match(daSuite(p.cfg).join(), /houve edição/);
 });
 
 test('vigia: construtor só aprova com build verde; sem comando de teste ou build não há o que provar', (t) => {
