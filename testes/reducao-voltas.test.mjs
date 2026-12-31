@@ -245,6 +245,32 @@ test('T-005: prova fresca de teste/build do programador é reaproveitada em veri
   assert.deepEqual(chamadas, ['B', 'T']);
 });
 
+test('prova da suíte gravada com testReport diferente de test é reaproveitada, e só enquanto nada mudou', (t) => {
+  const log = path.join(os.tmpdir(), `kit-prova-${Date.now()}-${Math.random().toString(36).slice(2)}.log`);
+  t.after(() => fs.rmSync(log, { force: true }));
+  const p = usar(t, {
+    config: { comandos: { test: 'node prova-t.mjs', testReport: 'node prova-t.mjs {dir}' } },
+    arquivos: {
+      'docs/planos/cfop.md': `# Plano\n\n${TASK_BAIXO.replace('`npm test` verde', 'suíte verde')}`,
+      'src/cfop.mjs': 'export const a = 1;\n',
+      'prova-t.mjs': `import fs from 'node:fs'; fs.appendFileSync(${JSON.stringify(log)}, 'T\\n');\n`,
+    },
+  });
+  const rodadas = () => fs.readFileSync(log, 'utf8').trim().split(/\r?\n/).length;
+
+  assert.equal(executarVerificacaoDireta(p.cfg, { taskId: 'T-012' }).reaproveitouSuite, false);
+  assert.equal(executarVerificacaoDireta(p.cfg, { taskId: 'T-012' }).reaproveitouSuite, true);
+  assert.equal(rodadas(), 1, 'a segunda verificação não deveria rodar a suíte de novo');
+
+  // Comando de teste trocado na config: a prova antiga não vale.
+  const outra = { ...p.cfg, comandos: { ...p.cfg.comandos, test: 'node outra.mjs', testReport: 'node outra.mjs {dir}' } };
+  assert.equal(provaFresca(outra, p.raiz, 'suite'), null);
+
+  registrarEdicao(p.cfg, path.join(p.raiz, 'src/cfop.mjs'), 's1');
+  assert.equal(executarVerificacaoDireta(p.cfg, { taskId: 'T-012' }).reaproveitouSuite, false);
+  assert.equal(rodadas(), 2);
+});
+
 test('T-006: kit fechar executa todo o pós-lote em 1 passo (checar-diff, build, verificar, concluir, arquivar, commit explícito)', (t) => {
   const p = usar(t, {
     git: true,

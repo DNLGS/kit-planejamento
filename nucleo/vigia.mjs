@@ -40,10 +40,10 @@ export function provaFresca(cfg, raiz, tipo) {
     || (tipo === 'build' && e.build && mesmo(e.build.raiz, raiz) ? e.build : null)
     || (tipo === 'suite' && e.testes && mesmo(e.testes.raiz, raiz) ? e.testes : null);
   if (!p || !VERDE.includes(p.status)) return null;
-  const cmdAtual = tipo === 'build'
-    ? (comandoBuild({ ...cfg, raiz })?.comando || '')
-    : (cfg.comandos?.test || '');
-  if (p.comando && cmdAtual && normalizarCmd(p.comando) !== normalizarCmd(cmdAtual)) return null;
+  // rodarSuite grava a prova com testReport; o hook, com test. As duas são a mesma suíte.
+  const atuais = (tipo === 'build' ? [comandoBuild({ ...cfg, raiz })?.comando] : [cfg.comandos?.test, cfg.comandos?.testReport])
+    .filter(Boolean).map(normalizarCmd);
+  if (p.comando && atuais.length && !atuais.includes(normalizarCmd(p.comando))) return null;
   const mudou = tipo === 'build'
     ? editouDesde(raiz, Object.values(e.semBuild || {}), p.inicio)
     : Object.entries(e.sujo || {}).some(([f, q]) => q >= p.inicio && noCheckout(raiz, f));
