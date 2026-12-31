@@ -19,6 +19,8 @@ export const PADRAO = {
   comandosExtras: [],
   // Caminhos ou curingas somente leitura extras para subagentes de task (ex.: ["dist/emissor/*.xml"]).
   leituraLivre: [],
+  // Caminhos ou curingas pré-existentes ignorados no checar-diff (útil em cópias SVN com várias frentes abertas).
+  ignorarNoDiff: [],
   coberturaMinima: 60,
   ias: { opencode: {}, claude: {}, antigravity: {} },
   // Agentes locais via Ollama (útil para economizar cota de nuvem em tarefas básicas e programação rotineira).
@@ -65,11 +67,12 @@ export const PADRAO = {
   // minutosPorSessao: cada sessão do rodar e da autocorreção é encerrada ao passar disso (0 = sem limite).
   // alertaContexto: avisa o orquestrador para usar /compact entre tasks quando a sessão passa desse total de tokens (0 = desligado).
   // pacoteNuvem: teto maior na nuvem para pré-injetar código real de LER/ARQ e cortar round-trips de leitura.
-  limites: { linhasPorLeitura: 500, linhasPorTask: 1500, linhasLeitor: 6000, pacote: 8000, pacoteNuvem: 32000, maxLinhasPreInjecao: 200, maxAcoesRevisor: 6, kbLeituraOrquestrador: 60, rodadas: 3, paralelo: 4, fila: 10, minutosPorSessao: 180, minutosTotaisRodar: 0, custoMaximoRodar: 0, alertaContexto: 150000, intervaloAlertaContexto: 50000 },
+  limites: { linhasPorLeitura: 800, linhasPorTask: 3000, linhasLeitor: 6000, pacote: 8000, pacoteNuvem: 32000, maxLinhasPreInjecao: 200, maxAcoesRevisor: 0, kbLeituraOrquestrador: 60, rodadas: 3, maxDelegacoesPorTask: 6, maxTestadorPorTask: 2, maxRevisorPorTask: 3, paralelo: 4, fila: 10, minutosPorSessao: 180, minutosTotaisRodar: 0, custoMaximoRodar: 0, alertaContexto: 150000, intervaloAlertaContexto: 50000 },
   // Pipeline adaptativo por risco: 'padrao' (TDD integrado + checar-diff em RISCO baixo) | 'rapido' | 'rigoroso' (fluxo completo em todas as tasks).
   execucao: {
     perfil: 'padrao',
     tddIntegradoBaixoRisco: true,
+    tddIntegradoAltoRisco: false,
     revisaoBaixoRisco: 'lote',
     maxLinhasSemRevisao: 120,
     planejadorDireto: true,

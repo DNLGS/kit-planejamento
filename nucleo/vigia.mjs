@@ -2,11 +2,12 @@
 // Instrução em texto não bastou: agente aprovou sem rodar a suíte, disse FEITO sem gravar e repetiu a mesma chamada até o limite.
 // Aqui só entra o que dá para medir. Quem fala com o agente é o hook de cada IA.
 import { createHash } from 'node:crypto';
+import { filaEmUso, lerDoEscriba } from './aprendizados.mjs';
 import { comandoBuild, editouDesde, travaDoBuild } from './build.mjs';
 import { barras, mesmo, noCheckout } from './caminhos.mjs';
 import { perfilDe, semCorteDeSaida } from './escopo.mjs';
 import { atualizar, lerEstado, travaAtiva } from './estado.mjs';
-import { travaDosTestes } from './testes.mjs';
+import { TRAVA_VELHA, travaDosTestes } from './testes.mjs';
 
 const DIA = 24 * 3600e3;
 const VERDE = ['PASSOU', 'INCOMPLETO'];
@@ -39,10 +40,10 @@ export function provaFresca(cfg, raiz, tipo) {
     || (tipo === 'build' && e.build && mesmo(e.build.raiz, raiz) ? e.build : null)
     || (tipo === 'suite' && e.testes && mesmo(e.testes.raiz, raiz) ? e.testes : null);
   if (!p || !VERDE.includes(p.status)) return null;
-  const cmdAtual = tipo === 'build'
-    ? (comandoBuild({ ...cfg, raiz })?.comando || '')
-    : (cfg.comandos?.test || '');
-  if (p.comando && cmdAtual && normalizarCmd(p.comando) !== normalizarCmd(cmdAtual)) return null;
+  // rodarSuite grava a prova com testReport; o hook, com test. As duas são a mesma suíte.
+  const atuais = (tipo === 'build' ? [comandoBuild({ ...cfg, raiz })?.comando] : [cfg.comandos?.test, cfg.comandos?.testReport])
+    .filter(Boolean).map(normalizarCmd);
+  if (p.comando && atuais.length && !atuais.includes(normalizarCmd(p.comando))) return null;
   const mudou = tipo === 'build'
     ? editouDesde(raiz, Object.values(e.semBuild || {}), p.inicio)
     : Object.entries(e.sujo || {}).some(([f, q]) => q >= p.inicio && noCheckout(raiz, f));
@@ -113,8 +114,12 @@ export function acompanhar(cfg, e, a, { ia, acao, comando, caminho, faixa, motiv
     return null;
   }
   if (!local && perfilDe(a.agente).base === 'revisor' && ['ler', 'buscar', 'listar', 'shell'].includes(acao)) {
-    const tetoRev = Number(cfg.limites?.maxAcoesRevisor ?? 6);
-    if (tetoRev > 0) {
+    const baseRev = Number(cfg.limites?.maxAcoesRevisor ?? 0);
+    if (baseRev > 0) {
+      // Quando configurado positivamente, escala o teto em revisão de lote ou diff cortado.
+      const extraLote = baseRev === 6 && Array.isArray(a.tasks) && a.tasks.length > 1 ? (a.tasks.length - 1) * 3 : 0;
+      const extraDiff = baseRev === 6 && a.diffCortado ? 4 : 0;
+      const tetoRev = baseRev + extraLote + extraDiff;
       a.acoesRev = (a.acoesRev || 0) + 1;
       if (a.acoesRev > tetoRev) {
         return {
@@ -129,7 +134,7 @@ export function acompanhar(cfg, e, a, { ia, acao, comando, caminho, faixa, motiv
     const tipo = doKit(cmd, 'testar') ? 'suite' : doKit(cmd, 'compilar') ? 'build' : null;
     if (tipo) {
       const trava = tipo === 'build' ? travaDoBuild(pastaDe(cfg, a)) : travaDosTestes(cfg.principal);
-      if (travaAtiva(trava, 12 * 60e3)) {
+      if (travaAtiva(trava, tipo === 'suite' ? TRAVA_VELHA : 12 * 60e3)) {
         const oque = tipo === 'suite' ? 'a suíte' : 'o build';
         return {
           texto: `${oque} já está rodando agora em segundo plano. Não rode de novo nem faça polling: encerre o turno sem chamar ferramentas e aguarde a notificação de término.`,
@@ -182,6 +187,26 @@ export function conferirRelato(cfg, e, a, { texto, veredito, semVeredito }) {
   }
   if (semVeredito) {
     return { tipo: 'veredito', texto: 'faltou o veredito. Repita o retorno terminando com "VEREDITO: APROVADO" ou "VEREDITO: REPROVADO"', caixa: 'terminou sem VEREDITO e foi cobrado' };
+  }
+  if (base === 'escriba' && filaEmUso(cfg.principal)) {
+    const novos = lerDoEscriba(texto);
+    const mPend = String(texto || '').match(/^\W*PENDENTES\W+(\d+)\b/im);
+    const declarouPendentes = mPend ? Number(mPend[1]) : 0;
+    const temVereditoOk = /(?:^\W*VEREDITO\W+|\bVEREDITO\**:\W*)(APROVADO|OK)\b/im.test(texto);
+    if (declarouPendentes > 0 && !novos.length) {
+      return {
+        tipo: 'escriba',
+        texto: `você informou PENDENTES: ${declarouPendentes}, mas nenhuma seção "## <título>" válida (com CAUSA: e SOLUCAO:) foi reconhecida. Repita o retorno completo com cada aprendizado em "## <título>" + TIPO/SINTOMA/CAUSA/SOLUCAO/ONDE/ORIGEM/GERAL e termine com "VEREDITO: OK"`,
+        caixa: 'escriba declarou PENDENTES sem seções válidas',
+      };
+    }
+    if (!novos.length && !(temVereditoOk && /^\W*PENDENTES\W+0\b/im.test(texto))) {
+      return {
+        tipo: 'escriba',
+        texto: 'retorno do escriba incompleto: devolva PENDENTES: <N>, DESCARTADOS: <resumo>, VEREDITO: OK e as seções "## <título>" com CAUSA: e SOLUCAO: (ou PENDENTES: 0 e VEREDITO: OK se descartou tudo).',
+        caixa: 'escriba encerrou sem gravar nem zerar fila',
+      };
+    }
   }
   if (!['teste', 'codigo'].includes(escreve)) return null;
   if (!a.gravou && tem(texto, 'FEITO') && !tem(texto, 'FALTA|ESCALAR') && !/^\W*ARQ\b\W*nenhum/im.test(texto)) {

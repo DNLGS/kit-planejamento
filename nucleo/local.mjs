@@ -1011,7 +1011,7 @@ const chamadaCortada = (e) => e?.status === 500 && /invalid tool call arguments/
 function podeTrocarParaFallback(erro) {
   if (!erro || chamadaCortada(erro)) return false;
   if (erro.name === 'TimeoutError' || erro.name === 'AbortError') return true;
-  if (erro.status === 404 || erro.status === 500 || erro.status === 503) return true;
+  if ([402, 404, 408, 429, 500, 502, 503].includes(erro.status)) return true;
   return /not found|out of memory|cuda|vulkan|vram|timeout|aborted/i.test(String(erro.message || ''));
 }
 
@@ -1068,7 +1068,7 @@ async function enviar(ex, messages, { comTools = false, opcoes, formato } = {}) 
     // O teto da resposta depende do modelo que vai responder, e ele muda quando entra o fallback.
     const mescladas = { ...extraTentativa, ...opcoesConfig, ...(typeof opcoes === 'function' ? opcoes(dest) : opcoes) };
     return ehProvedorOpenAI(dest)
-      ? chamarOpenAI({ url: dest.url, modelo: dest.modelo, messages, tools, contexto: dest.contexto, timeoutMs: dest.timeoutMs, fetchFn: ex.fetchFn, opcoes: mescladas, formato, localCfg: dest, onStream: stream?.onStream })
+      ? chamarOpenAI({ url: dest.url, modelo: dest.modelo, messages, tools, contexto: dest.contexto, timeoutMs: dest.timeoutMs, fetchFn: ex.fetchFn, opcoes: mescladas, formato, localCfg: dest, onStream: stream?.onStream, pensar: Boolean(ex.pensar && dest.pensarProprio) })
       : chamarOllama({ url: dest.url, modelo: dest.modelo, messages, tools, contexto: dest.contexto, pensar: ex.pensar, timeoutMs: dest.timeoutMs, fetchFn: ex.fetchFn, opcoes: mescladas, formato, manter: dest.manterCarregado, onStream: stream?.onStream });
   };
   let res;
@@ -1243,7 +1243,7 @@ const lerArgumentos = (a) => { if (typeof a !== 'string') return a && typeof a =
 // Executa as ferramentas pedidas. Devolve o motivo para parar ou null.
 async function usarFerramentas(ex, messages, msg, nativas, chamadas) {
   const { ctx, recusas } = ex;
-  messages.push({ role: 'assistant', content: msg.content || '', ...(nativas.length ? { tool_calls: nativas } : {}) });
+  messages.push({ role: 'assistant', content: msg.content || '', ...(nativas.length ? { tool_calls: nativas } : {}), ...(msg.reasoning_details ? { reasoning_details: msg.reasoning_details } : {}) });
   // Conta por passo: chamadas iguais no mesmo passo saíram antes de o modelo ver a recusa.
   const recusadas = new Map();
   for (const tc of chamadas) {

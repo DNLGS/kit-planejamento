@@ -63,7 +63,7 @@ test('escopo [4d81c5]: Select-String aceita -CaseSensitive:$false/$true em busca
   }));
 });
 
-test('escopo [630edc/21e238]: revisor pode ler faixas adicionais de arquivo já em LER, mantendo teto e bloqueio de arquivo fora do escopo', (t) => {
+test('escopo [630edc/21e238]: subagentes de código leem faixas adicionais e outros arquivos do projeto, mantendo limite por leitura, teto e bloqueio de escrita fora de ARQ', (t) => {
   const p = projeto({
     config: { limites: { linhasPorLeitura: 200 } },
     arquivos: {
@@ -75,22 +75,23 @@ test('escopo [630edc/21e238]: revisor pode ler faixas adicionais de arquivo já 
   t.after(p.fim);
   const task = acharTask(p.cfg, 'T-012');
 
-  // Revisor lê faixa fora de 1-60 no mesmo arquivo de LER -> permitido (desde que <= linhasPorLeitura)
+  // Revisor e programador leem faixas adicionais e outros arquivos do projeto dentro de linhasPorLeitura
   assert.equal(decidir({ cfg: p.cfg, ia: 'antigravity', agente: 'revisor', task, acao: 'ler', caminho: 'src/grande.mjs', faixa: { ini: 150, qtd: 100 } }), null);
-  // Revisor tentando ler inteiro (> linhasPorLeitura) continua barrado
+  assert.equal(decidir({ cfg: p.cfg, ia: 'antigravity', agente: 'revisor', task, acao: 'ler', caminho: 'src/outro.mjs' }), null);
+  assert.equal(decidir({ cfg: p.cfg, ia: 'antigravity', agente: 'programador', task, acao: 'ler', caminho: 'src/grande.mjs', faixa: { ini: 150, qtd: 50 } }), null);
+  assert.equal(decidir({ cfg: p.cfg, ia: 'antigravity', agente: 'programador', task, acao: 'ler', caminho: 'src/outro.mjs' }), null);
+  // Ler arquivo grande inteiro (> linhasPorLeitura) continua barrado
   assert.match(decidir({ cfg: p.cfg, ia: 'antigravity', agente: 'revisor', task, acao: 'ler', caminho: 'src/grande.mjs' }), /Leia por faixa/);
-  // Revisor tentando ler arquivo fora de ARQ/LER continua barrado
-  assert.match(decidir({ cfg: p.cfg, ia: 'antigravity', agente: 'revisor', task, acao: 'ler', caminho: 'src/outro.mjs' }), /fora do escopo/);
-  // Programador continua restrito à faixa declarada em LER
-  assert.match(decidir({ cfg: p.cfg, ia: 'antigravity', agente: 'programador', task, acao: 'ler', caminho: 'src/grande.mjs', faixa: { ini: 150, qtd: 50 } }), /leia só 1-60/);
+  // Escrita fora de ARQ continua estritamente barrada
+  assert.match(decidir({ cfg: p.cfg, ia: 'antigravity', agente: 'programador', task, acao: 'editar', caminho: 'src/outro.mjs' }), /fora de ARQ/);
 });
 
-test('pacote [6306a0]: informa busca escopada por shell para o programador', (t) => {
+test('pacote [6306a0]: informa busca livre por shell e escrita restrita a ARQ para o programador', (t) => {
   const p = projeto({ arquivos: { 'docs/planos/cfop.md': TASK_BASE } });
   t.after(p.fim);
   const task = acharTask(p.cfg, 'T-012');
   const pkt = montar({ cfg: p.cfg, ia: 'antigravity', agente: 'programador', task, cli: 'kit' });
-  assert.match(pkt, /Select-String\/rg\/grep em arquivo individual de ARQ\/LER/);
+  assert.match(pkt, /Select-String\/rg\/grep\/git diff; escrita continua restrita a ARQ/);
 });
 
 test('seguranca: bloqueia git --no-verify, git commit -n e git -c core.hooksPath', () => {
@@ -193,7 +194,8 @@ test('eventos + adaptadores: monitor de pressão de contexto sugere /compact por
   const trAgy = path.join(p.raiz, 'agy.jsonl');
   fs.writeFileSync(trAgy, `${JSON.stringify({ source: 'MODEL', input_tokens: 40000, cache_read_tokens: 75000 })}\n`);
   const resAgy = tratarAgy({ hookEventName: 'PostToolUse', cwd: p.raiz, conversationId: 'orq-agy', transcriptPath: trAgy, toolCall: { name: 'read_file', args: { Path: 'src/a.mjs' } } });
-  assert.match(resAgy?.injectSteps?.[0]?.systemMessage?.systemMessage || '', /\/compact/);
+  assert.equal(resAgy?.injectSteps, undefined);
+  assert.match(resAgy?.overwriteResult || '', /\/compact/);
 
   const trCl = path.join(p.raiz, 'cl.jsonl');
   fs.writeFileSync(trCl, `${JSON.stringify({ type: 'assistant', message: { usage: { input_tokens: 20000, cache_read_input_tokens: 90000 } } })}\n`);

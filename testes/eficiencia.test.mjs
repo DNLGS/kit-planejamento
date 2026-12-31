@@ -178,11 +178,12 @@ test('delphi: depoisDeEditar normaliza CRLF e Windows-1252 automaticamente, pres
   assert.match(pacProg, /DELPHI \(CRLF\/Windows-1252\): o kit normaliza automaticamente/);
   assert.match(pacProg, /NÃO tente read_file\/Read antes/);
 
-  // 5) "kit formato <arquivo>" funciona no escopo; segredo continua bloqueado e programador fora do escopo é bloqueado.
+  // 5) "kit formato <arquivo...>" aceita múltiplos arquivos; segredo e --corrigir em perfil somente-leitura ou fora de ARQ continuam bloqueados.
   const task = acharTask(p.cfg, 'T-012');
-  assert.equal(decidir({ cfg: p.cfg, agente: 'revisor', task, acao: 'shell', comando: 'kit formato src/cte.mjs', cli: 'kit', dir: p.raiz }), null);
+  assert.equal(decidir({ cfg: p.cfg, agente: 'revisor', task, acao: 'shell', comando: 'kit formato src/cte.mjs src/outro.mjs', cli: 'kit', dir: p.raiz }), null);
   assert.match(decidir({ cfg: p.cfg, agente: 'revisor', task, acao: 'shell', comando: 'kit formato .env', cli: 'kit', dir: p.raiz }), /segredo/);
-  assert.match(decidir({ cfg: p.cfg, agente: 'programador', task, acao: 'shell', comando: 'kit formato src/outro.mjs', cli: 'kit', dir: p.raiz }), /fora do escopo/);
+  assert.match(decidir({ cfg: p.cfg, agente: 'revisor', task, acao: 'shell', comando: 'kit formato src/cte.mjs --corrigir', cli: 'kit', dir: p.raiz }), /não altera/);
+  assert.match(decidir({ cfg: p.cfg, agente: 'programador', task, acao: 'shell', comando: 'kit formato src/outro.mjs --corrigir', cli: 'kit', dir: p.raiz }), /fora de ARQ/);
 
   // 6) CLI "formato" e "preparar" funcionam via linha de comando.
   const rFmt = spawnSync(process.execPath, [CLI, 'formato', 'src/uNovo.pas'], { cwd: p.raiz, encoding: 'utf8', windowsHide: true });

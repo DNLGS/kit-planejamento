@@ -9,7 +9,7 @@ import { comandosDe, perfilDe } from './escopo.mjs';
 import { atualizar } from './estado.mjs';
 import { mascarar } from './seguranca.mjs';
 import { acharTask, comandosDoPronto, ehFormatadorEmMassa, soConfereFormato } from './tarefas.mjs';
-import { rodarSuite } from './testes.mjs';
+import { MINUTOS_CLI, rodarSuite } from './testes.mjs';
 import { provaFresca } from './vigia.mjs';
 
 const PRAZO_VERIFICAR = 9 * 60e3;
@@ -147,7 +147,7 @@ export function executarVerificacaoDireta(cfg, {
     linhas.push(`SUITE: ${frescaSuite.status} · reaproveitado de ${hora}`);
     registrarAtividade(cfg, { tipo: 'teste', task: idEfetivo, detalhe: `PASSOU (reaproveitado de ${hora})`, extra: { status: frescaSuite.status, reaproveitado: true } });
   } else {
-    s = rodarSuite({ ...cfg, raiz }, { sessao });
+    s = rodarSuite({ ...cfg, raiz }, { sessao, minutos: MINUTOS_CLI });
     log(`[kit] verificar: suíte (${s.status})`);
     const resumo = s.texto.match(/^Total .+$/m)?.[0] || 'sem totais';
     linhas.push(`SUITE: ${s.status}${s.status === 'SEM COMANDO' ? '' : ` · ${resumo}`}`);

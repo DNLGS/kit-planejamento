@@ -116,13 +116,19 @@ function diffSemGit(cfg, raiz, task, arquivos) {
   return blocos.join('\n').trim();
 }
 
+const pathspecGit = (f) => {
+  const p = barras(f).replace(/^\.\//, '');
+  if (!p || p.startsWith(':(')) return p;
+  return process.platform === 'win32' ? `:(icase)${p}` : p;
+};
+
 function diff(raiz, arquivos, { cfg, task } = {}) {
   if (!temGit(raiz)) return diffSemGit(cfg, raiz, task, arquivos);
   // O diff pode misturar arquivos UTF-8 e Windows-1252: decodifica linha a linha.
   const linha = (l) => { const b = Buffer.from(l, 'latin1'); return isUtf8(b) ? b.toString() : new TextDecoder('windows-1252').decode(b); };
   const git = (...a) => execFileSync('git', ['-C', raiz, ...a], { encoding: 'latin1', maxBuffer: 20e6, stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true }).split('\n').map(linha).join('\n');
   try {
-    const alvo = arquivos.length ? ['--', ...arquivos] : [];
+    const alvo = arquivos.length ? ['--', ...arquivos.map(pathspecGit)] : [];
     const novos = git('ls-files', '--others', '--exclude-standard', ...alvo).split('\n').filter(Boolean);
     const texto = `${git('diff', 'HEAD', ...alvo)}${novos.map((f) => `\n--- novo: ${f}\n${lerTexto(path.join(raiz, f)).slice(0, 8000)}`).join('')}`;
     if (texto.trim()) return texto;
@@ -166,15 +172,23 @@ function trechosAnsi(raiz, itens, { maxLinhas = 500, maxChars = 10000 } = {}) {
     if (item.faixa) lista.push(item.faixa);
     porArquivo.set(item.caminho, lista);
   }
+  const ordenados = [...porArquivo].sort(([cA, fA], [cB, fB]) => {
+    const temFaixaA = fA.length > 0 ? 0 : 1;
+    const temFaixaB = fB.length > 0 ? 0 : 1;
+    if (temFaixaA !== temFaixaB) return temFaixaA - temFaixaB;
+    if (!fA.length && !fB.length) return (contarLinhas(path.resolve(raiz, cA)) || 0) - (contarLinhas(path.resolve(raiz, cB)) || 0);
+    return 0;
+  });
   const blocos = [];
   let total = 0;
-  for (const [caminho, faixasBrutas] of porArquivo) {
+  for (const [caminho, faixasBrutas] of ordenados) {
     const abs = path.resolve(raiz, caminho);
     const totalLinhas = contarLinhas(abs);
     const faixas = faixasBrutas.length ? juntarFaixas(faixasBrutas) : [[1, Math.min(totalLinhas, maxLinhas)]];
     const cortadoPorTamanho = !faixasBrutas.length && totalLinhas > maxLinhas;
     for (const [ini, fimOriginal] of faixas) {
       const fim = Math.min(fimOriginal, ini + maxLinhas - 1, totalLinhas);
+      if (fim < ini) continue;
       const corpo = lerFaixa(abs, ini, fim);
       const aviso = (fim < fimOriginal || cortadoPorTamanho)
         ? `\n… arquivo tem ${totalLinhas} linhas; se precisar de outro trecho, peça FALTA: ${caminho}:<ini>-<fim>`
@@ -202,9 +216,16 @@ function trechosEscopo(raiz, itens, { maxLinhasArquivo = 200, maxLinhasFaixa = 3
     if (item.faixa) lista.push(item.faixa);
     porArquivo.set(item.caminho, lista);
   }
+  const ordenados = [...porArquivo].sort(([cA, fA], [cB, fB]) => {
+    const temFaixaA = fA.length > 0 ? 0 : 1;
+    const temFaixaB = fB.length > 0 ? 0 : 1;
+    if (temFaixaA !== temFaixaB) return temFaixaA - temFaixaB;
+    if (!fA.length && !fB.length) return (contarLinhas(path.resolve(raiz, cA)) || 0) - (contarLinhas(path.resolve(raiz, cB)) || 0);
+    return 0;
+  });
   const blocos = [];
   let total = 0;
-  for (const [caminho, faixasBrutas] of porArquivo) {
+  for (const [caminho, faixasBrutas] of ordenados) {
     const abs = path.resolve(raiz, caminho);
     const totalLinhas = contarLinhas(abs);
     if (!totalLinhas) continue;
@@ -227,12 +248,12 @@ function trechosEscopo(raiz, itens, { maxLinhasArquivo = 200, maxLinhasFaixa = 3
   return blocos.join('\n\n');
 }
 
-export function montar({ cfg, ia, agente, task, tasks = null, worktree, liberados = [], cli, nivel, buscaPrevia = null, rodarPreviaLeitor = false, consultaLeitor = '', revisaoPrevia = null }) {
+export function montar({ cfg, ia, agente, task, tasks = null, worktree, liberados = [], cli, nivel, buscaPrevia = null, rodarPreviaLeitor = false, consultaLeitor = '', revisaoPrevia = null, meta = null }) {
   const perfil = perfilDe(agente);
   const raiz = worktree || cfg.raiz;
   const listaTasks = Array.isArray(tasks) && tasks.length ? tasks : (task ? [task] : []);
   // Se o projeto/teste ajustou limites.pacote manualmente (<> 8000 padrão), respeita esse valor; na nuvem, agentes de código usam pacoteNuvem para pré-injetar trechos.
-  const usaTetoNuvem = ia !== 'ollama' && cfg.limites.pacote === 8000 && ['programador', 'testador', 'revisor'].includes(perfil.base);
+  const usaTetoNuvem = ia !== 'ollama' && cfg.limites.pacote === 8000 && ['programador', 'testador', 'revisor', 'planejador'].includes(perfil.base);
   const teto = usaTetoNuvem
     ? Number(cfg.limites.pacoteNuvem ?? 32000)
     : cfg.limites.pacote;
@@ -259,6 +280,7 @@ export function montar({ cfg, ia, agente, task, tasks = null, worktree, liberado
 
   const escritaTodas = listaTasks.flatMap((t) => t.escrita);
   const leituraTodas = listaTasks.flatMap((t) => t.leitura);
+  let ansiSemShell = null;
   if (['task', 'docs'].includes(perfil.le) && perfil.base !== 'escriba') {
     const vistos = new Set();
     const mapas = [...leituraTodas, ...escritaTodas, ...liberados].map((a) => {
@@ -272,7 +294,7 @@ export function montar({ cfg, ia, agente, task, tasks = null, worktree, liberado
     const tetoLinhas = tetoLeitura(cfg, perfil, { task, liberados: [...liberados, ...listaTasks.slice(1).flatMap((t) => [...t.leitura, ...t.escrita])], raiz });
     const dicaFaixa = { antigravity: 'StartLine e EndLine', ollama: 'inicio e fim' }[ia] || 'início e quantidade';
     const lista = grandes(raiz, [...leituraTodas, ...escritaTodas, ...liberados], cfg.limites.linhasPorLeitura);
-    fixos.push(`LEITURA: até ${cfg.limites.linhasPorLeitura} linhas por vez, mesmo com faixa (teto: ${tetoLinhas}). Arquivo maior: informe ${dicaFaixa}.${lista.length ? `\nSÓ COM FAIXA (uma por vez): ${lista.join(' · ')}` : ''}${perfil.le === 'task' && !perfil.busca ? '\nBusca: um arquivo do escopo por vez, não pasta, nem com glob (no shell, pode usar Select-String/rg/grep em arquivo individual de ARQ/LER; referências externas no projeto ficam para o build ou revisor/FALTA).' : ''}${perfil.base === 'planejador' ? `\nBusca: ${cfg.docsDir}/ inteira (exceto ${cfg.docsDir}/arquivo/, que é arquivo morto); fora dela, só os arquivos de LER, um por vez, não pasta. Outro arquivo → FALTA, todos de uma vez.` : ''}`);
+    fixos.push(`LEITURA: até ${cfg.limites.linhasPorLeitura} linhas por vez, mesmo com faixa (teto: ${tetoLinhas}). Arquivo maior: informe ${dicaFaixa}.${lista.length ? `\nSÓ COM FAIXA (uma por vez): ${lista.join(' · ')}` : ''}${perfil.le === 'task' && !perfil.busca ? '\nBusca: livre nos arquivos do projeto dentro da pasta de trabalho (no shell, pode usar Select-String/rg/grep/git diff; escrita continua restrita a ARQ).' : ''}${perfil.base === 'planejador' ? `\nBusca: ${cfg.docsDir}/ inteira (exceto ${cfg.docsDir}/arquivo/, que é arquivo morto); fora dela, só os arquivos de LER, um por vez, não pasta. Outro arquivo → FALTA, todos de uma vez.` : ''}`);
     const itensEscopo = [...leituraTodas, ...escritaTodas, ...liberados];
     const ansi = [...new Set(itensEscopo.map((a) => a.caminho))].filter((f) => ehAnsi(path.resolve(raiz, f)));
     const agenteTemShell = Boolean(perfil.build || perfil.shell.length > 0 || (ia === 'antigravity' && perfil.le !== 'docs'));
@@ -297,8 +319,8 @@ export function montar({ cfg, ia, agente, task, tasks = null, worktree, liberado
     if (ansi.length) {
       if (!agenteTemShell) {
         const pre = trechosAnsi(raiz, itensEscopo, { maxLinhas: cfg.limites.linhasPorLeitura, maxChars: Math.min(10000, Math.floor(teto * 0.35)) });
-        if (pre) partes.push(`# WINDOWS-1252 (já decodificado em UTF-8; você não tem shell e read_file recusa CP1252)\n${pre}`);
-        fixos.push(`# WINDOWS-1252: ${ansi.join(' · ')}\nOs trechos no escopo já foram decodificados acima em UTF-8. NÃO tente read_file/Read neles; se faltar outra faixa, devolva: FALTA: <arquivo>:<início>-<fim> — <motivo>`);
+        if (pre) partes.unshift(`# WINDOWS-1252 (já decodificado em UTF-8; você não tem shell e read_file recusa CP1252)\n${pre}`);
+        ansiSemShell = ansi;
       } else if (cli) {
         const editar = perfil.escreve === 'codigo' || perfil.escreve === 'teste'
           ? `\nAlterar: nunca com a ferramenta de edição. Crie <arquivo>${TROCAS} com um bloco por troca, em linhas inteiras:\n<<<<<<<\n<linhas atuais>\n=======\n<linhas novas>\n>>>>>>>\ne rode: ${cli} trocar <arquivo>` : '';
@@ -311,7 +333,7 @@ export function montar({ cfg, ia, agente, task, tasks = null, worktree, liberado
       }
     }
     if (['teste', 'codigo'].includes(perfil.escreve) && cfg.normalizarDelphi !== false && projetoDelphi(raiz)) {
-      fixos.push('DELPHI (CRLF/Windows-1252): o kit normaliza automaticamente ao gravar .pas/.dpr/.dfm/.dpk/.inc; não rode script para converter encoding/EOL.');
+      fixos.push(`DELPHI (CRLF/Windows-1252): o kit normaliza automaticamente ao gravar .pas/.dpr/.dfm/.dpk/.inc; não rode script para converter ou conferir encoding/EOL${cli ? ` (se precisar inspecionar, use: ${cli} formato <arquivo>)` : ''}.`);
     }
   }
 
@@ -325,6 +347,9 @@ export function montar({ cfg, ia, agente, task, tasks = null, worktree, liberado
     }
     if (resumoPrevia) {
       partes.push(`# BUSCA PRÉVIA DO KIT (arquivo:linha já localizados sem LLM; comece por eles)\n${resumoPrevia}`);
+    }
+    if (ia !== 'ollama' && cli) {
+      fixos.push(`WINDOWS-1252 / BINÁRIO: se a ferramenta de leitura recusar um arquivo (ex.: .pas/.dpr/.dfm grande em Windows-1252), leia por faixa com \`${cli} ler <arquivo> <início>-<fim>\` (até ${cfg.limites.linhasPorLeitura} linhas). Nunca adivinhe ou invente conteúdo; se não conseguir ler, devolva FALTA.`);
     }
   }
 
@@ -383,8 +408,9 @@ export function montar({ cfg, ia, agente, task, tasks = null, worktree, liberado
     if (usaGit) {
       const exemploBusca = worktree ? `git -C "${worktree}" grep -n "<termo>"` : 'git grep -n "<termo>"';
       const exemploLista = worktree ? `git -C "${worktree}" ls-files` : 'git ls-files';
+      const exemploDiff = worktree ? `git -C "${worktree}" diff -- <arq>` : 'git diff -- <arq>';
       const extras = [...(usaRg ? ['rg', 'rg --files'] : []), 'Select-String'].join(' / ');
-      comandos.push(`busca: ${exemploBusca} · listar arquivos: ${exemploLista} (ou ${extras} simples, sem ;, |, $ ou subexpressões)`);
+      comandos.push(`busca: ${exemploBusca} · diff: ${exemploDiff} · listar arquivos: ${exemploLista} (ou ${extras} simples, sem ;, $ ou redirecionamento)`);
     } else if (process.platform === 'win32') {
       const extras = usaRg ? ' (ou rg / rg --files)' : '';
       comandos.push(`busca: Select-String -Path "*.ext" -Pattern "A|B" · listar arquivos: Get-ChildItem -Recurse -Name${extras} (projeto sem git; não use git grep${usaRg ? '' : ' nem rg'}; sem ;, |, $ ou subexpressões)`);
@@ -395,6 +421,12 @@ export function montar({ cfg, ia, agente, task, tasks = null, worktree, liberado
     }
   }
   if (perfil.suite && cli && cfg.comandos.test) comandos.push(`"suíte" já roda ${cfg.comandos.test}: não rode à parte, mesmo que o pedido ou PRONTO cite.`);
+  // Cada agente rodando a suíte antes de entregar custa minutos por task e disputa a CPU com os outros; quem prova o conjunto é o fechamento.
+  const { test: suite } = cfg.comandos;
+  const testesDaTask = (task?.escrita || []).filter((a) => a.teste).map((a) => barras(a.caminho));
+  if (suite && ['teste', 'codigo'].includes(perfil.escreve) && comandosDoPronto(task).livres.some((c) => c !== suite && testesDaTask.some((f) => barras(c).includes(f)))) {
+    comandos.push(`"${suite}" é a suíte inteira: o kit roda uma vez no fechamento. Rode só o teste desta task, mesmo que o pedido ou PRONTO cite os dois.`);
+  }
   // O comando do Delphi é montado pelo kit e não aparece em PRONTO: não precisa do aviso.
   const build = perfil.build && cli ? comandoBuild(cfg) : null;
   if (build && !build.preservar) comandos.push(`"build" já roda ${build.comando}: não rode à parte, mesmo que o pedido ou PRONTO cite.`);
@@ -413,19 +445,32 @@ export function montar({ cfg, ia, agente, task, tasks = null, worktree, liberado
   const outraPasta = fs.existsSync(path.join(raiz, '.worktrees')) ? ' (vale esta pasta, mesmo que o ambiente mostre uma worktree)' : '';
   const onde = worktree ? '' : `Rode na raiz: ${mudarPasta(raiz)}${outraPasta}\n`;
   if (comandos.length) fixos.push(`# COMANDOS PERMITIDOS (só estes, um por vez; nunca leia/edite por shell)\n${onde}${comandos.join('\n')}`);
-  if (['teste', 'codigo'].includes(perfil.escreve)) fixos.push('CÓPIA DE SEGURANÇA: não crie .bak nem copie arquivo (git e "trocar" já guardam).');
+  if (['teste', 'codigo'].includes(perfil.escreve)) fixos.push('CÓPIA DE SEGURANÇA: não crie .bak nem copie arquivo (git, .kit/base em SVN e "trocar" já guardam).');
 
   if (perfil.suite && cfg.comandos.coverage) fixos.push(`COBERTURA MÍNIMA: ${cfg.coberturaMinima}%`);
 
-  const fixo = fixos.join('\n\n');
+  const avisoAnsiOk = ansiSemShell
+    ? `# WINDOWS-1252: ${ansiSemShell.join(' · ')}\nOs trechos no escopo já foram decodificados acima em UTF-8. NÃO tente read_file/Read neles; se faltar outra faixa, devolva: FALTA: <arquivo>:<início>-<fim> — <motivo>`
+    : '';
+  const avisoAnsiCortado = ansiSemShell
+    ? `# WINDOWS-1252: ${ansiSemShell.join(' · ')}\nO trecho foi cortado pelo teto do pacote ou não coube acima. NÃO tente read_file/Read neles; devolva: FALTA: <arquivo>:<início>-<fim> — <motivo>`
+    : '';
+  const reservaAnsi = ansiSemShell ? Math.max(avisoAnsiOk.length, avisoAnsiCortado.length) + 2 : 0;
+
+  const fixoBase = fixos.join('\n\n');
   const inteiro = inteiras.join('\n\n');
   // Task longa não pode zerar o resto: regra citada e mapa sempre têm um pedaço.
-  const cabe = Math.max(teto - fixo.length - inteiro.length, Math.floor(teto * PARTE_DO_RESTO));
+  const cabe = Math.max(teto - fixoBase.length - reservaAnsi - inteiro.length, Math.floor(teto * PARTE_DO_RESTO));
   let resto = partes.join('\n\n');
-  if (resto.length > cabe) {
+  const restoCortado = resto.length > cabe;
+  if (restoCortado) {
     const aviso = `\n… pacote cortado aqui (${teto} caracteres)${inteiro ? '; a task acima está inteira' : ''}`;
     resto = `${resto.slice(0, Math.max(0, cabe - aviso.length))}${aviso}`;
   }
+  if (ansiSemShell) {
+    fixos.push(resto.includes('# WINDOWS-1252 (') && !restoCortado ? avisoAnsiOk : avisoAnsiCortado);
+  }
+  const fixo = fixos.join('\n\n');
   let corpo = [inteiro, resto, fixo].filter(Boolean).join('\n\n');
 
   if (perfil.base === 'revisor') {
@@ -435,9 +480,22 @@ export function montar({ cfg, ia, agente, task, tasks = null, worktree, liberado
     const alvosDiff = [...new Set((listaTasks.length ? escritaTodas : liberados).map((a) => a.caminho))];
     const d = diff(raiz, alvosDiff, { cfg, task });
     if (d) {
-      const cortado = d.length > 24000;
+      const limiteDiff = Math.min(36000, 24000 + Math.max(0, listaTasks.length - 1) * 4000);
+      const cortado = d.length > limiteDiff;
+      if (cortado && meta) meta.diffCortado = true;
+      const trecho = d.slice(0, limiteDiff);
+      const trechoCmp = process.platform === 'win32' ? trecho.toLowerCase() : trecho;
+      const omitidos = cortado
+        ? alvosDiff.filter((f) => {
+          const norm = process.platform === 'win32' ? barras(f).toLowerCase() : barras(f);
+          return !trechoCmp.includes(`+++ b/${norm}`) && !trechoCmp.includes(`--- novo: ${norm}`) && !trechoCmp.includes(`--- arquivo (sem git): ${norm}`);
+        })
+        : [];
       const cab = cortado ? '# DIFF' : '# DIFF (completo; não releia inteiros os arquivos já mostrados abaixo)';
-      corpo += `\n\n${cab}\n${d.slice(0, 24000)}${cortado ? '\n… diff cortado; leia o resto por faixa nos arquivos do escopo' : ''}`;
+      const notaCorte = omitidos.length
+        ? `\n… diff cortado (arquivos omitidos: ${omitidos.join(', ')}); leia por faixa ou rode git diff -- <arquivo>`
+        : '\n… diff cortado; leia o resto por faixa ou rode git diff -- <arquivo>';
+      corpo += `\n\n${cab}\n${trecho}${cortado ? notaCorte : ''}`;
     }
   }
   return corpo;

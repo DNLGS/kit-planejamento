@@ -7,10 +7,9 @@ import { candidatos } from './arquivo.mjs';
 import { faltaBuild } from './build.mjs';
 import { barras, ehDocumento, mesmo, noCheckout } from './caminhos.mjs';
 import { registrarEdicao } from './despacho.mjs';
-import { atualizar, emAndamento, lerEstado } from './estado.mjs';
+import { atualizar, emAndamento, lerEstado, lerPendencias } from './estado.mjs';
 import { disjuntor, listarMelhorias } from './melhorias.mjs';
 import { vault } from './obsidian.mjs';
-import { lerPendencias } from './rodar.mjs';
 import { acharTask, direta, listarTasks, marcarFeitas, prontas, reabrirTask, revisaoDispensavel } from './tarefas.mjs';
 
 export function resumo(cfg, { curto = false } = {}) {
@@ -61,9 +60,12 @@ export function faltaVerde(cfg) {
   const e = lerEstado(cfg.principal);
   const faltas = [];
   if (cfg.comandos.test) {
-    if (!['PASSOU', 'INCOMPLETO'].includes(e.testes?.status)) faltas.push(`suíte não está verde (${e.testes?.status || 'não rodou'})`);
-    else if (!mesmo(e.testes.raiz, cfg.raiz)) faltas.push(`suíte verde foi em ${e.testes.raiz}; rode aqui, já com tudo integrado`);
-    else if (Object.entries(e.sujo).some(([f, q]) => q >= e.testes.inicio && noCheckout(cfg.raiz, f))) faltas.push('houve edição depois da última suíte');
+    // "e.testes" é a última de qualquer pasta: outra sessão rodando a dela não desfaz a suíte verde daqui.
+    const daqui = (p) => mesmo(p.raiz, cfg.raiz);
+    const s = e.testes && !daqui(e.testes) && e.provas.suite?.find(daqui) || e.testes;
+    if (!['PASSOU', 'INCOMPLETO'].includes(s?.status)) faltas.push(`suíte não está verde (${s?.status || 'não rodou'})`);
+    else if (!daqui(s)) faltas.push(`suíte verde foi em ${s.raiz}; rode aqui, já com tudo integrado`);
+    else if (Object.entries(e.sujo).some(([f, q]) => q >= s.inicio && noCheckout(cfg.raiz, f))) faltas.push('houve edição depois da última suíte');
   }
   const build = faltaBuild(cfg, e);
   if (build) faltas.push(build);
@@ -107,7 +109,7 @@ export function concluir(cfg, id, { forcar = '' } = {}) {
   if (!marcadas.length) throw new Error(`${id}: falta a linha "- [ ] Concluída" na task`);
   fs.writeFileSync(t.arquivo, md);
   try { fs.rmSync(path.join(cfg.principal, '.kit', 'base', id), { recursive: true, force: true }); } catch { /* ok */ }
-  atualizar(cfg.principal, (x) => { delete x.rodadas[id]; delete x.reprocessos[id]; delete x.vereditos[id]; if (x.revisoesRapidas) delete x.revisoesRapidas[id]; if (x.iniciados) for (const k of Object.keys(x.iniciados)) if (k.startsWith(`${id}:`)) delete x.iniciados[k]; });
+  atualizar(cfg.principal, (x) => { delete x.rodadas[id]; delete x.reprocessos[id]; delete x.vereditos[id]; if (x.revisoesRapidas) delete x.revisoesRapidas[id]; if (x.delegacoes) delete x.delegacoes[id]; if (x.iniciados) for (const k of Object.keys(x.iniciados)) if (k.startsWith(`${id}:`)) delete x.iniciados[k]; });
   return `${id} concluída${faltas.length ? ` (forçada: ${forcar}; pendências: ${faltas.join('; ')})` : ''}`;
 }
 
@@ -168,6 +170,6 @@ export function desfazer(cfg, id, { semGit = false, simular = false, sessao } = 
   const { md, reaberta } = reabrirTask(fs.readFileSync(t.arquivo, 'utf8'), id);
   if (reaberta) fs.writeFileSync(t.arquivo, md);
   try { fs.rmSync(path.join(cfg.principal, '.kit', 'base', id), { recursive: true, force: true }); } catch { /* ok */ }
-  atualizar(cfg.principal, (x) => { delete x.rodadas[id]; delete x.reprocessos[id]; delete x.vereditos[id]; if (x.revisoesRapidas) delete x.revisoesRapidas[id]; if (x.iniciados) for (const k of Object.keys(x.iniciados)) if (k.startsWith(`${id}:`)) delete x.iniciados[k]; });
+  atualizar(cfg.principal, (x) => { delete x.rodadas[id]; delete x.reprocessos[id]; delete x.vereditos[id]; if (x.revisoesRapidas) delete x.revisoesRapidas[id]; if (x.delegacoes) delete x.delegacoes[id]; if (x.iniciados) for (const k of Object.keys(x.iniciados)) if (k.startsWith(`${id}:`)) delete x.iniciados[k]; });
   return `${id} desfeita e reaberta em ${barras(path.relative(cfg.raiz, t.arquivo))}${revertidos.length ? ` (revert: ${revertidos.join(', ')})` : ''}`;
 }

@@ -7,15 +7,15 @@ import { faltasDe } from './andamento.mjs';
 import { autocorrigirKit, modoAutoAplicar } from './autocorrigir.mjs';
 import { barras } from './caminhos.mjs';
 import { executarComLimite } from './comlimite.mjs';
-import { INSTALADO, lerJson, lerModelo } from './config.mjs';
+import { lerModelo } from './config.mjs';
 import { custoDesde } from './custo.mjs';
-import { atualizar, garantirPasta } from './estado.mjs';
+import { atualizar, garantirPasta, lerPendencias } from './estado.mjs';
+import { detectarIa, verificarIa } from './ias.mjs';
 import { usaLocal } from './local.mjs';
 import { disjuntor, listarMelhorias } from './melhorias.mjs';
 import { notificarSemEsperar } from './notificar.mjs';
 import { acharTask, ehRiscoAlto, listarTasks, sobrepoe } from './tarefas.mjs';
 
-const arquivoPendencias = (raiz) => path.join(raiz, '.kit', 'pendencias.json');
 export const arquivoPausa = (raiz) => path.join(raiz, '.kit', 'pausar.flag');
 export const estaPausado = (raiz) => fs.existsSync(arquivoPausa(raiz));
 
@@ -27,14 +27,7 @@ export function pausarRodar(raiz, ativo = true) {
   return ativo;
 }
 
-export function lerPendencias(raiz) {
-  try {
-    const v = JSON.parse(fs.readFileSync(arquivoPendencias(raiz), 'utf8'));
-    return Array.isArray(v) ? v : [];
-  } catch {
-    return [];
-  }
-}
+export { lerPendencias, detectarIa, verificarIa };
 
 function gravarPendencias(raiz, lista) {
   const dir = garantirPasta(raiz);
@@ -147,16 +140,6 @@ export function colherCriticos(saida) {
   return achados;
 }
 
-export function detectarIa(preferida = '') {
-  if (preferida) return preferida;
-  if (process.env.ANTIGRAVITY_CONVERSATION_ID || process.env.ANTIGRAVITY_LS_ADDRESS) return 'antigravity';
-  if (process.env.CLAUDECODE || process.env.CLAUDE_CODE_ENTRYPOINT) return 'claude';
-  if (process.env.OPENCODE) return 'opencode';
-  const reg = lerJson(path.join(INSTALADO(), 'instalado.json')).valor;
-  for (const ia of ['antigravity', 'claude', 'opencode']) if (reg?.ias?.includes(ia)) return ia;
-  return 'antigravity';
-}
-
 export function promptDoLote(lote, { cli, semCommits = false } = {}) {
   const ids = lote.map((t) => t.id).join(' ');
   const lista = lote.map((t) => `${t.id}: ${t.titulo}`).join(' | ');
@@ -181,26 +164,6 @@ export function promptDoLote(lote, { cli, semCommits = false } = {}) {
   ].join('\n');
 }
 
-// Confere antes do laço se a CLI da IA está no PATH e (no Claude) com login ativo: falha de ambiente não vira pendência da task.
-export function verificarIa(ia, { executar = spawnSync } = {}) {
-  const win = process.platform === 'win32';
-  const bin = { antigravity: 'agy', claude: 'claude', opencode: 'opencode' }[ia];
-  if (!bin) throw new Error(`IA não suportada em rodar: ${ia}. Use: antigravity, claude ou opencode`);
-  const ver = executar(bin, ['--version'], { shell: win && bin !== 'agy', encoding: 'utf8', timeout: 15000, windowsHide: true });
-  if (ver.error || ver.status !== 0) {
-    throw new Error(`CLI "${bin}" não encontrada ou indisponível no PATH. Instale a CLI de ${ia} ou rode com outra IA (--ia antigravity|claude|opencode).`);
-  }
-  if (ia === 'claude') {
-    const auth = executar('claude', ['auth', 'status'], { shell: win, encoding: 'utf8', timeout: 15000, windowsHide: true });
-    const saida = `${auth.stdout || ''}${auth.stderr || ''}`.trim();
-    let deslogado = auth.error || auth.status !== 0;
-    if (!deslogado) {
-      try { deslogado = JSON.parse(saida).loggedIn === false; } catch { deslogado = /"loggedIn"\s*:\s*false|\bnot\s+logged\s+in\b/i.test(saida); }
-    }
-    if (deslogado) throw new Error('CLI "claude" sem login ativo (auth status loggedIn: false). Rode "claude auth login" no terminal e tente novamente.');
-  }
-}
-
 export function executarSessaoCli({ ia, prompt, cwd, modelo = '', esforco = '', minutos = 0, executar = executarComLimite }) {
   const env = { ...process.env };
   delete env.CLAUDECODE;
@@ -218,6 +181,9 @@ export function executarSessaoCli({ ia, prompt, cwd, modelo = '', esforco = '', 
     return { status: r.status ?? (r.error ? 1 : 0), saida: `${r.stdout || ''}${r.stderr || ''}${r.error ? `\n${r.error.message}` : ''}` };
   }
   if (ia === 'claude') {
+    // Sem isto o "claude -p" encerra o subagente em segundo plano 10 min depois do último turno e a task fica pela metade.
+    // 0 = sem limite, nos dois lados. Fonte: code.claude.com/docs/en/headless
+    env.CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS ??= String(minutos * 60e3);
     const args = ['-p', '--permission-mode', 'auto', ...(mod ? ['--model', mod] : []), ...(esf ? ['--effort', esf] : [])];
     const r = executar('claude', args, { minutos, cwd, env, input: prompt, shell: win, encoding: 'utf8', maxBuffer: 20e6, windowsHide: true });
     return { status: r.status ?? (r.error ? 1 : 0), saida: `${r.stdout || ''}${r.stderr || ''}${r.error ? `\n${r.error.message}` : ''}` };

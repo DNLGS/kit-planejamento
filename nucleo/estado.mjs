@@ -8,6 +8,15 @@ const VAZIO = { sujo: {}, editou: {}, semBuild: {}, formatar: {}, contextoAviso:
 const IGNORAR = 'estado.json\n*.lock\n*.tmp\nfila/\nbase/\nrelatorio-testes.md\nerros.log\npendencias.json\npausar.flag\n';
 const pasta = (raiz) => path.join(raiz, '.kit');
 
+export function lerPendencias(raiz) {
+  try {
+    const v = JSON.parse(fs.readFileSync(path.join(pasta(raiz), 'pendencias.json'), 'utf8'));
+    return Array.isArray(v) ? v : [];
+  } catch {
+    return [];
+  }
+}
+
 export function garantirPasta(raiz) {
   fs.mkdirSync(pasta(raiz), { recursive: true });
   const ig = path.join(pasta(raiz), '.gitignore');
@@ -23,7 +32,15 @@ export function lerEstado(raiz) {
     try {
       return { ...structuredClone(VAZIO), ...JSON.parse(fs.readFileSync(f, 'utf8')) };
     } catch (e) {
-      if (e.code === 'ENOENT' || i === 4) return structuredClone(VAZIO);
+      if (e.code === 'ENOENT') return structuredClone(VAZIO);
+      if (i === 4) {
+        try {
+          if (fs.existsSync(f) && fs.statSync(f).size > 0) {
+            fs.copyFileSync(f, `${f}.corrompido`);
+          }
+        } catch { /* cópia diagnóstica best-effort */ }
+        return structuredClone(VAZIO);
+      }
       dormir(15);
     }
   }

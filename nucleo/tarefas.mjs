@@ -148,10 +148,10 @@ export const semTestador = (t, cfg = null) => {
   if (!t) return false;
   if (direta(t) || /^\s*(infra|config)\b/i.test(t?.campos?.TIPO || '')) return true;
   const exec = cfg?.execucao;
-  if (!exec || exec.perfil === 'rigoroso' || exec.tddIntegradoBaixoRisco === false) return false;
-  if (ehRiscoAlto(t)) return false;
+  if (!exec || exec.perfil === 'rigoroso') return false;
   if (/separado/i.test(t.campos?.TDD || '')) return false;
-  return true;
+  if (ehRiscoAlto(t)) return exec.tddIntegradoAltoRisco === true;
+  return exec.tddIntegradoBaixoRisco !== false;
 };
 
 // Task elegível a revisão determinística (checar-diff) ou revisão consolidada por lote em vez de revisor LLM individual obrigatório.

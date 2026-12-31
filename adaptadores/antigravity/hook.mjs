@@ -9,7 +9,7 @@ import { emAndamento, lerEstado, travaAtiva } from '../../nucleo/estado.mjs';
 import { antes, aoIniciar, aoPedir, depoisDeEditar, formatarPendentes, motivoFalha, pedirBuild, precisaTestar, verificarPressaoContexto } from '../../nucleo/eventos.mjs';
 import { registrarErro } from '../../nucleo/melhorias.mjs';
 import { verificarModeloComando } from '../../nucleo/sessao.mjs';
-import { rodarSuite, travaDosTestes } from '../../nucleo/testes.mjs';
+import { rodarSuite, TRAVA_VELHA, travaDosTestes } from '../../nucleo/testes.mjs';
 import { registrarProvaComando } from '../../nucleo/vigia.mjs';
 import { comandoCli, papelDe } from '../gerar.mjs';
 import { modeloSubagenteAntigravity } from '../modelos.mjs';
@@ -23,6 +23,7 @@ const ACAO = {
   run_command: 'shell',
   search_web: 'web', read_url_content: 'web',
   invoke_subagent: 'delegar',
+  call_mcp_tool: 'mcp', list_resources: 'mcp', read_resource: 'mcp',
 };
 const acaoDe = (t) => ACAO[t] || (String(t || '').startsWith('mcp_') ? 'mcp' : 'outra');
 const ehEdicao = (t) => ['editar', 'criar'].includes(acaoDe(t));
@@ -81,7 +82,7 @@ function ultimaRespostaDe(arquivo) {
         }
       }
       if (!texto && j?.type !== 'GENERIC') {
-        const t = extrairTexto(j?.text || j?.content || j?.message?.content || j?.response || j?.plannerResponse?.response);
+        const t = extrairTexto(j?.text || j?.content || j?.message?.content || j?.response || j?.output || j?.plannerResponse?.response || j?.plannerResponse?.text);
         if (t) texto = t;
       }
       if (msg && texto) break;
@@ -233,7 +234,7 @@ export function tratar(e) {
   if (evento === 'PostToolUse') {
     const v = cfg.ativo ? acharSub(cfg, e) : null;
     if (call.name === 'send_message' && !e.error && cfg.ativo) {
-      const msg = String(args.Message || args.message || '');
+      const msg = desembrulhar(args.Message || args.message);
       if (v && msg) {
         formatarPendentes(cfg, e.conversationId);
         encerrar(cfg, e.conversationId, msg, { uso: usoDe(e.transcriptPath) });
@@ -243,11 +244,25 @@ export function tratar(e) {
     const f = extrairCaminho(args);
     const avisos = [];
     if (acaoDe(call.name) === 'shell' && !e.error && cfg.ativo) {
-      const saidaCmd = String(e.toolResult?.output || e.toolResult || e.response?.output || e.output || '');
-      const bg = /running as a background task/i.test(saidaCmd);
-      const mExit = saidaCmd.match(/exited with code (-?\d+)/i);
-      const falhou = bg || (mExit && Number(mExit[1]) !== 0);
-      if (!falhou) {
+      const resultado = typeof e.result === 'string' ? e.result : '';
+      let falhou; let exitOk; let saidaTextoOk;
+      if (resultado) {
+        // contrato real: só vale o cabeçalho "Command exited with code N" no começo
+        const mCab = resultado.match(/^Command exited with code (-?\d+)/);
+        exitOk = Boolean(mCab) && Number(mCab[1]) === 0 && !/running as a background task/i.test(resultado.split('\n')[0]);
+        falhou = !exitOk;
+        saidaTextoOk = false;
+      } else {
+        const brutoExit = e.toolResult?.exitCode ?? e.toolResult?.exit_code ?? e.response?.exitCode ?? e.response?.exit_code;
+        const temExit = brutoExit !== undefined && brutoExit !== null;
+        exitOk = temExit && typeof brutoExit === 'number' && brutoExit === 0;
+        const saidaCmd = String(e.toolResult?.output || e.toolResult || e.response?.output || e.output || '');
+        saidaTextoOk = saidaCmd.trim().length > 0 && saidaCmd.trim() !== '[object Object]';
+        const bg = /running as a background task/i.test(saidaCmd);
+        const mExit = saidaCmd.match(/exited with code (-?\d+)/i);
+        falhou = bg || (mExit && Number(mExit[1]) !== 0) || (temExit && !exitOk);
+      }
+      if (!falhou && (exitOk || saidaTextoOk)) {
         registrarProvaComando(cfg, { comando: args.CommandLine || args.command, raiz: v?.worktree || dirBase, sessao: e.conversationId });
       }
     }
@@ -257,7 +272,7 @@ export function tratar(e) {
       const avisoCtx = verificarPressaoContexto(cfg, { sessao: e.conversationId, tokens: contextoAtualDe(e.transcriptPath) });
       if (avisoCtx) avisos.push(avisoCtx);
     }
-    return avisos.length ? injetar(`[kit] ${avisos.join('\n')}`) : {};
+    return avisos.length ? { overwriteResult: `${typeof e.result === 'string' ? e.result : ''}\n\n[kit] ${avisos.join('\n')}` } : {};
   }
 
   if (evento === 'PreInvocation') {
@@ -293,11 +308,16 @@ export function tratar(e) {
       const base = perfilDe(v.agente).base;
       const esperandoBg = !v.veredito && (
         (base === 'construtor' && travaAtiva(travaDoBuild(v.worktree || cfg.raiz), 12 * 60e3))
-        || (base === 'verificador' && travaAtiva(travaDosTestes(cfg.principal), 12 * 60e3))
+        || (base === 'verificador' && travaAtiva(travaDosTestes(cfg.principal), TRAVA_VELHA))
       );
       if (esperandoBg) return { decision: 'allow' };
       formatarPendentes(cfg, e.conversationId);
-      const r = encerrar(cfg, e.conversationId, ultimaRespostaDe(e.transcriptPath), { uso: usoDe(e.transcriptPath), cobrar: true });
+      const respEvento = extrairTexto(e.lastAssistantMessage || e.response || e.output);
+      const respTranscript = ultimaRespostaDe(e.transcriptPath);
+      const resposta = respEvento && (!respTranscript || !respTranscript.includes(respEvento))
+        ? [respTranscript, respEvento].filter(Boolean).join('\n')
+        : respTranscript;
+      const r = encerrar(cfg, e.conversationId, resposta, { uso: usoDe(e.transcriptPath), cobrar: true });
       return r?.cobrar ? { decision: 'continue', reason: `[kit] ${r.cobrar.texto}` } : { decision: 'allow' };
     }
     const estado = lerEstado(cfg.principal);

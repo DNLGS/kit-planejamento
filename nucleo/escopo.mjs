@@ -29,7 +29,7 @@ export function perfilDe(agente) {
   return { base, ...PERFIS[base] };
 }
 
-const SEM_COPIA = 'não faça cópia: o git guarda o que foi commitado e o "trocar" do kit já salva uma';
+const SEM_COPIA = 'não faça cópia: o git guarda o que foi commitado e o "trocar" do kit já salva uma em .kit/base (SVN)';
 const COPIA = /\b(cp|copy|Copy-Item)\b[^\n]*\.bak\b/i;
 const FALTA = 'Não contorne. Devolva ao orquestrador: FALTA: <arquivo> — <motivo>';
 
@@ -146,13 +146,18 @@ const pastaLiberada = (ctx, rel) => permitidos(ctx).some((p) => {
 function conferirLeitura(ctx, perfil, rel, abs, regras, { diagnostico = false, saidaPropria = false } = {}) {
   const { cfg } = ctx;
   const emDocs = casa(cfg.docsDir, rel);
+  const emMorto = casa(`${cfg.docsDir}/arquivo`, rel);
+  const emDep = ehDependencia(rel);
   const livreConfig = Array.isArray(cfg.leituraLivre) && cfg.leituraLivre.some((p) => p && casa(p, rel));
-  // Manifesto e configs de teste/lint servem a todos (leitura); teste pronto, relatórios e pasta de teste servem na task.
+  // Subagentes de código (perfil.le === 'task') podem ler e buscar arquivos do projeto dentro da worktree;
+  // travas rígidas ficam em escrita (ARQ/TDD), segredos, fora da worktree, arquivo morto e dependências instaladas.
+  const livreTask = perfil.le === 'task' && !emMorto && (!emDep || ctx.acao === 'buscar' && perfil.busca);
   const livre = saidaPropria || ehManifesto(rel) || ehConfigDeTeste(rel) || ehConfigDeLint(rel)
-    || (perfil.le === 'task' && (ehTeste(rel) || ehRelatorioTeste(rel) || livreConfig || (ctx.acao === 'buscar' && ehTeste(`${rel}/`))))
+    || livreTask
+    || (perfil.le === 'task' && (ehTeste(rel) || ehRelatorioTeste(rel) || livreConfig))
     || (ctx.acao === 'buscar' && (perfil.busca || pastaLiberada(ctx, rel)))
     // Quem lê docs/ inteira também busca nela: LER com arquivo ou faixa de docs não pode estreitar a busca nem a leitura. Arquivo morto continua fora.
-    || (perfil.le === 'docs' && emDocs && !casa(`${cfg.docsDir}/arquivo`, rel));
+    || (perfil.le === 'docs' && emDocs && !emMorto);
   if (!regras.length && !livre) {
     // Busca em pasta mostraria arquivo fora do escopo: diz em quais procurar.
     if (ctx.acao === 'buscar' && perfil.le !== 'projeto') {
@@ -160,16 +165,18 @@ function conferirLeitura(ctx, perfil, rel, abs, regras, { diagnostico = false, s
         .map((c) => (perfil.le === 'docs' && casa(cfg.docsDir, c) ? `${cfg.docsDir}/` : c)))];
       if (dentro.length) return `${rel}: pasta fora do escopo de busca. Busque em um arquivo por vez: ${dentro.join(' · ')}`;
     }
-    if (casa(`${cfg.docsDir}/arquivo`, rel)) return `${rel}: arquivo morto. ${FALTA}`;
-    if (perfil.le === 'task' && ehDependencia(rel)) {
+    if (emMorto) return `${rel}: arquivo morto. ${FALTA}`;
+    if (perfil.le === 'task' && emDep) {
       const como = perfil.busca ? 'Confira a API com a ferramenta de busca (termo + linhas de contexto)' : 'Use a API que veio em LIB';
       return `${rel}: dependência instalada, fora do escopo da task ${ctx.task?.id || '(nenhuma informada)'}. Não abra outros arquivos dela. ${como}; se não bastar, devolva ao orquestrador: FALTA: <lib e o que conferir> — <motivo>`;
     }
-    if (perfil.le === 'task') return `${rel}: fora do escopo da task ${ctx.task?.id || '(nenhuma informada)'}. ${FALTA}`;
     if (perfil.le === 'docs' && !emDocs) return `${rel}: ${perfil.base} só lê ${cfg.docsDir}/ e o que veio em LER. ${FALTA}`;
     if (perfil.le === 'projeto' && ehDocumento(rel, cfg.docsDir)) return `${rel}: documento é com o orquestrador. ${FALTA}`;
   }
   if (ctx.acao !== 'ler') return null;
+
+  // Saídas truncadas de comando (output.txt do harness), relatórios de teste (junit.xml) e log de build nunca são bloqueados por limite de linhas.
+  if (diagnostico) return null;
 
   const total = contarLinhas(abs);
   if (total === null) return null;
@@ -180,18 +187,20 @@ function conferirLeitura(ctx, perfil, rel, abs, regras, { diagnostico = false, s
   // 20 linhas de folga em cada ponta. Folgas que se encostam viram um trecho só: em duas leituras as mesmas linhas já passariam.
   const comFolga = janela && juntarFaixas(janela.map(([a, b]) => [a - 20, b + 20]));
   const dicaFaixa = { antigravity: 'use StartLine e EndLine', ollama: 'use inicio e fim' }[ctx.ia] || 'use início e quantidade de linhas';
-  // Arquivo que o agente leria sem estar em LER (teste pronto, manifesto) não fica mais restrito só porque o pedido citou uma faixa dele.
-  // No revisor, se o arquivo já está no escopo (ARQ/LER), permite ler outras faixas dele para conferir implementação sem exigir FALTA (mantém linhasPorLeitura e tetoLeitura).
-  if (janela && !livre && perfil.base !== 'revisor' && total > max && !comFolga.some(([a, b]) => ini >= a && ini + qtd - 1 <= b)) {
+  // Faixa rígida de LER só vale para perfis de documentação (planejador/escriba) fora de docs/ ou arquivo morto;
+  // subagentes de código não tomam bloqueio por ler outras linhas do arquivo.
+  if (janela && !livre && perfil.le === 'docs' && total > max && !comFolga.some(([a, b]) => ini >= a && ini + qtd - 1 <= b)) {
     return `${rel}: leia só ${janela.flatMap((f) => emPedacos(f, max)).join(' ou ')} (${dicaFaixa}; uma por leitura)`;
   }
-  if (qtd > max) {
-    const dica = diagnostico ? 'prefira o fim do arquivo ou busque o termo' : 'use as linhas do MAPA no pacote ou busque o termo';
+  const limite = ctx.faixa ? max + 1 : max;
+  if (qtd > limite) {
+    const dica = 'use as linhas do MAPA no pacote ou busque o termo';
     const pediu = ctx.faixa ? ` (pediu ${qtd}; comece por ${ini}-${ini + max - 1})` : '';
-    return `${rel}: ${total} linhas. Leia por faixa de até ${max}${pediu}${{ antigravity: ' (StartLine e EndLine)', ollama: ' (informe inicio e fim)' }[ctx.ia] || ''}; ${dica}`;
+    const dicaTool = ctx.viaCliLer
+      ? ` (use: ${ctx.cli || 'kit'} ler ${rel} ${ini}-${ini + max - 1})`
+      : ({ antigravity: ' (StartLine e EndLine)', ollama: ' (informe inicio e fim)' }[ctx.ia] || '');
+    return `${rel}: ${total} linhas. Leia por faixa de até ${max}${pediu}${dicaTool}; ${dica}`;
   }
-  // Saídas truncadas de comando, relatórios de teste (junit.xml) e log de build não consomem o teto de leitura de código.
-  if (diagnostico) return null;
   const teto = tetoLeitura(cfg, perfil, { task: ctx.task, liberados: ctx.liberados, raiz: ctx.worktree || cfg.raiz });
   if ((ctx.linhasLidas || 0) + qtd > teto) return `teto de ${teto} linhas lidas nesta task. Devolva o que já tem e diga o que falta: FALTA: <trecho> — <motivo>`;
   ctx.linhas = qtd;
@@ -279,33 +288,85 @@ const semBoolSelectString = (s) => (/^select-string\s+/i.test(s)
   : s);
 const semSeguroBusca = (s) => semBoolSelectString(semLiteralBusca(s));
 const EH_BUSCA = /\b(grep|rg|select-string)\b/i;
-const BUSCA_SHELL = /^(git(?:\s+-C\s+(?:"[^"$`\r\n]+"|'[^'\r\n]+'|[^\s"'`$;|&<>]+))?\s+(?:grep\s+|ls-files(?:\s+|$))|(?:rg|grep|select-string)\s+|(?:get-childitem|gci)(?:\s+|$))/i;
-const BUSCA_PERIGOSA = /(?:^|\s)(--pre(?:-glob)?|--no-index|--open-files-in-pager|-O|-Force)(?:=|\s|$)/i;
+const BUSCA_SHELL = /^(git(?:\s+-C\s+(?:"[^"$`\r\n]+"|'[^'\r\n]+'|[^\s"'`$;|&<>]+))?\s+(?:grep\s+|ls-files(?:\s+|$)|diff(?:\s+|$)|show(?:\s+|$)|status(?:\s+|$)|log(?:\s+|$))|(?:rg|grep|select-string)\s+|(?:get-childitem|gci)(?:\s+|$))/i;
+const BUSCA_PERIGOSA = /(?:^|\s)(--pre(?:-glob)?|--no-index|--open-files-in-pager|--ext-diff|--output|-O|-Force)(?:=|\s|$)/i;
+const GIT_CONFIG_FLAG = /(?:^|\s)-c(?:=|\s|$)/;
 const FLAG_PADRAO = /^(-e|--regexp|-Pattern)$/i;
+// Pipes somente-leitura seguros de formatação/recorte no fim de consultas (sem scriptblock, sem $(), sem redirecionamento).
+const PIPE_LEITURA_SEGURO = /(?:\s*\|\s*(?:Select-Object(?:\s+(?:-(?:First|Last|Skip)\s+\d+|-(?:ExpandProperty|Property)\s+[A-Za-z_][\w,]*|-Unique|[A-Za-z_][\w]*(?:,[A-Za-z_][\w]*)*))*|Measure-Object(?:\s+-[A-Za-z]+)*|Sort-Object(?:\s+(?:-[A-Za-z]+|[A-Za-z_]\w*))*|(?:head|tail)(?:\s+-n?\s*\d+|\s+-\d+)?|wc(?:\s+-[lwcm]+)?))+$/i;
+const PIPE_WHERE_SEGURO = /\s*\|\s*(?:Where-Object|where|\?)\s*\{([^{}]*)\}\s*$/i;
 
-// Perfis com busca livre (revisor, leitor, construtor) podem rodar busca/listagem somente-leitura no projeto quando a IA só tem shell.
+export function ehFiltroLineNumberSeguro(bloco) {
+  if (typeof bloco !== 'string') return false;
+  const texto = bloco.trim();
+  if (!texto) return false;
+  const tokens = [];
+  let pos = 0;
+  const re = /\s*(\(|\)|\$_\.LineNumber\b|-(?:ge|le|gt|lt|eq|ne|and|or)\b|\d+)/gi;
+  while (pos < texto.length) {
+    re.lastIndex = pos;
+    const m = re.exec(texto);
+    if (!m || m.index !== pos) return false;
+    tokens.push(m[1]);
+    pos = re.lastIndex;
+  }
+  let nivel = 0;
+  let temLineNumber = false;
+  for (const t of tokens) {
+    if (t === '(') nivel++;
+    else if (t === ')') {
+      if (--nivel < 0) return false;
+    } else if (/^\$_\.LineNumber$/i.test(t)) {
+      temLineNumber = true;
+    }
+  }
+  return temLineNumber && nivel === 0;
+}
+
+// Perfis de código (qualquer um fora de docs-only) podem rodar consulta/busca/git somente-leitura no projeto/worktree.
 function ehBuscaLivreSegura(ctx, perfil, cmd) {
-  if (!perfil.busca && perfil.le !== 'projeto') return false;
-  if (!BUSCA_SHELL.test(cmd) || BUSCA_PERIGOSA.test(cmd)) return false;
-  if (META.test(semSeguroBusca(cmd)) || comandoTocaSegredo(cmd)) return false;
+  if (perfil.le === 'docs') return false;
+  if (perigo(cmd) || comandoTocaSegredo(cmd)) return false;
+  let baseCmd = cmd.trim();
+  while (true) {
+    const semPipe = baseCmd.replace(PIPE_LEITURA_SEGURO, '').trim();
+    if (semPipe !== baseCmd) { baseCmd = semPipe; continue; }
+    const whereM = baseCmd.match(PIPE_WHERE_SEGURO);
+    if (whereM && ehFiltroLineNumberSeguro(whereM[1])) {
+      baseCmd = baseCmd.slice(0, whereM.index).trim();
+      continue;
+    }
+    break;
+  }
+  if (!BUSCA_SHELL.test(baseCmd) || BUSCA_PERIGOSA.test(baseCmd) || GIT_CONFIG_FLAG.test(baseCmd)) return false;
+  if (META.test(semSeguroBusca(baseCmd))) return false;
   const raiz = path.resolve(ctx.worktree || ctx.cfg.raiz);
-  const gitC = cmd.match(/^git\s+-C\s+("[^"$`\r\n]+"|'[^'\r\n]+'|[^\s"'`$;|&<>]+)\s+(grep|ls-files)(?:\s+|$)/i);
+  const gitC = baseCmd.match(/^git\s+-C\s+("[^"$`\r\n]+"|'[^'\r\n]+'|[^\s"'`$;|&<>]+)\s+(grep|ls-files|diff|show|status|log)(?:\s+|$)/i);
   if (gitC) {
     const pasta = desaspar(gitC[1]);
     if (/^\.\.(?:[\\/]|$)|[\\/]\.\.(?:[\\/]|$)|^~(?:[\\/]|$)/.test(pasta)) return false;
     if (relativo(raiz, path.resolve(ctx.dir || raiz, pasta)) === null) return false;
   }
-  const gitGrep = Boolean(gitC && gitC[2].toLowerCase() === 'grep') || /^git\s+grep\s+/i.test(cmd);
-  const tokens = cmd.match(/"[^"]*"|'[^']*'|\S+/g) || [];
+  const gitGrep = Boolean(gitC && gitC[2].toLowerCase() === 'grep') || /^git\s+grep\s+/i.test(baseCmd);
+  const tokens = baseCmd.match(/"[^"]*"|'[^']*'|\S+/g) || [];
   for (let i = 1; i < tokens.length; i++) {
     const t = tokens[i].replace(/^["']|["']$/g, '');
-    if (/^\.\.(?:[\\/]|$)|[\\/]\.\.(?:[\\/]|$)|^~(?:[\\/]|$)/.test(t)) return false;
-    if (gitGrep || FLAG_PADRAO.test(tokens[i - 1])) continue;
-    if (/^[a-zA-Z]:[\\/]/.test(t) && process.platform !== 'win32') return false;
-    if (/^[a-zA-Z]:[\\/]/.test(t) || /^\/[^/\s]/.test(t)) {
-      const abs = path.resolve(ctx.dir || raiz, t);
-      const livreAbs = Array.isArray(ctx.cfg.leituraLivre) && ctx.cfg.leituraLivre.some((p) => p && path.isAbsolute(p) && casa(barras(p), barras(abs)));
-      if (relativo(raiz, abs) === null && !livreAbs) return false;
+    if (gitGrep || FLAG_PADRAO.test(tokens[i - 1])) {
+      if (/^\.\.(?:[\\/]|$)|[\\/]\.\.(?:[\\/]|$)|^~(?:[\\/]|$)/.test(t)) return false;
+      continue;
+    }
+    const partes = t.includes(',') ? t.split(',') : [t];
+    if (t.includes(',') && partes.some((p) => !p.trim())) return false;
+    for (const bruto of partes) {
+      const p = bruto.trim().replace(/^["']|["']$/g, '');
+      if (t.includes(',') && !p) return false;
+      if (/^\.\.(?:[\\/]|$)|[\\/]\.\.(?:[\\/]|$)|^~(?:[\\/]|$)/.test(p)) return false;
+      if (/^[a-zA-Z]:[\\/]/.test(p) && process.platform !== 'win32') return false;
+      if (/^[a-zA-Z]:[\\/]/.test(p) || /^\/[^/\s]/.test(p)) {
+        const abs = path.resolve(ctx.dir || raiz, p);
+        const livreAbs = Array.isArray(ctx.cfg.leituraLivre) && ctx.cfg.leituraLivre.some((l) => l && path.isAbsolute(l) && casa(barras(l), barras(abs)));
+        if (relativo(raiz, abs) === null && !livreAbs) return false;
+      }
     }
   }
   return true;
@@ -331,7 +392,15 @@ function ehBuscaEscopadaSegura(ctx, perfil, cmd) {
       const t = tokens[i];
       if (/^-(Literal)?Path$/i.test(t)) {
         if (i + 1 >= tokens.length) return false;
-        alvos.push(desaspar(tokens[++i]));
+        const valor = desaspar(tokens[++i]);
+        if (valor.includes(',')) {
+          if (/["'`$;&|<>(){}]/.test(valor)) return false;
+          const partes = valor.split(',');
+          if (partes.some((p) => !p.trim())) return false;
+          alvos.push(...partes.map((p) => p.trim()));
+        } else {
+          alvos.push(valor);
+        }
       } else if (/^-(Pattern|Context|Encoding)$/i.test(t)) {
         if (i + 1 >= tokens.length) return false;
         if (/^-Pattern$/i.test(t)) temPadrao = true;
@@ -394,13 +463,28 @@ function ehBuscaEscopadaSegura(ctx, perfil, cmd) {
 // "kit ler", "kit trocar" e "kit formato" seguem as mesmas travas das ferramentas de leitura e edição. undefined = não é um deles.
 function rodarKit(ctx, perfil, cmd, dir) {
   const cli = ctx.cli && normal(ctx.cli);
-  const m = cli && cmd.startsWith(`${cli} `) && cmd.slice(cli.length + 1).match(/^(ler|trocar|formato)\s+(?:"([^"$`\r\n]+)"|([^\s"'$`;&|<>(){}]+))(?:\s+(\d+)-(\d+))?$/);
+  if (!cli || !cmd.startsWith(`${cli} `)) return undefined;
+  const resto = cmd.slice(cli.length + 1);
+  if (/^formato\s+/.test(resto) && !META.test(semLiteralBusca(resto))) {
+    const tokens = (resto.slice('formato'.length).trim().match(/"[^"$`\r\n]+"|'[^'\r\n]+'|[^\s"'$`;&|<>(){}]+/g) || []).map(desaspar);
+    const corrigir = tokens.includes('--corrigir');
+    const arquivos = tokens.filter((t) => t !== '--corrigir');
+    if (arquivos.length && arquivos.every((t) => !t.startsWith('-'))) {
+      for (const arq of arquivos) {
+        const alvo = { ...ctx, dir, caminho: arq };
+        const erro = corrigir ? escrever({ ...alvo, acao: 'editar' }, perfil) : ler({ ...alvo, acao: 'buscar' }, perfil);
+        if (erro) return erro;
+      }
+      return null;
+    }
+  }
+  const m = resto.match(/^(ler)\s+(?:"([^"$`\r\n]+)"|([^\s"'$`;&|<>(){}]+))(?:\s+(\d+)(?:[-:]|\s+)(\d+))?$/)
+    || resto.match(/^(trocar)\s+(?:"([^"$`\r\n]+)"|([^\s"'$`;&|<>(){}]+))$/);
   if (!m) return undefined;
   const [, verbo, aspas, solto, ini, fim] = m;
   const alvo = { ...ctx, dir, caminho: aspas || solto };
   if (verbo === 'trocar') return escrever({ ...alvo, acao: 'editar' }, perfil);
-  if (verbo === 'formato') return ler({ ...alvo, acao: 'buscar' }, perfil);
-  const pedido = { ...alvo, acao: 'ler', faixa: ini ? { ini: Number(ini) || 1, qtd: Math.max(1, fim - ini + 1) } : null };
+  const pedido = { ...alvo, acao: 'ler', viaCliLer: true, faixa: ini ? { ini: Number(ini) || 1, qtd: Math.max(1, Number(fim) - Number(ini) + 1) } : null };
   const motivo = ler(pedido, perfil);
   ctx.linhas = pedido.linhas;
   return motivo;
@@ -445,23 +529,26 @@ function rodar(ctx, perfil) {
     return !META.test(EH_BUSCA.test(c) ? semLiteralBusca(resto) : resto);
   }) || ehParteDoFormato(cmd, lista.map(normal))) return null;
   if (COPIA.test(cmd)) return `${perfil.base}: ${SEM_COPIA}`;
-  const dicaBusca = perfil.busca || perfil.le === 'projeto'
+  const dicaBusca = perfil.le !== 'docs'
     ? (() => {
       const usaGit = temGit(ctx.worktree || ctx.cfg.raiz);
       const usaRg = temRg();
       const opcoes = usaGit
-        ? ['git grep -n "<termo>"', 'git ls-files', ...(usaRg ? ['rg'] : []), 'Select-String']
+        ? ['git grep -n "<termo>"', 'git diff -- <arq>', 'git ls-files', ...(usaRg ? ['rg'] : []), 'Select-String']
         : process.platform === 'win32'
           ? ['Select-String -Path "*.ext" -Pattern "<termo>"', 'Get-ChildItem', ...(usaRg ? ['rg'] : [])]
           : [...(usaRg ? ['rg'] : []), 'grep -rn "<termo>" .'];
-      return ` Para busca/listagem no projeto inteiro, use um comando simples: ${opcoes.join(' | ')} (sem ;, |, $ ou subexpressões).`;
+      return ` Para consulta/busca somente-leitura no projeto, use um comando simples: ${opcoes.join(' | ')} (sem ;, $ ou redirecionamento).`;
     })()
     : '';
   const dicaExtras = ['teste', 'codigo'].includes(perfil.escreve)
     ? 'comando fixo do projeto entra em comandosExtras (lista ou por agente) no .kit/config.json'
     : `comando fixo do projeto para ${perfil.base} entra em comandosExtras.${perfil.base} (ou comandosExtras["*"]) no .kit/config.json`;
   const dicaSaida = perfil.shell.length ? ` ${dicaSaidaLonga(ctx.ia)}` : '';
-  return `${perfil.base} só roda, um por vez e sem juntar com outro: ${lista.join(' | ') || 'nada (nenhum comando em .kit/config.json)'}.${dicaSaida}${dicaBusca} Ler e editar arquivo é só pelas ferramentas dedicadas, mesmo que a sessão sugira o shell; ${dicaExtras}`;
+  const dicaKit = ctx.cli && cmd.startsWith(`${normal(ctx.cli)} `) && /^(ler|trocar|formato)(?:\s|$)/.test(cmd.slice(normal(ctx.cli).length + 1))
+    ? ` Sintaxe válida do kit: ${ctx.cli} ler <arquivo> <início>-<fim> | ${ctx.cli} formato <arquivo...> (sem encadear com ;).`
+    : '';
+  return `${perfil.base} só roda, um por vez e sem juntar com outro: ${lista.join(' | ') || 'nada (nenhum comando em .kit/config.json)'}.${dicaSaida}${dicaBusca}${dicaKit} Ler e editar arquivo é só pelas ferramentas dedicadas, mesmo que a sessão sugira o shell; ${dicaExtras}`;
 }
 
 const BLOQUEADAS = {

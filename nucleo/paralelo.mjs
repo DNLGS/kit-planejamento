@@ -109,8 +109,15 @@ export function criar(cfg, id) {
   if (!acharTask(cfg, id)) throw new Error(`${id} não existe`);
   const sujos = mudancas(cfg.principal).filter((f) => !casa(cfg.docsDir, f) && !/^\.(kit|claude|opencode)\//.test(f));
   if (sujos.length) throw new Error(`há mudança sem commit (${sujos.slice(0, 5).join(', ')}): a worktree não a enxergaria. Faça commit ou execute em sequência`);
-  if (git(cfg.principal, 'branch', '--list', branch(id))) throw new Error(`${branch(id)} já existe: ${id} está reservada por outra sessão ou IA, em ${pastaDe(cfg, id)}`);
+  git(cfg.principal, 'worktree', 'prune');
   const destino = pastaDe(cfg, id);
+  if (git(cfg.principal, 'branch', '--list', branch(id))) {
+    if (!fs.existsSync(destino) && git(cfg.principal, 'rev-list', '--count', `HEAD..${branch(id)}`) === '0') {
+      git(cfg.principal, 'branch', '-D', branch(id));
+    } else {
+      throw new Error(`${branch(id)} já existe: ${id} está reservada por outra sessão ou IA, em ${destino}`);
+    }
+  }
   ignorar(cfg.principal);
   git(cfg.principal, 'worktree', 'add', '-b', branch(id), destino);
   ligarModulos(cfg.principal, destino); // sem isso, projeto Node não roda na worktree
@@ -141,12 +148,25 @@ export function integrar(cfg, id, { forcar = '', sessao } = {}) {
   if (todas.length) {
     // -f: a lista já é do "git status"; sem ele o git recusa o ignorado que foi incluído de propósito.
     git(destino, 'add', '-f', '--', ...todas);
-    git(destino, 'commit', '-m', `${id}: ${t.titulo}`);
+    const ident = (() => {
+      try { git(destino, 'var', 'GIT_COMMITTER_IDENT'); git(destino, 'var', 'GIT_AUTHOR_IDENT'); return []; }
+      catch { return ['-c', 'user.name=kit-agentes', '-c', 'user.email=kit-agentes@localhost']; }
+    })();
+    git(destino, ...ident, 'commit', '-m', `${id}: ${t.titulo}`);
+  }
+  for (const ref of ['MERGE_HEAD', 'CHERRY_PICK_HEAD']) {
+    let pendente = false;
+    try { pendente = Boolean(git(cfg.principal, 'rev-parse', '-q', '--verify', ref)); } catch { /* não há operação pendente */ }
+    if (pendente) throw new Error(`${id}: há operação git pendente (${ref}) no checkout principal. Conclua ou aborte antes de integrar`);
   }
   const commits = git(cfg.principal, 'rev-list', '--reverse', `HEAD..${branch(id)}`).split('\n').filter(Boolean);
   if (!commits.length) throw new Error(`${id}: nada para integrar`);
   try {
-    git(cfg.principal, 'cherry-pick', ...commits);
+    const ident = (() => {
+      try { git(cfg.principal, 'var', 'GIT_COMMITTER_IDENT'); git(cfg.principal, 'var', 'GIT_AUTHOR_IDENT'); return []; }
+      catch { return ['-c', 'user.name=kit-agentes', '-c', 'user.email=kit-agentes@localhost']; }
+    })();
+    git(cfg.principal, ...ident, 'cherry-pick', ...commits);
   } catch (e) {
     try { git(cfg.principal, 'cherry-pick', '--abort'); } catch { /* não chegou a começar */ }
     throw new Error(`${id} não integrada, nada foi alterado no checkout. ${e.message}`);

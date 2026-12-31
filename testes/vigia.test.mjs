@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { mockOllama, projeto, TASK } from './apoio.mjs';
+import { faltaVerde } from '../nucleo/andamento.mjs';
 import { compilar } from '../nucleo/build.mjs';
 import { conferir, encerrar, preparar, registrarEdicao, vincular } from '../nucleo/despacho.mjs';
 import { atualizar, lerEstado } from '../nucleo/estado.mjs';
@@ -101,6 +102,37 @@ test('vigia: a suíte de uma worktree não apaga a prova da outra', (t) => {
   assert.equal(p.veredito('verificador'), 'APROVADO');
 });
 
+test('concluir e publicar olham a suíte desta pasta, não a última do projeto', (t) => {
+  const p = usar(t);
+  // O build tem regra própria (faltaBuild) e não rodou aqui.
+  const daSuite = (cfg) => faltaVerde(cfg).filter((f) => !f.startsWith('build'));
+  rodarSuite(p.cfg);
+  const outra = { ...p.cfg, raiz: path.join(p.raiz, '.worktrees/T-099'), principal: p.raiz };
+  fs.mkdirSync(outra.raiz, { recursive: true });
+  assert.match(daSuite(outra).join(), /rode aqui/);
+
+  fs.writeFileSync(path.join(outra.raiz, 'ok.js'), '');
+  rodarSuite(outra);
+  assert.deepEqual(daSuite(p.cfg), []);
+  fs.writeFileSync(path.join(outra.raiz, 'ok.js'), 'process.exit(1)');
+  rodarSuite(outra);
+  assert.deepEqual(daSuite(p.cfg), []);
+  assert.match(daSuite(outra).join(), /não está verde \(FALHOU\)/);
+
+  // A vermelha daqui não some porque outra pasta passou depois.
+  fs.writeFileSync(path.join(p.raiz, 'ok.js'), 'process.exit(1)');
+  rodarSuite(p.cfg);
+  fs.writeFileSync(path.join(outra.raiz, 'ok.js'), '');
+  rodarSuite(outra);
+  assert.match(daSuite(p.cfg).join(), /não está verde \(FALHOU\)/);
+
+  fs.writeFileSync(path.join(p.raiz, 'ok.js'), '');
+  rodarSuite(p.cfg);
+  registrarEdicao(p.cfg, path.join(p.raiz, 'ok.js'), 's1');
+  rodarSuite(outra);
+  assert.match(daSuite(p.cfg).join(), /houve edição/);
+});
+
 test('vigia: construtor só aprova com build verde; sem comando de teste ou build não há o que provar', (t) => {
   const p = usar(t);
   const c = p.agente('construtor', 'compile');
@@ -121,7 +153,7 @@ test('vigia: aprovou sem prova numa mensagem e encerrou sem repetir o veredito: 
 });
 
 test('vigia: FEITO sem gravar é cobrado; ARQ: nenhum, FALTA e quem gravou não são', (t) => {
-  const p = usar(t);
+  const p = usar(t, { config: { limites: { maxTestadorPorTask: 0 } } }); // são casos independentes, não retrabalho
   for (const agente of ['programador', 'testador']) {
     const a = p.agente(agente);
     const r = a.fim('FEITO: validarCfop\nARQ: src/cfop.mjs');
@@ -182,11 +214,11 @@ test('vigia: suíte já verde e sem edição não roda de novo; editou, roda', (
 test('vigia: a mesma chamada recusada 3 vezes manda parar, e o bloqueio continua um grupo só na caixa', (t) => {
   const p = usar(t);
   const a = p.agente('programador');
-  const tenta = (rel) => antes({ cfg: p.cfg, ia: 'claude', agenteId: a.id, agente: 'programador', sub: true, acao: 'ler', caminho: path.join(p.raiz, rel), dir: p.raiz, cli: CLI });
+  const tenta = (rel) => antes({ cfg: p.cfg, ia: 'claude', agenteId: a.id, agente: 'programador', sub: true, acao: 'editar', caminho: path.join(p.raiz, rel), dir: p.raiz, cli: CLI });
   assert.doesNotMatch(tenta('src/outro.mjs'), /PARE/);
   assert.doesNotMatch(tenta('src/novo.mjs'), /PARE/); // outra chamada, outra conta
   assert.doesNotMatch(tenta('src/outro.mjs'), /PARE/);
-  assert.match(tenta('src/outro.mjs'), /fora do escopo[\s\S]*PARE: esta mesma chamada já foi recusada 3 vezes/);
+  assert.match(tenta('src/outro.mjs'), /fora de ARQ[\s\S]*PARE: esta mesma chamada já foi recusada 3 vezes/);
   assert.equal(p.caixa().filter((x) => x.tipo === 'bloqueio').length, 1);
   assert.deepEqual(p.vigia(), ['insistiu na mesma chamada recusada']);
 });
@@ -304,13 +336,13 @@ test('rodar: pendência colhida da sessão usa o ID como está no plano (T-042b)
 });
 
 test('validar: tamanho de arquivo criado por task anterior avisa, e o de arquivo que já existia impede', (t) => {
-  const grande = Array.from({ length: 700 }, (_, i) => `// ${i}`).join('\n');
+  const grande = Array.from({ length: 900 }, (_, i) => `// ${i}`).join('\n');
   const seguinte = TASK.replaceAll('T-012', 'T-013').replace('src/cfop.mjs (novo) · tests/cfop.test.mjs (novo, teste)', 'src/b.mjs (novo) · tests/b.test.mjs (novo, teste)');
   const montar = (ler) => `${TASK.replace('- [ ]', '- [x]')}\n${seguinte.replace('- LER: src/grande.mjs:400-480 · src/cte.mjs', `- LER: ${ler}`)}`;
   const p = usar(t, { arquivos: { 'docs/planos/cfop.md': montar('tests/cfop.test.mjs'), 'tests/cfop.test.mjs': grande } });
   const nasceu = validar(p.cfg, acharTask(p.cfg, 'T-013'));
   assert.deepEqual(impeditivos(nasceu), []);
-  assert.match(nasceu.join('\n'), /aviso: LER tests\/cfop\.test\.mjs: 700 linhas/);
+  assert.match(nasceu.join('\n'), /aviso: LER tests\/cfop\.test\.mjs: 900 linhas/);
   fs.writeFileSync(path.join(p.raiz, 'docs/planos/cfop.md'), montar('src/grande.mjs'));
   assert.match(impeditivos(validar(p.cfg, acharTask(p.cfg, 'T-013'))).join('\n'), /LER src\/grande\.mjs: 900 linhas; informe a faixa/);
 });

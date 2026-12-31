@@ -146,19 +146,36 @@ function gravarPendentes(cfg, lista) {
   fs.writeFileSync(pendentes, `# Pendentes de aprovação\n\n${lista.join('\n\n')}\n`);
 }
 
-// Só os campos conhecidos de cada "## ": o resto da resposta do escriba não vai para a nota.
+// Só os campos conhecidos de cada "## " (ou "### "): o resto da resposta do escriba não vai para a nota.
 const CAMPO = /^[\s*-]*(TIPO|SINTOMA|CAUSA|SOLU[CÇ][AÃ]O|ONDE|ORIGEM|GERAL)[\s*]*:[\s*]*(.*)$/i;
+const CABECALHO_ESCRIBA = /^(?=\s*(?:\*{1,2})?#{2,3}\s+\S)/m;
 export function lerDoEscriba(texto) {
-  return secoes(String(texto || '').replace(/\r\n/g, '\n')).map((s) => {
-    const [titulo, ...resto] = s.split('\n');
+  const partes = String(texto || '').replace(/\r\n/g, '\n').split(CABECALHO_ESCRIBA).map((s) => s.trim())
+    .filter((s) => /^(?:\*{1,2})?#{2,3}\s+\S/.test(s));
+  return partes.map((s) => {
+    const [tituloBruto, ...resto] = s.split('\n');
+    const titulo = `## ${tituloBruto.replace(/^(?:\*{1,2})?#{2,3}\s+/, '').replace(/\*{1,2}$/, '').trim()}`;
     const campos = [];
+    let teveLinhaBranca = false;
     for (const l of resto) {
+      const limpa = l.trim();
+      if (!limpa) { teveLinhaBranca = true; continue; }
+      if (/^\W*(PENDENTES|DESCARTADOS|VEREDITO)\b/i.test(limpa) || /^```/.test(limpa)) {
+        if (campos.length) break;
+        continue;
+      }
       const m = l.match(CAMPO);
-      if (m) campos.push(`${m[1].toUpperCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')}: ${m[2].trim()}`);
-      else if (campos.length && l.trim() && !/^\W*(PENDENTES|DESCARTADOS|VEREDITO)\b/i.test(l) && !/^\s*```/.test(l)) campos[campos.length - 1] += ` ${l.trim()}`;
-      else if (campos.length) break;
+      if (m) {
+        const valor = m[2].trim().replace(/^\*{1,2}(.+?)\*{1,2}$/, '$1').trim();
+        campos.push(`${m[1].toUpperCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')}: ${valor}`);
+        teveLinhaBranca = false;
+      } else if (campos.length && !teveLinhaBranca) {
+        campos[campos.length - 1] += ` ${limpa}`;
+      } else if (campos.length) {
+        break;
+      }
     }
-    return campos.some((c) => /^(CAUSA|SOLUCAO): \S/.test(c)) ? mascarar(`${titulo.trim()}\n${campos.join('\n')}`) : null;
+    return campos.some((c) => /^(CAUSA|SOLUCAO): \S/.test(c)) ? mascarar(`${titulo}\n${campos.join('\n')}`) : null;
   }).filter(Boolean);
 }
 
