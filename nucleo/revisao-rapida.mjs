@@ -6,6 +6,7 @@ import path from 'node:path';
 import { registrarAtividade } from './atividade.mjs';
 import { barras, casa, ehConfigDeLint, ehDocumento, ehTeste, lerTexto, mesmo, relativo, temGit, temSvn } from './caminhos.mjs';
 import { atualizar, lerEstado } from './estado.mjs';
+import { diffLinhas } from './pacote.mjs';
 import { listarArquivos } from './procurar.mjs';
 import { ehSegredo } from './seguranca.mjs';
 import { acharTask, direta, ehRiscoAlto, listarTasks } from './tarefas.mjs';
@@ -171,13 +172,7 @@ function coletarDiffSemGit(cfg, raiz, listaTasks) {
         const depois = existe ? lerTexto(abs).replace(/\r\n/g, '\n') : '';
         if (antes !== depois) {
           arquivos.push(rel);
-          const aLin = antes.split('\n');
-          const bLin = depois.split('\n');
-          const setA = new Set(aLin);
-          const setB = new Set(bLin);
-          const rem = aLin.filter((l) => !setB.has(l)).map((l) => `-${l}`);
-          const add = bLin.filter((l) => !setA.has(l)).map((l) => `+${l}`);
-          blocos.push(`--- a/${rel}\n+++ b/${rel}\n${[...rem, ...add].join('\n')}`);
+          blocos.push(diffLinhas(rel, antes, depois, { contexto: 0 }));
         }
       } else if (existe && ((ausente && fs.existsSync(ausente)) || a.novo)) {
         arquivos.push(rel);

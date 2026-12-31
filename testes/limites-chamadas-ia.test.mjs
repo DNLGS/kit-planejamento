@@ -3,6 +3,7 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
 import { concluir, desfazer } from '../nucleo/andamento.mjs';
 import { PADRAO } from '../nucleo/config.mjs';
 import { preparar } from '../nucleo/despacho.mjs';
@@ -176,8 +177,9 @@ test('limites maxTestadorPorTask, maxRevisorPorTask e maxDelegacoesPorTask negam
   const p = projeto({
     git: true,
     arquivos: {
-      'docs/planos/cfop.md': `# Plano\n\n${taskMd({ id: 'T-012', risco: 'fiscal', arq: 'src/cfop.mjs' })}`,
+      'docs/planos/cfop.md': `# Plano\n\n${taskMd({ id: 'T-012', risco: 'fiscal' })}`,
       'src/cfop.mjs': 'export function validarCfop(cfop) { return cfop ? "" : "erro"; }\n',
+      'tests/cfop.test.mjs': '// teste\n',
     },
   });
   t.after(p.fim);
@@ -186,7 +188,7 @@ test('limites maxTestadorPorTask, maxRevisorPorTask e maxDelegacoesPorTask negam
     e.delegacoes = { 'T-012': { total: 2, testador: 2, revisor: 0, programador: 0 } };
   });
   const negTestador = preparar({ cfg: p.cfg, agente: 'testador', prompt: 'TASK: T-012\ntestes', ia: 'claude', cli: 'kit' });
-  assert.ok(negTestador.negar);
+  assert.match(negTestador.negar || '', /limite de/);
   assert.equal(lerEstado(p.cfg.principal).delegacoes['T-012'].testador, 2);
   assert.equal(lerEstado(p.cfg.principal).delegacoes['T-012'].total, 2);
 
@@ -194,7 +196,7 @@ test('limites maxTestadorPorTask, maxRevisorPorTask e maxDelegacoesPorTask negam
     e.delegacoes = { 'T-012': { total: 3, testador: 0, revisor: 3, programador: 0 } };
   });
   const negRevisor = preparar({ cfg: p.cfg, agente: 'revisor', prompt: 'TASK: T-012\nrevisar', ia: 'claude', cli: 'kit' });
-  assert.ok(negRevisor.negar);
+  assert.match(negRevisor.negar || '', /limite de/);
   assert.equal(lerEstado(p.cfg.principal).delegacoes['T-012'].revisor, 3);
   assert.equal(lerEstado(p.cfg.principal).delegacoes['T-012'].total, 3);
 
@@ -202,7 +204,7 @@ test('limites maxTestadorPorTask, maxRevisorPorTask e maxDelegacoesPorTask negam
     e.delegacoes = { 'T-012': { total: 6, testador: 1, revisor: 1, programador: 4 } };
   });
   const negTotal = preparar({ cfg: p.cfg, agente: 'programador', prompt: 'TASK: T-012\nimplementar', ia: 'claude', cli: 'kit' });
-  assert.ok(negTotal.negar);
+  assert.match(negTotal.negar || '', /limite de/);
   assert.equal(lerEstado(p.cfg.principal).delegacoes['T-012'].total, 6);
 
   concluir(p.cfg, 'T-012', { forcar: 'teste' });
@@ -241,4 +243,55 @@ test('revisor em task unica com worktree .worktrees/T-012 sem PASTA resolve work
   const lote = preparar({ cfg: p.cfg, agente: 'revisor', prompt: 'TASK: T-012, T-013\nrevise lote', ia: 'claude', cli: 'kit' });
   assert.ok(lote.negar, 'deveria negar revisor em lote com worktree aberta');
   assert.match(lote.negar, /worktree|PASTA/i);
+});
+
+test('limite atingido nega; rodadas --zerar limpa delegacoes e a mesma delegacao eh permitida', (t) => {
+  const p = projeto({
+    arquivos: {
+      'docs/planos/cfop.md': `# Plano\n\n${taskMd({ id: 'T-012', risco: 'fiscal' })}`,
+      'src/cfop.mjs': 'export function validarCfop() { return ""; }\n',
+      'tests/cfop.test.mjs': '// teste\n',
+    },
+  });
+  t.after(p.fim);
+  const delegar = () => preparar({ cfg: p.cfg, agente: 'testador', prompt: 'TASK: T-012\nescreva testes', ia: 'claude', cli: 'kit' });
+
+  atualizar(p.cfg.principal, (e) => {
+    e.delegacoes = { 'T-012': { total: 2, testador: 2 } };
+  });
+  assert.match(delegar().negar || '', /limite de/);
+
+  const cli = fileURLToPath(new URL('../cli.mjs', import.meta.url));
+  execFileSync(process.execPath, [cli, 'rodadas', 'T-012', '--zerar'], { cwd: p.raiz, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
+
+  assert.equal(lerEstado(p.cfg.principal).delegacoes?.['T-012'], undefined, 'rodadas --zerar deveria remover delegacoes da task');
+  assert.equal(delegar().negar, undefined);
+});
+
+const projetoComPastaComum = (t) => {
+  const p = projeto({
+    git: true,
+    arquivos: {
+      'docs/planos/cfop.md': `# Plano\n\n${taskMd({ id: 'T-012', risco: 'fiscal', arq: 'src/cfop.mjs' })}\n${taskMd({ id: 'T-013', risco: 'fiscal', arq: 'src/outro.mjs' })}`,
+      'src/cfop.mjs': 'export function validarCfop(cfop) { return cfop ? "" : "erro"; }\n',
+    },
+  });
+  t.after(p.fim);
+  fs.mkdirSync(path.join(p.raiz, '.worktrees', 'T-012'), { recursive: true });
+  fs.appendFileSync(path.join(p.raiz, 'src/cfop.mjs'), '// ajuste\n');
+  return p;
+};
+
+test('pasta .worktrees/T-012 que nao eh worktree: revisor de task unica nao recebe worktree', (t) => {
+  const p = projetoComPastaComum(t);
+  const r = preparar({ cfg: p.cfg, agente: 'revisor', prompt: 'TASK: T-012\nrevise', ia: 'claude', cli: 'kit' });
+  assert.equal(r.negar, undefined);
+  assert.equal(lerEstado(p.cfg.principal).despachos.at(-1).worktree, null);
+});
+
+test('pasta .worktrees/T-012 que nao eh worktree: revisor em lote nao eh negado', (t) => {
+  const p = projetoComPastaComum(t);
+  const r = preparar({ cfg: p.cfg, agente: 'revisor', prompt: 'TASK: T-012, T-013\nrevise lote', ia: 'claude', cli: 'kit' });
+  assert.equal(r.negar, undefined);
+  assert.ok(r.prompt);
 });

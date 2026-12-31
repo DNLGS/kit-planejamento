@@ -91,6 +91,7 @@ export function analisarMetricas({ projeto = '', dias = 0, desde = '' } = {}) {
   let tokensEntrada = 0;
   let tokensSaida = 0;
   let tokensCache = 0;
+  let tokensGravacao = 0;
   let custoUsd = 0;
   let aprovados = 0;
   let reprovados = 0;
@@ -111,6 +112,7 @@ export function analisarMetricas({ projeto = '', dias = 0, desde = '' } = {}) {
     tokensEntrada += tIn;
     tokensSaida += tOut;
     tokensCache += tCache;
+    tokensGravacao += Number(x.tokens?.gravacao || 0);
     custoUsd += usd;
     if (x.task) tasksSet.add(`${x.projeto}|${x.task}`);
 
@@ -226,7 +228,7 @@ export function analisarMetricas({ projeto = '', dias = 0, desde = '' } = {}) {
   }
 
   const julgados = aprovados + reprovados + reprovadosAmbiente;
-  const totalEntradaComCache = tokensEntrada + tokensCache;
+  const totalEntradaComCache = tokensEntrada + tokensCache + tokensGravacao;
 
   return {
     filtro: { projeto: projeto || null, dias: dias || null, desde: corteIso || null },
@@ -248,6 +250,7 @@ export function analisarMetricas({ projeto = '', dias = 0, desde = '' } = {}) {
       tokensEntrada,
       tokensSaida,
       tokensCache,
+      tokensGravacao,
       taxaCacheHit: pct(tokensCache, totalEntradaComCache),
       custoUsd: arred(custoUsd, 4),
     },
@@ -316,7 +319,7 @@ export function formatarAnalise(d) {
   linhas.push(`  aprovação: ${aprovTxt}`);
   if (r.tokensEntrada || r.tokensSaida || r.tokensCache || r.custoUsd > 0) {
     const cacheTxt = r.taxaCacheHit !== null ? ` · cache hit ${r.taxaCacheHit}%` : '';
-    linhas.push(`  tokens: in ${fmtTok(r.tokensEntrada)} · out ${fmtTok(r.tokensSaida)} · cache ${fmtTok(r.tokensCache)}${cacheTxt}${r.custoUsd > 0 ? ` · ~$${r.custoUsd.toFixed(4)}` : ''}`);
+    linhas.push(`  tokens: in ${fmtTok(r.tokensEntrada)} · out ${fmtTok(r.tokensSaida)} · cache ${fmtTok(r.tokensCache)}${r.tokensGravacao ? ` · gravação ${fmtTok(r.tokensGravacao)}` : ''}${cacheTxt}${r.custoUsd > 0 ? ` · ~$${r.custoUsd.toFixed(4)}` : ''}`);
   } else {
     linhas.push('  tokens/custo: 0 (sem registros de token no período)');
   }

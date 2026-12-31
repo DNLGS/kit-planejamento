@@ -17,6 +17,7 @@ export default Plugin.define({
   id: "kit",
   async setup(ctx: any) {
     const { lerConfig } = await modulo("nucleo/config.mjs")
+    const { somarUso } = await modulo("nucleo/custo.mjs")
     const { preparar, vincular, encerrar } = await modulo("nucleo/despacho.mjs")
     const ev = await modulo("nucleo/eventos.mjs")
     const { emAndamento, lerEstado } = await modulo("nucleo/estado.mjs")
@@ -132,19 +133,22 @@ export default Plugin.define({
         const msgs: any[] = Array.isArray(r) ? r : r?.data || r?.messages || []
         const assistentes = msgs.filter((m) => m.type === "assistant" || m.role === "assistant")
         const ultima = assistentes.at(-1)
-        let entrada = 0
-        let saida = 0
-        let cache = 0
+        const respostas: any[] = []
         let modelo = ""
         for (const m of assistentes) {
           if (m?.model) modelo = String(m.model)
           const u = m?.usage || m?.tokens
           if (!u || typeof u !== "object") continue
-          entrada += Number(u.input ?? u.input_tokens ?? u.prompt_tokens ?? 0)
-          saida += Number(u.output ?? u.output_tokens ?? u.completion_tokens ?? 0)
-          cache += Number(u.cache?.read ?? u.cache_read_input_tokens ?? 0)
+          respostas.push({
+            id: m.id,
+            modelo,
+            entrada: Number(u.input ?? u.input_tokens ?? u.prompt_tokens ?? 0),
+            saida: Number(u.output ?? u.output_tokens ?? u.completion_tokens ?? 0),
+            cache: Number(u.cache?.read ?? u.cache_read_input_tokens ?? 0),
+            gravacao: Number(u.cache?.write ?? u.cache_creation_input_tokens ?? 0),
+          })
         }
-        const uso = entrada || saida || cache ? { modelo, entrada, saida, cache } : null
+        const uso = somarUso(respostas, "opencode")
         ev.formatarPendentes(cfg, sessionID)
         const res = encerrar(cfg, sessionID, (ultima?.content || []).filter((c: any) => c.type === "text").map((c: any) => c.text).join("\n"), { uso, cobrar: true })
         if (res?.cobrar) await ctx.session.prompt({ sessionID, text: `[kit] ${res.cobrar.texto}`, delivery: "queue" })

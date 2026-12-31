@@ -56,11 +56,11 @@ const AGENTES_SEM_LLM = new Set(['construtor', 'verificador']);
 const agentesLlm = () => Object.keys(PERFIS).filter((p) => !AGENTES_SEM_LLM.has(p));
 const ORCAMENTO_PAPEIS = new Set(['testador', 'programador', 'revisor']);
 
+// Pasta órfã (sem .git ou de outro projeto) não conta como worktree.
 function pastaWorktree(cfg, id) {
   const legado = path.join(path.dirname(cfg.principal), `wt-${path.basename(cfg.principal)}-${id}`);
-  if (fs.existsSync(legado)) return legado;
   const padrao = path.join(cfg.principal, '.worktrees', id);
-  return fs.existsSync(padrao) ? padrao : null;
+  return [legado, padrao].find((p) => fs.existsSync(path.join(p, '.git')) && mesmo(raizPrincipal(p), cfg.principal)) || null;
 }
 
 function prepararPedido({ cfg, agente, prompt, ia, cli, sessao }) {
@@ -326,7 +326,7 @@ export function encerrar(cfg, agenteId, resposta, extra = {}) {
   let anotar = false;
   let registrarAgora = false;
   let registrarUso = false;
-  const temUso = Boolean(extra.uso && (extra.uso.entrada || extra.uso.saida || extra.uso.cache || extra.uso.custoUsd));
+  const temUso = Boolean(extra.uso && (extra.uso.entrada || extra.uso.saida || extra.uso.cache || extra.uso.gravacao || extra.uso.custoUsd));
   const notasBrutas = base === 'escriba' ? [] : colher(texto);
   let notas = [];
   atualizar(cfg.principal, (e) => {

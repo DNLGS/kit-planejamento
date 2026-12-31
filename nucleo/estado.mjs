@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 
 const VAZIO = { sujo: {}, editou: {}, semBuild: {}, formatar: {}, contextoAviso: {}, cobrouBuild: {}, build: null, agentes: {}, rodadas: {}, reprocessos: {}, vereditos: {}, revisoesRapidas: {}, despachos: [], testes: null, provas: {}, buscas: [], filaTriada: null };
-const IGNORAR = 'estado.json\n*.lock\n*.tmp\nfila/\nbase/\nrelatorio-testes.md\nerros.log\npendencias.json\npausar.flag\n';
+const IGNORAR = 'estado.json\nestado.json.corrompido\n*.lock\n*.tmp\nfila/\nbase/\nrelatorio-testes.md\nerros.log\npendencias.json\npausar.flag\n';
 const pasta = (raiz) => path.join(raiz, '.kit');
 
 export function lerPendencias(raiz) {
@@ -21,6 +21,16 @@ export function garantirPasta(raiz) {
   fs.mkdirSync(pasta(raiz), { recursive: true });
   const ig = path.join(pasta(raiz), '.gitignore');
   if (!fs.existsSync(ig)) fs.writeFileSync(ig, IGNORAR);
+  else {
+    // .gitignore de versão antiga do kit: só acrescenta a linha que falta.
+    try {
+      const atual = fs.readFileSync(ig, 'utf8');
+      if (!atual.split('\n').some((l) => l.trim() === 'estado.json.corrompido')) {
+        const eol = atual.includes('\r\n') ? '\r\n' : '\n';
+        fs.appendFileSync(ig, `${atual && !atual.endsWith('\n') ? eol : ''}estado.json.corrompido${eol}`);
+      }
+    } catch { /* best-effort: não derruba quem chama */ }
+  }
   return pasta(raiz);
 }
 
