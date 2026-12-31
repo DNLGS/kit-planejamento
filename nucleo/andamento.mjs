@@ -7,10 +7,9 @@ import { candidatos } from './arquivo.mjs';
 import { faltaBuild } from './build.mjs';
 import { barras, ehDocumento, mesmo, noCheckout } from './caminhos.mjs';
 import { registrarEdicao } from './despacho.mjs';
-import { atualizar, emAndamento, lerEstado } from './estado.mjs';
+import { atualizar, emAndamento, lerEstado, lerPendencias } from './estado.mjs';
 import { disjuntor, listarMelhorias } from './melhorias.mjs';
 import { vault } from './obsidian.mjs';
-import { lerPendencias } from './rodar.mjs';
 import { acharTask, direta, listarTasks, marcarFeitas, prontas, reabrirTask, revisaoDispensavel } from './tarefas.mjs';
 
 export function resumo(cfg, { curto = false } = {}) {
