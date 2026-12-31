@@ -185,7 +185,7 @@ Leia antes de instalar: algumas travas valem em **todos** os projetos, e o `/kit
 
 - O PR vai para a branch padrão do repositório. Se você está em `develop`, `staging`, `homolog` ou `release`, vai para ela mesma.
 - Leva **todos** os commits locais que ainda não estão no remoto, inclusive os seus. Merge na branch padrão pode disparar deploy, se o repositório tiver.
-- Sem CI no repositório, o PR fica aberto para você fazer o merge; só o que muda apenas documentos entra direto.
+- Sem CI no repositório, o kit faz o merge sozinho, com a suíte local verde e a varredura de segredos feita. Com `"mergeSemCi": false`, o PR fica aberto para você; só o que muda apenas documentos entra direto. Se há CI de PR e nenhum check aparece, ele não faz o merge e avisa.
 - Não publica com suíte ou build vermelho, conflito, CI reprovado, arquivo de segredo nos commits ou chave e token de formato conhecido (GitHub, AWS, Google, Stripe, chave privada...) dentro de qualquer arquivo. Senha comum escrita no código ele não reconhece.
 - Não passa por cima de aprovação obrigatória: o PR fica aberto.
 
@@ -194,7 +194,8 @@ Leia antes de instalar: algumas travas valem em **todos** os projetos, e o `/kit
 | Opção | Efeito |
 |---|---|
 | `"publicarAoConcluir": false` | fica no commit local, sem PR |
-| `"mergeSemCi": true` | faz o merge mesmo em repositório sem CI |
+| `"mergeSemCi": false` | em repositório sem CI, deixa o PR aberto para você fazer o merge (o padrão, `true`, faz o merge) |
+| `"publicacao": { "modo": "direto" }` | push direto na branch atual, sem PR/MR; as mesmas conferências valem (o padrão, `auto`, usa PR/MR) |
 | `"compilarAoEncerrar": false` | não chama o construtor ao encerrar |
 | `"testarAoEncerrar": false` | não roda a suíte ao encerrar |
 | `"autocorrigir": { "ativo": false }` | não tenta corrigir o próprio kit no `/kit-rodar` |
@@ -337,7 +338,7 @@ Depois de instalar, o comando global `kit` fica disponível em `~/.local/bin` (o
 
 **Publicar e desfazer**
 
-- `publicar ["<título>"]`: PR/MR, merge (`"publicacao": { "estrategia": "auto|merge|squash|rebase", "provedor": "auto|github|gitlab" }`) e pull dos commits locais. Pode repetir: continua o PR/MR aberto
+- `publicar ["<título>"]`: PR/MR, merge (`"publicacao": { "estrategia": "auto|merge|squash|rebase", "provedor": "auto|github|gitlab", "modo": "auto|pr|direto" }`) e pull dos commits locais. Pode repetir: continua o PR/MR aberto
 - `desfazer <T-012> [--sem-git] [--simular]`: reverte com segurança (`git revert`) uma task concluída, reabre o checkbox no plano e limpa vereditos/rodadas
 - `limpar [--simular] [--worktrees] [--temp] [--logs] [--tudo]`: remove worktrees/branches órfãs, temporários antigos sem lock ativo e rotaciona logs (`melhorias.jsonl`, `custo.jsonl`, `atividade.jsonl`)
 

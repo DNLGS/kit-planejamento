@@ -469,7 +469,7 @@ const COMANDOS = {
     const [acao, valor] = args;
     if (acao === 'anotar') {
       if (!valor) throw new Error('use: melhorias anotar "<o que houve no kit e a sugestão>"');
-      if (!registrar(lerConfig(process.cwd()), { tipo: 'sugestao', texto: args.slice(1).join(' ') })) throw new Error('não consegui gravar a anotação');
+      if (!registrar(lerConfig(process.cwd()), { tipo: 'sugestao', texto: args.slice(1).join(' '), estrito: true })) return dizer('já havia registro equivalente na caixa');
       return dizer('anotado para corrigir depois');
     }
     if (acao === 'resolver') {
@@ -479,7 +479,7 @@ const COMANDOS = {
     if (acao) throw new Error('use: melhorias [anotar "<texto>" | resolver <código,código|todas> [--normal]]');
     const lista = listarMelhorias();
     if (!lista.length) return dizer('Nenhuma falha ou sugestão sobre o kit.');
-    dizer(lista.map((g) => `[${g.chave}] ${[g.voltou && `VOLTOU (corrigido em ${g.voltou.slice(0, 10)})`, g.normal && 'NORMAL (trava já avaliada)', g.tipo, `${g.vezes}x`, g.projetos.join(', '), g.agente, g.ia, g.quando.slice(0, 10), g.kit && `kit ${g.kit}`].filter(Boolean).join(' · ')}\n  ${g.texto}${g.alvo ? `\n  em: ${g.alvo}` : ''}`).join('\n'));
+    dizer(lista.map((g) => `[${g.chave}] ${[g.voltou && `VOLTOU (corrigido em ${g.voltou.slice(0, 10)})`, g.normal && 'NORMAL (trava já avaliada)', g.anteriorInstalacao && 'pré-instalação', g.tipo, `${g.vezes}x`, g.projetos.join(', '), g.agente, g.ia, g.quando.slice(0, 10), g.kit && `kit ${g.kit}`].filter(Boolean).join(' · ')}\n  ${g.texto}${g.alvo ? `\n  em: ${g.alvo}` : ''}`).join('\n'));
     if (cheia()) dizer('AVISO: caixa cheia, bloqueios novos não são guardados até você resolver itens');
   },
 

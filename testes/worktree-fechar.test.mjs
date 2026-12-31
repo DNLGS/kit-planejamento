@@ -71,22 +71,35 @@ test('integrar() sem user.name/user.email git globais commita e integra normalme
 
   aprovarRevisor(p.cfg.principal, 'T-012');
 
-  const oldHome = process.env.HOME;
-  const oldUserProfile = process.env.USERPROFILE;
-  const oldNoSystem = process.env.GIT_CONFIG_NOSYSTEM;
-  process.env.GIT_CONFIG_NOSYSTEM = '1';
-  process.env.HOME = p.raiz;
-  process.env.USERPROFILE = p.raiz;
-  t.after(() => {
-    process.env.HOME = oldHome;
-    process.env.USERPROFILE = oldUserProfile;
-    if (oldNoSystem === undefined) delete process.env.GIT_CONFIG_NOSYSTEM;
-    else process.env.GIT_CONFIG_NOSYSTEM = oldNoSystem;
-  });
+  // Sem isto o git deduz a identidade pelo usuário e nome da máquina, e o fallback nunca é exercitado.
+  git(p.raiz, 'config', 'user.useConfigOnly', 'true');
+  const ambiente = {
+    GIT_CONFIG_NOSYSTEM: '1',
+    GIT_CONFIG_GLOBAL: path.join(p.raiz, '.git', 'sem-config-global'),
+    GIT_AUTHOR_NAME: undefined,
+    GIT_AUTHOR_EMAIL: undefined,
+    GIT_COMMITTER_NAME: undefined,
+    GIT_COMMITTER_EMAIL: undefined,
+    EMAIL: undefined,
+  };
+  const definir = (vars) => {
+    for (const [k, v] of Object.entries(vars)) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+  };
+  const anterior = Object.fromEntries(Object.keys(ambiente).map((k) => [k, process.env[k]]));
+  t.after(() => definir(anterior));
+  definir(ambiente);
+
+  for (const ident of ['GIT_AUTHOR_IDENT', 'GIT_COMMITTER_IDENT']) {
+    assert.throws(() => execFileSync('git', ['-C', destino, 'var', ident], { stdio: 'pipe', windowsHide: true }), `${ident} não pode existir na fixture`);
+  }
 
   const msg = integrar(p.cfg, 'T-012');
   assert.match(msg, /T-012 integrada/);
   assert.ok(fs.existsSync(path.join(p.raiz, 'src/cfop.mjs')));
+  assert.equal(git(p.raiz, 'log', '-1', '--format=%an <%ae> | %cn <%ce>'), 'kit-agentes <kit-agentes@localhost> | kit-agentes <kit-agentes@localhost>');
 });
 
 test('integrar() com MERGE_HEAD ou CHERRY_PICK_HEAD preso no principal falha com mensagem clara antes do cherry-pick', (t) => {
@@ -149,6 +162,12 @@ test('fecharLote() com commit vindo só de integrar(), commitMsg e publicarAoCon
     },
   });
   t.after(p.fim);
+  // docs/ fora do git: concluir e arquivar não deixam nada pendente e o único commit é o de integrar().
+  git(p.raiz, 'rm', '-rq', '--cached', 'docs');
+  git(p.raiz, 'commit', '-qm', 'docs fora do git');
+  fs.mkdirSync(path.join(p.raiz, '.git', 'info'), { recursive: true });
+  fs.appendFileSync(path.join(p.raiz, '.git', 'info', 'exclude'), '\n/docs/\n');
+  const base = git(p.raiz, 'rev-parse', 'HEAD');
   const wt = criar(p.cfg, 'T-001');
   fs.writeFileSync(path.join(wt, 'src/a.mjs'), 'export const a = 1;\n');
   aprovarRevisor(p.cfg.principal, 'T-001');
@@ -157,5 +176,9 @@ test('fecharLote() com commit vindo só de integrar(), commitMsg e publicarAoCon
   const r = fecharLote(p.cfg, { ids: ['T-001'], commitMsg: 'T-001: criar a' });
   assert.equal(r.ok, true, r.texto);
   assert.ok(fs.existsSync(pastaDe(p.cfg, 'T-001')) === false);
+  assert.equal(r.commit, null, r.texto);
+  assert.ok(r.texto.includes('COMMIT: nenhuma alteração pendente'), r.texto);
+  assert.deepEqual(r.integradas, ['T-001']);
+  assert.equal(git(p.raiz, 'log', '--format=%s', `${base}..HEAD`), 'T-001: Primeira task');
   assert.ok(r.texto.includes('PUBLICAR:'), r.texto);
 });

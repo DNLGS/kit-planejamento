@@ -289,11 +289,14 @@ const semBoolSelectString = (s) => (/^select-string\s+/i.test(s)
 const semSeguroBusca = (s) => semBoolSelectString(semLiteralBusca(s));
 const EH_BUSCA = /\b(grep|rg|select-string)\b/i;
 const BUSCA_SHELL = /^(git(?:\s+-C\s+(?:"[^"$`\r\n]+"|'[^'\r\n]+'|[^\s"'`$;|&<>]+))?\s+(?:grep\s+|ls-files(?:\s+|$)|diff(?:\s+|$)|show(?:\s+|$)|status(?:\s+|$)|log(?:\s+|$))|(?:rg|grep|select-string)\s+|(?:get-childitem|gci)(?:\s+|$))/i;
-const BUSCA_PERIGOSA = /(?:^|\s)(--pre(?:-glob)?|--no-index|--open-files-in-pager|--ext-diff|--output|-O|-Force)(?:=|\s|$)/i;
+const BUSCA_PERIGOSA = /(?:^|\s)(--pre(?:-glob)?|--no-index|--open-files-in-pager|--ext-diff|--output|-Force)(?:=|\s|$)/i;
+// Maiúscula importa: -O abre programa ou lê arquivo de ordem; -o só mostra o trecho achado.
+const FLAG_O = /(?:^|\s)-O(?:=|\s|$)/;
 const GIT_CONFIG_FLAG = /(?:^|\s)-c(?:=|\s|$)/;
 const FLAG_PADRAO = /^(-e|--regexp|-Pattern)$/i;
 // Pipes somente-leitura seguros de formatação/recorte no fim de consultas (sem scriptblock, sem $(), sem redirecionamento).
-const PIPE_LEITURA_SEGURO = /(?:\s*\|\s*(?:Select-Object(?:\s+(?:-(?:First|Last|Skip)\s+\d+|-(?:ExpandProperty|Property)\s+[A-Za-z_][\w,]*|-Unique|[A-Za-z_][\w]*(?:,[A-Za-z_][\w]*)*))*|Measure-Object(?:\s+-[A-Za-z]+)*|Sort-Object(?:\s+(?:-[A-Za-z]+|[A-Za-z_]\w*))*|(?:head|tail)(?:\s+-n?\s*\d+|\s+-\d+)?|wc(?:\s+-[lwcm]+)?))+$/i;
+// Só espaço e tab: quebra de linha começa outro comando.
+const PIPE_LEITURA_SEGURO = /(?:[ \t]*\|[ \t]*(?:Select-Object(?:[ \t]+(?:-(?:First|Last|Skip)[ \t]+\d+|-(?:ExpandProperty|Property)[ \t]+[A-Za-z_]\w*(?:,[ \t]*[A-Za-z_]\w*)*|-Unique|[A-Za-z_]\w*(?:,[ \t]*[A-Za-z_]\w*)*))*|Measure-Object(?:[ \t]+-[A-Za-z]+)*|Sort-Object(?:[ \t]+(?:-[A-Za-z]+|[A-Za-z_]\w*))*|(?:head|tail)(?:[ \t]+-n?[ \t]*\d+|[ \t]+-\d+)?|wc(?:[ \t]+-[lwcm]+)?))+$/i;
 const PIPE_WHERE_SEGURO = /\s*\|\s*(?:Where-Object|where|\?)\s*\{([^{}]*)\}\s*$/i;
 
 export function ehFiltroLineNumberSeguro(bloco) {
@@ -323,6 +326,52 @@ export function ehFiltroLineNumberSeguro(bloco) {
   return temLineNumber && nivel === 0;
 }
 
+const LITERAL_FILTRO = '(?:\'[^\'\\r\\n]*\'|"[^"$`\\r\\n]*"|[\\p{L}\\p{N}_./:=+][\\p{L}\\p{N}_./:=+-]*)';
+const ARG_SELECT_STRING = new RegExp(`[ \\t]+(?:-(?:SimpleMatch|CaseSensitive|NotMatch|AllMatches|List|Quiet|Raw|NoEmphasis)(?::\\$(?:true|false))?|-Context[ \\t]+\\d+(?:,[ \\t]*\\d+)?|(?:-Pattern[ \\t]+)?(${LITERAL_FILTRO}(?:,[ \\t]*${LITERAL_FILTRO})*))(?=[ \\t]|$)`, 'iuy');
+
+// Só flags que filtram a entrada do pipe e um único padrão: o segundo argumento solto do Select-String é -Path e leria arquivo.
+function ehFiltroSelectStringSeguro(args) {
+  const texto = args.trimEnd();
+  let pos = 0;
+  let padroes = 0;
+  while (pos < texto.length) {
+    ARG_SELECT_STRING.lastIndex = pos;
+    const m = ARG_SELECT_STRING.exec(texto);
+    if (!m) return false;
+    if (m[1] !== undefined) padroes++;
+    pos = ARG_SELECT_STRING.lastIndex;
+  }
+  return padroes === 1;
+}
+
+// Tira o último estágio "| Select-String ..." seguro; devolve o comando igual se não houver.
+function semSelectStringFinal(cmd) {
+  // \" (bash; aqui já chega como /", pela troca de barras) e aspas curvas (PowerShell) fecham ou abrem texto em lugar diferente do que se lê aqui.
+  if (/[\\/]"|[‘’‚‛“”„]/.test(cmd)) return cmd;
+  // Aspas viram "_" do mesmo tamanho: o que sobra de "|" é pipe de verdade.
+  const semAspas = cmd.replace(/'[^'\r\n]*'|"[^"\r\n]*"/g, (s) => '_'.repeat(s.length));
+  const corte = semAspas.lastIndexOf('|');
+  if (corte < 0) return cmd;
+  const m = cmd.slice(corte).match(/^\|[ \t]*Select-String(?=[ \t])([^\r\n]*)$/i);
+  return m && ehFiltroSelectStringSeguro(m[1]) ? cmd.slice(0, corte).trim() : cmd;
+}
+
+// No bash, \' e \" não abrem nem fecham texto: em "git grep \' | node \'" o pipe é de verdade, embora pareça estar entre aspas.
+// Usa o comando antes da troca de barras, para não confundir com pasta terminada em "/" ("src/").
+function aspaEscapadaEscondePipe(bruto) {
+  if (!/\\['"]/.test(bruto)) return false;
+  const fora = bruto.replace(/\\.|'[^']*'|"(?:\\.|[^"\\])*"/g, (s) => (s[0] === '"' && /[$`]/.test(s) ? s : ''));
+  return /[|;&<>`]|\$\(/.test(fora);
+}
+
+// "git grep -O<programa>" executa o programa. Vale colado (-Onode), agrupado (-nOnode), abreviado (--op=node) e com aspas ou barra no meio.
+// Depois de -e, -f, -A, -B, -C e -m, o resto da palavra é valor, não flag.
+function gitGrepAbrePrograma(cmd) {
+  return (cmd.match(/(?:"[^"]*"|'[^']*'|[^\s"'])+/g) || [])
+    .map((p) => p.replace(/["'\\/]/g, ''))
+    .some((p) => /^--op/.test(p) || /^-[^-efABCm]*O/.test(p));
+}
+
 // Perfis de código (qualquer um fora de docs-only) podem rodar consulta/busca/git somente-leitura no projeto/worktree.
 function ehBuscaLivreSegura(ctx, perfil, cmd) {
   if (perfil.le === 'docs') return false;
@@ -336,9 +385,11 @@ function ehBuscaLivreSegura(ctx, perfil, cmd) {
       baseCmd = baseCmd.slice(0, whereM.index).trim();
       continue;
     }
+    const semFiltro = semSelectStringFinal(baseCmd);
+    if (semFiltro !== baseCmd) { baseCmd = semFiltro; continue; }
     break;
   }
-  if (!BUSCA_SHELL.test(baseCmd) || BUSCA_PERIGOSA.test(baseCmd) || GIT_CONFIG_FLAG.test(baseCmd)) return false;
+  if (!BUSCA_SHELL.test(baseCmd) || BUSCA_PERIGOSA.test(baseCmd) || FLAG_O.test(baseCmd) || GIT_CONFIG_FLAG.test(baseCmd)) return false;
   if (META.test(semSeguroBusca(baseCmd))) return false;
   const raiz = path.resolve(ctx.worktree || ctx.cfg.raiz);
   const gitC = baseCmd.match(/^git\s+-C\s+("[^"$`\r\n]+"|'[^'\r\n]+'|[^\s"'`$;|&<>]+)\s+(grep|ls-files|diff|show|status|log)(?:\s+|$)/i);
@@ -348,6 +399,7 @@ function ehBuscaLivreSegura(ctx, perfil, cmd) {
     if (relativo(raiz, path.resolve(ctx.dir || raiz, pasta)) === null) return false;
   }
   const gitGrep = Boolean(gitC && gitC[2].toLowerCase() === 'grep') || /^git\s+grep\s+/i.test(baseCmd);
+  if (gitGrep && gitGrepAbrePrograma(baseCmd)) return false;
   const tokens = baseCmd.match(/"[^"]*"|'[^']*'|\S+/g) || [];
   for (let i = 1; i < tokens.length; i++) {
     const t = tokens[i].replace(/^["']|["']$/g, '');
@@ -518,10 +570,11 @@ function rodar(ctx, perfil) {
   const lista = Object.values(comandosDe(perfil, ctx));
   // O comando encadeado do config continua valendo inteiro.
   const inteiros = perfil.shell.map((k) => ctx.cfg.comandos[k]?.trim()).filter(Boolean);
+  const bruto = cmd;
   cmd = normal(cmd);
   const doKit = rodarKit(ctx, perfil, cmd, dir);
   if (doKit !== undefined) return doKit;
-  if (ehBuscaLivreSegura({ ...ctx, dir }, perfil, cmd) || ehBuscaEscopadaSegura({ ...ctx, dir }, perfil, cmd)) return null;
+  if (!aspaEscapadaEscondePipe(bruto) && (ehBuscaLivreSegura({ ...ctx, dir }, perfil, cmd) || ehBuscaEscopadaSegura({ ...ctx, dir }, perfil, cmd))) return null;
   if ([...lista, ...inteiros].map(normal).some((c) => {
     if (cmd === c) return true;
     if (!cmd.startsWith(`${c} `)) return false;

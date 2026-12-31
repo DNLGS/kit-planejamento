@@ -98,10 +98,11 @@ export const PADRAO = {
   normalizarDelphi: true,
   // Com origin no GitHub/GitLab: PR/MR, merge e pull depois do commit.
   publicarAoConcluir: true,
-  // false: sem CI no PR, ele fica aberto para o usuário (só documentos entra direto).
-  mergeSemCi: false,
+  // true: sem CI no PR, o kit faz o merge sozinho. false: ele fica aberto para o usuário (só documentos entra direto).
+  mergeSemCi: true,
   // estrategia: auto | merge | squash | rebase · provedor: auto | github | gitlab
-  publicacao: { estrategia: 'auto', provedor: 'auto' },
+  // modo: auto | pr (abre PR/MR e faz o merge) | direto (push na branch base, sem gh nem glab)
+  publicacao: { estrategia: 'auto', provedor: 'auto', modo: 'auto' },
   // Notificações do /kit-rodar ao terminar, pausar por crítico ou disparar disjuntor.
   notificacoes: { ativo: false, desktop: true, som: false, webhook: '', eventos: ['fim', 'critico', 'disjuntor', 'autocorrecao', 'erro'] },
   // Agentes de fora do kit que o orquestrador pode chamar.

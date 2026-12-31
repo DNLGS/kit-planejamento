@@ -6,6 +6,9 @@
   "bin": { "kit": "cli.mjs" },
   "files": ["cli.mjs", "nucleo", "textos", "adaptadores"],
   "engines": { "node": ">=22" },
-  "scripts": { "test": "node --test \"testes/*.test.mjs\"" },
+  "scripts": {
+    "test": "node --test --test-concurrency=4 \"testes/*.test.mjs\"",
+    "test:rapido": "node --test --test-concurrency=4 testes/seguranca.test.mjs testes/trava.test.mjs testes/pacote-confiabilidade.test.mjs testes/escopo-busca-segura.test.mjs testes/melhorias-dedup.test.mjs testes/resiliencia-estado-hook.test.mjs testes/limites-chamadas-ia.test.mjs"
+  },
   "private": true
 }

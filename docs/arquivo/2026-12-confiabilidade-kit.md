@@ -126,7 +126,7 @@ ACEITE
 - PRONTO: `node --test testes/diff-sem-git.test.mjs` verde
 
 ### T-006: Suíte de invariantes prompt-código, Windows e paridade entre adaptadores
-- [ ] Concluída
+- [x] Concluída
 - TIPO: teste · DEP: T-001, T-002, T-003, T-004, T-005 · RISCO: baixo
 - OBJ: garantir por teste automatizado invariantes de prompts, Windows, zero deps, regressões da caixa e paridade entre hooks Claude e Antigravity
 - LIB: nenhuma

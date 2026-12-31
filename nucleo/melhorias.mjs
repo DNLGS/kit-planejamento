@@ -89,7 +89,8 @@ export function anexar(f, item) {
 
 // Nunca lança: coletar não pode derrubar uma trava nem o trabalho. Devolve se gravou.
 // Item já marcado como --normal (exceto erro interno) não volta a ser adicionado à caixa.
-export function registrar(cfg, { tipo, texto, alvo, ia = '', agente = '' }) {
+// `estrito` (só a CLI) relança a falha de gravação, para não confundir com duplicata.
+export function registrar(cfg, { tipo, texto, alvo, ia = '', agente = '', estrito = false }) {
   if (process.env.KIT_SEM_REGISTRO) return false;
   try {
     const item = { quando: new Date().toISOString(), tipo, projeto: path.basename(cfg.principal || cfg.raiz), ia, agente, kit: versaoKit(), texto: limpar(texto, 600), alvo: limpar(alvo, 300) };
@@ -111,7 +112,8 @@ export function registrar(cfg, { tipo, texto, alvo, ia = '', agente = '' }) {
     if (cheia()) rotacionarMelhorias();
     anexar(arquivo(), item);
     return true;
-  } catch {
+  } catch (e) {
+    if (estrito) throw e;
     return false;
   }
 }

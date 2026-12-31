@@ -5,7 +5,7 @@ STACK: Node.js >=22 (ESM `.mjs`, zero dependências externas) · `node:test` · 
 
 COMANDOS:
 - test: `npm test` (suíte completa) ou `node --test testes/<arquivo>.test.mjs` (alvo único)
-- testReport: `node --test --test-reporter=junit --test-reporter-destination={dir}/r.xml "testes/*.test.mjs"`
+- testReport: `node --test --test-concurrency=4 --test-reporter=junit --test-reporter-destination={dir}/r.xml "testes/*.test.mjs"`
 - build: nenhum (ESM puro)
 - rodar: `node cli.mjs <comando>` · reinstalar na máquina: `node cli.mjs instalar`
 
