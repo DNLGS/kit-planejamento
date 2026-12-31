@@ -150,12 +150,17 @@ function saidaPropria(abs, e) {
   return undefined;
 }
 
-export function tratar(e) {
-  const evento = e.hook_event_name;
-  let cfg = lerConfig(process.env.CLAUDE_PROJECT_DIR || e.cwd);
+export function configDe(e, { projeto } = {}) {
+  const cfg = lerConfig(projeto || process.env.CLAUDE_PROJECT_DIR || e.cwd);
   const aqui = lerConfig(e.cwd);
   // Sessão aberta numa worktree do projeto trabalha nela. A de task (.worktrees/) é só do subagente.
-  if (!cfg.ativo || (aqui.ativo && mesmo(aqui.principal, cfg.principal) && /[\\/]\.claude[\\/]worktrees[\\/]/.test(aqui.raiz))) cfg = aqui;
+  return !cfg.ativo || (aqui.ativo && mesmo(aqui.principal, cfg.principal) && /[\\/]\.claude[\\/]worktrees[\\/]/.test(aqui.raiz)) ? aqui : cfg;
+}
+
+// `projeto` vem do servidor de hooks, que atende várias sessões e não pode confiar no próprio ambiente.
+export function tratar(e, { projeto } = {}) {
+  const evento = e.hook_event_name;
+  const cfg = configDe(e, { projeto });
   const saida = (o) => ({ hookSpecificOutput: { hookEventName: evento, ...o } });
   const t = e.tool_input || {};
 
@@ -233,17 +238,49 @@ export function tratar(e) {
   return null;
 }
 
+const anotarErro = (e, onde, erro) => {
+  try { registrarErro(lerConfig(e.cwd), 'claude', onde, erro); } catch { /* sem onde registrar */ }
+};
+
+// Erro do kit: trava o subagente, mas não o agente principal.
+export function falhar(e, erro) {
+  anotarErro(e, `${e.hook_event_name} ${e.tool_name || ''}`.trim(), erro);
+  if (e.hook_event_name !== 'PreToolUse' || !e.agent_id) return null;
+  return { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: `[kit] erro interno: ${erro.message}. Devolva ao orquestrador` } };
+}
+
+// Devolve true quando o servidor tinha caído e o agente precisa saber. Falha aqui não impede as regras do evento.
+async function manterServidor(e) {
+  const evento = e.hook_event_name;
+  const abre = ['SessionStart', 'UserPromptSubmit'].includes(evento);
+  if (!abre && !['Stop', 'SubagentStop'].includes(evento)) return false;
+  try {
+    const { garantirServidor, registrarSessao } = await import('../../nucleo/servidor-hooks.mjs');
+    if (abre) registrarSessao(e.session_id, process.env.CLAUDE_PROJECT_DIR || e.cwd);
+    const r = await garantirServidor();
+    if (r === 'falhou') throw new Error('o servidor de hooks não subiu');
+    // stop_hook_active: já foi barrado uma vez; servidor que cai sempre não pode prender a sessão.
+    return r === 'voltou' && evento === 'Stop' && !e.stop_hook_active;
+  } catch (erro) {
+    anotarErro(e, `${evento} servidor`, erro);
+    return false;
+  }
+}
+
 if (process.argv[1] && path.resolve(process.argv[1]) === import.meta.filename) {
   let e = {};
+  let voltou = false;
+  let r;
   try {
     e = JSON.parse(fs.readFileSync(0, 'utf8'));
-    const r = tratar(e);
-    if (r) process.stdout.write(JSON.stringify(r));
+    voltou = await manterServidor(e);
+    r = tratar(e);
   } catch (erro) {
-    try { registrarErro(lerConfig(e.cwd), 'claude', `${e.hook_event_name} ${e.tool_name || ''}`.trim(), erro); } catch { /* sem onde registrar */ }
-    // Erro do kit: trava o subagente, mas não o agente principal.
-    if (e.hook_event_name === 'PreToolUse' && e.agent_id) {
-      process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: `[kit] erro interno: ${erro.message}. Devolva ao orquestrador` } }));
-    }
+    r = falhar(e, erro);
   }
+  if (voltou) {
+    const aviso = '[kit] o servidor de hooks tinha caído e já voltou. Se alguma ferramenta foi bloqueada por isso, repita a chamada; se não, encerre';
+    r = { ...r, decision: 'block', reason: [r?.reason, aviso].filter(Boolean).join('\n') };
+  }
+  if (r) process.stdout.write(JSON.stringify(r));
 }
