@@ -52,7 +52,7 @@ Task de exclusão, instalação de lib ou comando fora do kit: você faz. Só pe
 11. PUBLICAR (salvo `sem commits` ou se o usuário pediu sem PR): `{{KIT}} publicar "<título do PR>"`, sem pedir OK
    - Faz tudo: junta a base, push, PR, espera o CI, merge e atualiza este checkout. Pode levar 10 min: use o maior tempo limite do shell. Não faça push, PR nem merge à mão.
    - Sem remoto, sem GitHub ou desligado na config → ele avisa e fica no commit local. Não é erro; diga no FIM.
-   - PR aberto porque não há CI → não é erro e o merge é do usuário: siga e dê o link no FIM. Não faça o merge nem ligue `mergeSemCi` por conta própria.
+   - Sem CI, o kit faz o merge sozinho. O PR só fica aberto por falta de CI com `mergeSemCi: false` → não é erro e o merge é do usuário: siga e dê o link no FIM. Não faça o merge nem ligue `mergeSemCi` por conta própria.
    - Segredo nos commits → pare e mostre arquivo e commit, sem repetir o valor. Refazer o histórico e trocar a chave é com o usuário.
    - Pediu suíte ou build (veio código novo da base) → passo 5, depois repita `publicar`.
    - Conflito → junte a base, resolva os arquivos deste trabalho, passo 5 e repita. Conflito em arquivo de outra pessoa que você não sabe desempatar → deixe o commit local e avise.

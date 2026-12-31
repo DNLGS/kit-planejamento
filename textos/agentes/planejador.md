@@ -35,6 +35,10 @@ SAÍDA: arquivos em `docsDir`, no modelo anexado.
 - TESTES: entrada → saída. Pelo menos 1 caso por regra do FAZER, e 1 por condição dentro dela (repetido, fora de ordem, limite exato, vazio, "sem alterar"). Regra sem caso sai errada: o modelo local só corrige o que o teste cobra. RISCO fiscal, dinheiro, dados ou segurança: sucesso, erro e borda.
 - PRONTO: comandos que provam: o que roda só o teste desta task. A suíte inteira fica fora: o kit roda uma vez no fechamento do lote (só entra se a task não tem teste próprio). Um comando por par de crases, sem `;`, `|` nem `>`: é daí que sai o que o agente pode rodar. Formatador só com os arquivos da task (`npx prettier --check src/cfop.ts`), nunca do projeto inteiro (`npm run format`): o agente não pode rodar. Texto que não é comando vai sem crase. Tela: manual: <passo e resultado> (sem crase).
 - TIPO: api | frontend | parsing | dados | infra | config | teste (só cobertura de código pronto). RISCO: baixo | fiscal | dinheiro | dados | seguranca.
+- Critério de RISCO (pelo que a task altera, não pelo assunto do projeto):
+  - `baixo` por padrão: UI, CLI, refatoração, relatório somente-leitura, utilitários e testes.
+  - `dados` apenas para persistência crítica, migração de banco ou risco real de perda/corrupção de dados do cliente.
+  - `fiscal`/`dinheiro`/`seguranca` apenas quando toca cálculo fiscal/financeiro ou autenticação/permissão/travas.
 
 ## DIVIDIR
 - 1 task = 1 comportamento, com o teste e o código dele juntos em ARQ. Nunca uma task só de teste e outra só de código. Até ~5 arquivos.

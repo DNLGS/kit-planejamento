@@ -1,5 +1,6 @@
 // Leva os commits locais ao GitHub ou GitLab: traz a base, abre o PR/MR, espera o CI, faz o merge e atualiza este checkout.
 // Pode ser repetido: reaproveita o PR/MR aberto e continua de onde parou.
+// Com publicacao.modo "direto", as mesmas conferências valem, mas o push vai na branch base, sem PR/MR.
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -28,17 +29,18 @@ const INTERMEDIARIA = /^(dev|develop|development|desenvolvimento|homolog\w*|hml|
 const ESTRATEGIAS = new Set(['auto', 'merge', 'squash', 'rebase']);
 
 // O que cada commit acrescentou, por arquivo: [{ arquivo, commit, texto }].
+// Commit de merge vem no formato combinado (--cc): uma coluna por pai, e "+" em todas é linha escrita na resolução.
 function acrescimos(log) {
   const r = [];
   let commit = '';
   let atual = null;
   let cabecalho = false;
+  let mais = '+';
   for (const linha of log.split('\n')) {
-    if (linha.startsWith('\0')) { commit = linha.slice(1).trim(); atual = null; } else if (linha.startsWith('diff --git ')) { cabecalho = true; atual = null; } else if (cabecalho && linha.startsWith('+++ ')) {
+    if (linha.startsWith('\0')) { commit = linha.slice(1).trim(); atual = null; } else if (/^diff --(git|cc|combined) /.test(linha)) { cabecalho = true; atual = null; } else if (cabecalho && linha.startsWith('+++ ')) {
       atual = { arquivo: linha.slice(4).trim().replace(/^"?b\//, '').replace(/"$/, ''), commit, texto: '' };
       r.push(atual);
-    } else if (linha.startsWith('@@')) cabecalho = false;
-    else if (atual && !cabecalho && linha.startsWith('+')) atual.texto += `${linha.slice(1)}\n`;
+    } else if (linha.startsWith('@@')) { cabecalho = false; mais = '+'.repeat(linha.match(/^@+/)[0].length - 1); } else if (atual && !cabecalho && linha.startsWith(mais)) atual.texto += `${linha.slice(mais.length)}\n`;
   }
   return r;
 }
@@ -60,9 +62,24 @@ function escolherEstrategia(preferida, infoRepo = {}) {
   return 'merge';
 }
 
+// Algum workflow do projeto dispara em PR? Olha só o bloco "on:", porque o resto do arquivo pode citar o evento sem usá-lo.
+function temWorkflowDePr(pasta) {
+  if (!fs.existsSync(pasta)) return false;
+  return fs.readdirSync(pasta).filter((f) => /\.ya?ml$/i.test(f)).some((f) => {
+    const linhas = fs.readFileSync(path.join(pasta, f), 'utf8').replace(/^\uFEFF/, '').split(/\r?\n/).map((l) => l.replace(/(^|\s)#.*$/, ''));
+    const ini = linhas.findIndex((l) => /^(["']?)on\1\s*:/.test(l));
+    if (ini < 0) return false;
+    const tam = linhas.slice(ini + 1).findIndex((l) => /^[\w"']/.test(l));
+    return /\bpull_request(_target)?\b/.test(linhas.slice(ini, tam < 0 ? undefined : ini + 1 + tam).join('\n'));
+  });
+}
+
 // CI GitHub: devolve se algum check passou; sem check nenhum, false. Com workflow no projeto, dá um tempo para o check aparecer.
-function esperarChecksGh(gh, raiz, repo, pr, pausa) {
-  const temWorkflow = fs.existsSync(path.join(raiz, '.github', 'workflows'));
+// topo: raiz do repositório git, onde o CI mora mesmo com o projeto em subpasta.
+// exigirCheck: com workflow de PR, nenhum check no limite é erro, não "projeto sem CI".
+function esperarChecksGh(gh, raiz, topo, repo, pr, pausa, exigirCheck) {
+  const workflows = path.join(topo, '.github', 'workflows');
+  const temWorkflow = fs.existsSync(workflows);
   for (let i = 0; ; i++) {
     try {
       gh(raiz, ['pr', 'checks', pr, '-R', repo, '--watch', '--fail-fast'], 8 * 60e3);
@@ -70,35 +87,42 @@ function esperarChecksGh(gh, raiz, repo, pr, pausa) {
     } catch (e) {
       if (e.code === 'ETIMEDOUT') throw new Error('o CI ainda está rodando. Espere e repita publicar');
       if (!/no checks reported/i.test(e.message)) throw new Error(`o CI não passou. ${e.message}`);
-      if (!temWorkflow || i >= 6) return false;
+      if (!temWorkflow) return false;
+      if (i >= 6) {
+        if (exigirCheck && temWorkflowDePr(workflows)) throw new Error('o projeto tem workflow de pull_request, mas nenhum check apareceu no PR. Confira o GitHub Actions e repita publicar');
+        return false;
+      }
       dormir(pausa);
     }
   }
 }
 
-// CI GitLab: verifica status do pipeline na branch.
-function esperarChecksGlab(glab, raiz, branch, pausa) {
-  const temCiFile = fs.existsSync(path.join(raiz, '.gitlab-ci.yml'));
+// CI GitLab: true só com o pipeline aprovado; false só quando não existe pipeline. Reprovado ou sem terminar no limite, lança.
+// exigirCheck: com .gitlab-ci.yml, nenhum pipeline no limite também lança.
+function esperarChecksGlab(glab, raiz, topo, branch, pausa, exigirCheck) {
+  const temCiFile = fs.existsSync(path.join(topo, '.gitlab-ci.yml'));
   for (let i = 0; ; i++) {
+    let out = null;
     try {
-      const out = glab(raiz, ['ci', 'status', '--branch', branch, '--compact'], 60e3);
-      if (/\b(passed|success)\b/i.test(out)) return true;
-      if (/\b(failed|canceled|cancelled)\b/i.test(out)) throw new Error(`o CI não passou. ${out}`);
-      if (/\b(running|pending|created)\b/i.test(out)) {
-        if (i >= 40) throw new Error('o CI ainda está rodando. Espere e repita publicar');
-        dormir(pausa);
-        continue;
-      }
-      if (!temCiFile || i >= 6) return false;
-      dormir(pausa);
+      out = glab(raiz, ['ci', 'status', '--branch', branch, '--compact'], 60e3);
     } catch (e) {
-      if (/no pipeline|not found|404/i.test(e.message)) {
-        if (!temCiFile || i >= 6) return false;
-        dormir(pausa);
-        continue;
-      }
-      throw e;
+      if (!/no pipeline|not found|\b404\b/i.test(e.message)) throw e;
     }
+    if (out === null || /^\W*no pipelines?\b/im.test(out)) {
+      if (!temCiFile) return false;
+      if (i >= 6) {
+        if (exigirCheck) throw new Error('o projeto tem .gitlab-ci.yml, mas nenhum pipeline apareceu no MR. Confira o CI/CD do GitLab e repita publicar');
+        return false;
+      }
+    } else {
+      if (/\b(failed|canceled|cancelled)\b/i.test(out)) throw new Error(`o CI não passou. ${out}`);
+      // Um job aprovado não basta: vale o estado do pipeline, quando o glab o mostra.
+      const estado = out.match(/pipeline state:\s*(\S+)/i)?.[1] || out;
+      const andando = /\b(running|pending|created|preparing|waiting_for_resource|scheduled)\b/i.test(out);
+      if (!andando && /\b(passed|success)\b/i.test(estado)) return true;
+      if (i >= 40) throw new Error('o CI ainda não terminou. Espere e repita publicar');
+    }
+    dormir(pausa);
   }
 }
 
@@ -132,10 +156,14 @@ export function publicar(cfg, { titulo = '', sessao, gh = ghReal, glab = glabRea
   const repo = tentar('remote', 'get-url', 'origin');
   if (!repo) return 'Sem repositório remoto (origin). Ficou no commit local';
 
+  const direto = String(cfg.publicacao?.modo || 'auto').toLowerCase() === 'direto';
+  const atual = tentar('symbolic-ref', '--short', '-q', 'HEAD');
   const provedor = detectarProvedor(repo, cfg.publicacao?.provedor);
   let padrao;
   let infoRepo = {};
-  if (provedor === 'gitlab') {
+  if (direto) {
+    padrao = atual || tentar('symbolic-ref', '--short', '-q', 'refs/remotes/origin/HEAD').replace(/^origin\//, '') || 'main';
+  } else if (provedor === 'gitlab') {
     try {
       infoRepo = JSON.parse(glab(raiz, ['repo', 'view', '--output', 'json']));
       padrao = infoRepo.default_branch || infoRepo.defaultBranchRef?.name;
@@ -153,10 +181,12 @@ export function publicar(cfg, { titulo = '', sessao, gh = ghReal, glab = glabRea
   if (!padrao) return 'AVISO: repositório remoto vazio, não há base para o PR. O primeiro push é com o usuário';
 
   const estrategia = escolherEstrategia(cfg.publicacao?.estrategia, infoRepo);
-  const atual = tentar('symbolic-ref', '--short', '-q', 'HEAD');
   const base = INTERMEDIARIA.test(atual) ? atual : padrao;
   const remota = `origin/${base}`;
   const buscarBase = () => git('fetch', 'origin', `+refs/heads/${base}:refs/remotes/${remota}`);
+  if (direto && !git('ls-remote', '--heads', 'origin', `refs/heads/${base}`)) {
+    throw new Error(`não publicado: a branch "${base}" não existe no origin, e o modo direto só envia para branch que já está lá. Troque para a branch base, ou crie "${base}" no origin, e repita publicar`);
+  }
   buscarBase();
 
   if (tentar('rev-parse', '-q', '--verify', 'MERGE_HEAD')) throw new Error('não publicado: há um merge em andamento neste checkout. Termine-o antes');
@@ -174,29 +204,44 @@ export function publicar(cfg, { titulo = '', sessao, gh = ghReal, glab = glabRea
     }
   }
 
-  const commits = git('rev-list', '--reverse', '--topo-order', '--no-merges', `${remota}..HEAD`).split('\n').filter(Boolean);
-  if (!commits.length) return `Nada para publicar: ${base} já tem tudo${antes === git('rev-parse', 'HEAD') ? '' : ', e este checkout foi atualizado'}`;
-  const tocados = git('diff', '--name-only', '--relative', '-z', `${remota}..HEAD`).split('\0').filter(Boolean);
+  // Tudo é conferido e enviado por este SHA: commit que entrar no meio fica para a próxima vez.
+  const ponta = git('rev-parse', 'HEAD');
+  const novos = `${remota}..${ponta}`;
+  const commits = git('rev-list', '--reverse', '--topo-order', '--no-merges', novos).split('\n').filter(Boolean);
+  if (!commits.length) return `Nada para publicar: ${base} já tem tudo${antes === ponta ? '' : ', e este checkout foi atualizado'}`;
+  // Repositório inteiro, não só a pasta do projeto: código alterado fora dela também conta. Sem renames, para o nome antigo aparecer.
+  const prefixo = git('rev-parse', '--show-prefix');
+  const tocados = git('diff', '--name-only', '--no-relative', '--no-renames', '-z', novos).split('\0').filter(Boolean)
+    .map((f) => (f.startsWith(prefixo) ? f.slice(prefixo.length) : `../${f}`));
   const soDocs = tocados.length > 0 && tocados.every((f) => ehDocumento(f, cfg.docsDir));
   const falta = soDocs ? [] : faltaVerde(cfg);
   if (falta.length) throw new Error(`não publicado: ${falta.join('; ')}. Resolva e repita publicar`);
-  // Olha cada commit, não só o resultado: segredo apagado depois continua no histórico.
-  const segredos = [...new Set(git('log', '--format=', '--name-only', '--diff-filter=d', '-z', `${remota}..HEAD`).split('\0').map((f) => f.trim()).filter(ehSegredo))];
+  // Olha cada commit, não só o resultado: segredo apagado depois continua no histórico. --cc inclui o que foi escrito no próprio merge.
+  const segredos = [...new Set(git('log', '--cc', '--format=', '--name-only', '--diff-filter=d', '-z', novos).split('\0').map((f) => f.trim()).filter(ehSegredo))];
   if (segredos.length) throw new Error(`não publicado: há arquivo de segredo nos commits (${segredos.join(', ')}). Mostre ao usuário`);
 
-  const expostos = acrescimos(git('log', '-p', '--no-merges', '--unified=0', '--no-color', '--no-ext-diff', '--no-textconv', '--src-prefix=a/', '--dst-prefix=b/', '--format=%x00%h', `${remota}..HEAD`))
+  const expostos = acrescimos(git('log', '-p', '--cc', '--unified=0', '--no-color', '--no-ext-diff', '--no-textconv', '--src-prefix=a/', '--dst-prefix=b/', '--format=%x00%h', novos))
     .flatMap((a) => segredosNoTexto(a.texto).map((tipo) => `${a.arquivo} (${tipo}, commit ${a.commit})`));
   if (expostos.length) throw new Error(`não publicado: há segredo escrito nos commits: ${[...new Set(expostos)].join(', ')}. Apagar num commit novo não basta, ele continua no histórico. Mostre ao usuário, sem repetir o valor`);
+
+  const assuntos = git('log', '--reverse', '--no-merges', '--format=- %s', novos);
+  if (direto) {
+    git('push', 'origin', `${ponta}:refs/heads/${base}`);
+    const aviso = atualizarCheckout(git, buscarBase, remota, 'merge');
+    if (aviso) return `Push direto em ${base}\n${assuntos}\nAVISO: este checkout não foi atualizado. ${aviso}`;
+    return `Push direto em ${base}\n${assuntos}\nCheckout atualizado (${git('rev-parse', '--short', 'HEAD')})`;
+  }
 
   // Commit feito direto na base sai por uma branch só do remoto, com nome fixo enquanto o primeiro commit for o mesmo.
   const propria = !atual || atual === base;
   const branch = propria ? `kit/pr-${commits[0].slice(0, 10)}` : atual;
-  git('push', 'origin', `HEAD:refs/heads/${branch}`);
-  const ponta = git('rev-parse', 'HEAD');
+  git('push', 'origin', `${ponta}:refs/heads/${branch}`);
 
-  const assuntos = git('log', '--reverse', '--no-merges', '--format=- %s', `${remota}..HEAD`);
   const tituloFinal = titulo || git('log', '-1', '--no-merges', '--format=%s');
   let pr;
+  const topo = git('rev-parse', '--show-toplevel');
+  // Só documentos entra sem check; com mergeSemCi false o PR/MR fica aberto em vez de dar erro.
+  const exigirCheck = !soDocs && cfg.mergeSemCi !== false;
 
   if (provedor === 'gitlab') {
     const abertos = JSON.parse(glab(raiz, ['mr', 'list', '--source-branch', branch, '--target-branch', base, '--state', 'opened', '--output', 'json']) || '[]');
@@ -209,11 +254,11 @@ export function publicar(cfg, { titulo = '', sessao, gh = ghReal, glab = glabRea
     }
     const numero = String(pr.number);
     try {
-      const temCi = esperarChecksGlab(glab, raiz, branch, pausa);
-      if (!temCi && !soDocs && !cfg.mergeSemCi) {
-        return `MR aberto, sem merge: ${pr.url}\n${assuntos}\nEste repositório não tem CI rodando no MR, então o merge fica com o usuário. Para o kit fazer o merge assim mesmo: "mergeSemCi": true no .kit/config.json. Commits novos entram neste mesmo MR.`;
+      const temCi = esperarChecksGlab(glab, raiz, topo, branch, pausa, exigirCheck);
+      if (!temCi && !soDocs && cfg.mergeSemCi === false) {
+        return `MR aberto, sem merge: ${pr.url}\n${assuntos}\nEste repositório não tem CI rodando no MR e "mergeSemCi" está false, então o merge fica com o usuário. Para o kit fazer o merge assim mesmo: "mergeSemCi": true no .kit/config.json. Commits novos entram neste mesmo MR.`;
       }
-      glab(raiz, ['mr', 'merge', numero, '--yes', ...(estrategia === 'squash' ? ['--squash'] : estrategia === 'rebase' ? ['--rebase'] : []), ...(propria ? ['--remove-source-branch'] : [])]);
+      glab(raiz, ['mr', 'merge', numero, '--yes', '--sha', ponta, ...(estrategia === 'squash' ? ['--squash'] : estrategia === 'rebase' ? ['--rebase'] : []), ...(propria ? ['--remove-source-branch'] : [])]);
     } catch (e) {
       throw new Error(`MR aberto, sem merge: ${pr.url}. ${e.message}`);
     }
@@ -231,10 +276,10 @@ export function publicar(cfg, { titulo = '', sessao, gh = ghReal, glab = glabRea
   const numero = String(pr.number);
   const flagMerge = `--${estrategia}`;
   try {
-    const temCi = esperarChecksGh(gh, raiz, repo, numero, pausa);
-    // Sem CI ninguém além desta máquina conferiu o código: quem decide é o usuário.
-    if (!temCi && !soDocs && !cfg.mergeSemCi) {
-      return `PR aberto, sem merge: ${pr.url}\n${assuntos}\nEste repositório não tem CI rodando no PR, então o merge fica com o usuário. Para o kit fazer o merge assim mesmo: "mergeSemCi": true no .kit/config.json. Commits novos entram neste mesmo PR.`;
+    const temCi = esperarChecksGh(gh, raiz, topo, repo, numero, pausa, exigirCheck);
+    // Sem CI ninguém além desta máquina conferiu o código: só fica aberto se o usuário pediu com mergeSemCi false.
+    if (!temCi && !soDocs && cfg.mergeSemCi === false) {
+      return `PR aberto, sem merge: ${pr.url}\n${assuntos}\nEste repositório não tem CI rodando no PR e "mergeSemCi" está false, então o merge fica com o usuário. Para o kit fazer o merge assim mesmo: "mergeSemCi": true no .kit/config.json. Commits novos entram neste mesmo PR.`;
     }
     gh(raiz, ['pr', 'merge', numero, '-R', repo, flagMerge, '--match-head-commit', ponta, ...(propria ? ['--delete-branch'] : [])]);
     const estado = JSON.parse(gh(raiz, ['pr', 'view', numero, '-R', repo, '--json', 'state'])).state;

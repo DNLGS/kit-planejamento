@@ -154,9 +154,9 @@ test('publicar: exemplo, cabeçalho solto e linha removida não são segredo', (
   assert.match(r.ir(), /PR com merge/);
 });
 
-test('publicar: sem CI o PR fica aberto; mergeSemCi ou só documentos faz o merge', (t) => {
+test('publicar: sem CI o padrão faz merge; mergeSemCi false deixa o PR aberto, menos só documentos', (t) => {
   const semCi = () => { throw new Error("no checks reported on the 'x' branch"); };
-  const r = comRemoto(t, { checks: semCi });
+  const r = comRemoto(t, { config: { mergeSemCi: false }, checks: semCi });
   r.commit(r.g, 'docs/SPEC.md', '# Spec\n');
   assert.match(r.ir(), /PR com merge/);
   r.commit(r.g, 'src/a.mjs', '1');
@@ -168,6 +168,10 @@ test('publicar: sem CI o PR fica aberto; mergeSemCi ou só documentos faz o merg
   assert.equal(r.prs[1].state, 'OPEN');
   const cfg = lerConfig(r.raiz);
   assert.match(publicar({ ...cfg, mergeSemCi: true }, { gh: r.gh, pausa: 0 }), /PR com merge em main/);
+  const padrao = comRemoto(t, { checks: semCi });
+  padrao.commit(padrao.g, 'src/a.mjs', '1');
+  assert.match(padrao.ir(), /PR com merge em main/);
+  assert.equal(padrao.prs[0].state, 'MERGED');
 });
 
 test('publicar: CI reprovado deixa o PR aberto; corrigido, usa o mesmo PR', (t) => {
