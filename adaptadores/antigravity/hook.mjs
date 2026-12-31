@@ -23,6 +23,7 @@ const ACAO = {
   run_command: 'shell',
   search_web: 'web', read_url_content: 'web',
   invoke_subagent: 'delegar',
+  call_mcp_tool: 'mcp', list_resources: 'mcp', read_resource: 'mcp',
 };
 const acaoDe = (t) => ACAO[t] || (String(t || '').startsWith('mcp_') ? 'mcp' : 'outra');
 const ehEdicao = (t) => ['editar', 'criar'].includes(acaoDe(t));
@@ -243,14 +244,24 @@ export function tratar(e) {
     const f = extrairCaminho(args);
     const avisos = [];
     if (acaoDe(call.name) === 'shell' && !e.error && cfg.ativo) {
-      const brutoExit = e.toolResult?.exitCode ?? e.toolResult?.exit_code ?? e.response?.exitCode ?? e.response?.exit_code;
-      const temExit = brutoExit !== undefined && brutoExit !== null;
-      const exitOk = temExit && typeof brutoExit === 'number' && brutoExit === 0;
-      const saidaCmd = String(e.toolResult?.output || e.toolResult || e.response?.output || e.output || '');
-      const saidaTextoOk = saidaCmd.trim().length > 0 && saidaCmd.trim() !== '[object Object]';
-      const bg = /running as a background task/i.test(saidaCmd);
-      const mExit = saidaCmd.match(/exited with code (-?\d+)/i);
-      const falhou = bg || (mExit && Number(mExit[1]) !== 0) || (temExit && !exitOk);
+      const resultado = typeof e.result === 'string' ? e.result : '';
+      let falhou; let exitOk; let saidaTextoOk;
+      if (resultado) {
+        // contrato real: só vale o cabeçalho "Command exited with code N" no começo
+        const mCab = resultado.match(/^Command exited with code (-?\d+)/);
+        exitOk = Boolean(mCab) && Number(mCab[1]) === 0 && !/running as a background task/i.test(resultado.split('\n')[0]);
+        falhou = !exitOk;
+        saidaTextoOk = false;
+      } else {
+        const brutoExit = e.toolResult?.exitCode ?? e.toolResult?.exit_code ?? e.response?.exitCode ?? e.response?.exit_code;
+        const temExit = brutoExit !== undefined && brutoExit !== null;
+        exitOk = temExit && typeof brutoExit === 'number' && brutoExit === 0;
+        const saidaCmd = String(e.toolResult?.output || e.toolResult || e.response?.output || e.output || '');
+        saidaTextoOk = saidaCmd.trim().length > 0 && saidaCmd.trim() !== '[object Object]';
+        const bg = /running as a background task/i.test(saidaCmd);
+        const mExit = saidaCmd.match(/exited with code (-?\d+)/i);
+        falhou = bg || (mExit && Number(mExit[1]) !== 0) || (temExit && !exitOk);
+      }
       if (!falhou && (exitOk || saidaTextoOk)) {
         registrarProvaComando(cfg, { comando: args.CommandLine || args.command, raiz: v?.worktree || dirBase, sessao: e.conversationId });
       }
@@ -261,7 +272,7 @@ export function tratar(e) {
       const avisoCtx = verificarPressaoContexto(cfg, { sessao: e.conversationId, tokens: contextoAtualDe(e.transcriptPath) });
       if (avisoCtx) avisos.push(avisoCtx);
     }
-    return avisos.length ? injetar(`[kit] ${avisos.join('\n')}`) : {};
+    return avisos.length ? { overwriteResult: `${typeof e.result === 'string' ? e.result : ''}\n\n[kit] ${avisos.join('\n')}` } : {};
   }
 
   if (evento === 'PreInvocation') {

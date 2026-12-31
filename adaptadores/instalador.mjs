@@ -36,8 +36,12 @@ export function ajustarSettings(s, instalar) {
     if (resto.length) hooks[evento] = resto;
   }
   if (instalar) {
-    const command = `node "${barras(path.join(INSTALADO(), 'adaptadores', 'claude', 'hook.mjs'))}"`;
-    for (const [evento, timeout] of Object.entries(EVENTOS)) (hooks[evento] ||= []).push({ hooks: [{ type: 'command', command, timeout }] });
+    const args = [barras(path.join(INSTALADO(), 'adaptadores', 'claude', 'hook.mjs'))];
+    for (const [evento, timeout] of Object.entries(EVENTOS)) {
+      // Sem matcher no PreToolUse: toda ferramenta de subagente passa pela trava. No PostToolUse só as que o kit usa.
+      const matcher = evento === 'PostToolUse' ? { matcher: 'Bash|PowerShell|Edit|MultiEdit|NotebookEdit|Write|Agent|Task' } : {};
+      (hooks[evento] ||= []).push({ ...matcher, hooks: [{ type: 'command', command: 'node', args, timeout }] });
+    }
   }
   const r = { ...s, hooks };
   if (!Object.keys(hooks).length) delete r.hooks;

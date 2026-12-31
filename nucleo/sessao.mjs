@@ -1,7 +1,7 @@
 // Verificação de modelo da sessão principal e lançador interativo por comando/papel.
 import { execFileSync, spawnSync } from 'node:child_process';
 import { lerModelo } from './config.mjs';
-import { detectarIa, verificarIa } from './rodar.mjs';
+import { detectarIa, verificarIa } from './ias.mjs';
 
 export const PAPEL_DO_COMANDO = {
   planejar: 'planejar',
