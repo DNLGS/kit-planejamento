@@ -684,8 +684,9 @@ test('hook do Antigravity: devolve aviso no PostToolUse e cobra VEREDITO ausente
   // Documento acima de 400 linhas devolve aviso no PostToolUse.
   const docGrande = path.join(p.raiz, 'docs/grande.md');
   fs.writeFileSync(docGrande, `${Array.from({ length: 410 }, (_, i) => `linha ${i}`).join('\n')}\n`);
-  const postAviso = c.hookAgy({ ...base, hookEventName: 'PostToolUse', toolCall: { name: 'edit_file', args: { Path: docGrande } } });
-  assert.match(postAviso.injectSteps?.[0]?.systemMessage?.systemMessage || '', /410 linhas/);
+  const postAviso = c.hookAgy({ ...base, hookEventName: 'PostToolUse', toolCall: { name: 'edit_file', args: { Path: docGrande } }, result: 'editado' });
+  assert.equal(postAviso.injectSteps, undefined);
+  assert.match(postAviso.overwriteResult || '', /^editado\n\n\[kit\] .*410 linhas/s);
 
   // Revisor que encerra sem VEREDITO é cobrado uma vez e não entra em loop na segunda.
   const dRev = pre('invoke_subagent', { TypeName: 'revisor', Role: 'Code Reviewer', Prompt: 'TASK: T-012' });

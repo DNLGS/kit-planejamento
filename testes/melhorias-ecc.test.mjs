@@ -194,7 +194,8 @@ test('eventos + adaptadores: monitor de pressão de contexto sugere /compact por
   const trAgy = path.join(p.raiz, 'agy.jsonl');
   fs.writeFileSync(trAgy, `${JSON.stringify({ source: 'MODEL', input_tokens: 40000, cache_read_tokens: 75000 })}\n`);
   const resAgy = tratarAgy({ hookEventName: 'PostToolUse', cwd: p.raiz, conversationId: 'orq-agy', transcriptPath: trAgy, toolCall: { name: 'read_file', args: { Path: 'src/a.mjs' } } });
-  assert.match(resAgy?.injectSteps?.[0]?.systemMessage?.systemMessage || '', /\/compact/);
+  assert.equal(resAgy?.injectSteps, undefined);
+  assert.match(resAgy?.overwriteResult || '', /\/compact/);
 
   const trCl = path.join(p.raiz, 'cl.jsonl');
   fs.writeFileSync(trCl, `${JSON.stringify({ type: 'assistant', message: { usage: { input_tokens: 20000, cache_read_input_tokens: 90000 } } })}\n`);

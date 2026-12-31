@@ -8,6 +8,15 @@ const VAZIO = { sujo: {}, editou: {}, semBuild: {}, formatar: {}, contextoAviso:
 const IGNORAR = 'estado.json\n*.lock\n*.tmp\nfila/\nbase/\nrelatorio-testes.md\nerros.log\npendencias.json\npausar.flag\n';
 const pasta = (raiz) => path.join(raiz, '.kit');
 
+export function lerPendencias(raiz) {
+  try {
+    const v = JSON.parse(fs.readFileSync(path.join(pasta(raiz), 'pendencias.json'), 'utf8'));
+    return Array.isArray(v) ? v : [];
+  } catch {
+    return [];
+  }
+}
+
 export function garantirPasta(raiz) {
   fs.mkdirSync(pasta(raiz), { recursive: true });
   const ig = path.join(pasta(raiz), '.gitignore');
