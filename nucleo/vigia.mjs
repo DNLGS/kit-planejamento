@@ -7,7 +7,7 @@ import { comandoBuild, editouDesde, travaDoBuild } from './build.mjs';
 import { barras, mesmo, noCheckout } from './caminhos.mjs';
 import { perfilDe, semCorteDeSaida } from './escopo.mjs';
 import { atualizar, lerEstado, travaAtiva } from './estado.mjs';
-import { travaDosTestes } from './testes.mjs';
+import { TRAVA_VELHA, travaDosTestes } from './testes.mjs';
 
 const DIA = 24 * 3600e3;
 const VERDE = ['PASSOU', 'INCOMPLETO'];
@@ -134,7 +134,7 @@ export function acompanhar(cfg, e, a, { ia, acao, comando, caminho, faixa, motiv
     const tipo = doKit(cmd, 'testar') ? 'suite' : doKit(cmd, 'compilar') ? 'build' : null;
     if (tipo) {
       const trava = tipo === 'build' ? travaDoBuild(pastaDe(cfg, a)) : travaDosTestes(cfg.principal);
-      if (travaAtiva(trava, 12 * 60e3)) {
+      if (travaAtiva(trava, tipo === 'suite' ? TRAVA_VELHA : 12 * 60e3)) {
         const oque = tipo === 'suite' ? 'a suíte' : 'o build';
         return {
           texto: `${oque} já está rodando agora em segundo plano. Não rode de novo nem faça polling: encerre o turno sem chamar ferramentas e aguarde a notificação de término.`,

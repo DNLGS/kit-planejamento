@@ -218,6 +218,9 @@ export function executarSessaoCli({ ia, prompt, cwd, modelo = '', esforco = '', 
     return { status: r.status ?? (r.error ? 1 : 0), saida: `${r.stdout || ''}${r.stderr || ''}${r.error ? `\n${r.error.message}` : ''}` };
   }
   if (ia === 'claude') {
+    // Sem isto o "claude -p" encerra o subagente em segundo plano 10 min depois do último turno e a task fica pela metade.
+    // 0 = sem limite, nos dois lados. Fonte: code.claude.com/docs/en/headless
+    env.CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS ??= String(minutos * 60e3);
     const args = ['-p', '--permission-mode', 'auto', ...(mod ? ['--model', mod] : []), ...(esf ? ['--effort', esf] : [])];
     const r = executar('claude', args, { minutos, cwd, env, input: prompt, shell: win, encoding: 'utf8', maxBuffer: 20e6, windowsHide: true });
     return { status: r.status ?? (r.error ? 1 : 0), saida: `${r.stdout || ''}${r.stderr || ''}${r.error ? `\n${r.error.message}` : ''}` };

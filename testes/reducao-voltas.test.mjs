@@ -175,6 +175,22 @@ test('T-004: pacote pronto-para-editar usa teto nuvem (32k), mantém 8k no Ollam
   assert.doesNotMatch(pktLocal, /# CÓDIGO NO ESCOPO/);
 });
 
+test('pacote: task com teste próprio em PRONTO deixa a suíte inteira para o fechamento', (t) => {
+  const p = usar(t);
+  const pacote = (agente, pronto) => {
+    fs.writeFileSync(path.join(p.raiz, 'docs/planos/cfop.md'), `# Plano\n\n${TASK_BAIXO.replace('`npm test` verde', pronto)}`);
+    return montar({ cfg: p.cfg, ia: 'claude', agente, task: acharTask(p.cfg, 'T-012'), cli: 'kit' });
+  };
+  const aviso = /"npm test" é a suíte inteira: o kit roda uma vez no fechamento/;
+  const proprio = '`node --test tests/cfop.test.mjs` e `npm test` verdes';
+  assert.match(pacote('programador', proprio), aviso);
+  assert.match(pacote('testador', proprio), aviso);
+  assert.doesNotMatch(pacote('verificador', proprio), aviso);
+  // Sem comando do teste da task, a suíte é a única prova que o agente tem.
+  assert.doesNotMatch(pacote('programador', '`npm test` verde'), aviso);
+  assert.doesNotMatch(pacote('programador', '`npx tsc --noEmit` e `npm test` verdes'), aviso);
+});
+
 test('T-005: prova fresca de teste/build do programador é reaproveitada em verificar/compilar e invalidada após nova edição', (t) => {
   const log = path.join(os.tmpdir(), `kit-prova-${Date.now()}-${Math.random().toString(36).slice(2)}.log`);
   t.after(() => fs.rmSync(log, { force: true }));

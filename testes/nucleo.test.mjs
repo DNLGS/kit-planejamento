@@ -1120,7 +1120,7 @@ test('trava: dono morto sai na hora; dono vivo segura, e a mensagem diz quem é'
   const soltar = travar(trava);
   const r = rodarSuite(p.cfg, { espera: 0 });
   assert.equal(r.status, 'OCUPADO');
-  assert.match(r.texto, new RegExp(`PID ${process.pid}, desde .*12 minutos`));
+  assert.match(r.texto, new RegExp(`PID ${process.pid}, desde .*25 minutos`));
   soltar();
 
   // Sem dono escrito, ou de outro sistema (WSL): só a idade decide.

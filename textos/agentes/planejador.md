@@ -21,7 +21,7 @@ SAÍDA: arquivos em `docsDir`, no modelo anexado.
 - FAZER: 1) 1º dígito x UF 2) devolver mensagem ou vazio
 - TESTES: 5353 SP SP → vazio · 5353 SP RJ → erro · vazio → erro
 - NUNCA: mudar emitir() (AR-01)
-- PRONTO: `node --test tests/cfop.test.ts` e `npm test` verdes
+- PRONTO: `node --test tests/cfop.test.ts` verde
 ```
 - ARQ: tudo que pode ser alterado. Caminho exato, sem curinga. Arquivo que ainda não existe leva `(novo)`, inclusive o de teste: `(novo, teste)`. Arquivo existente que precisa mudar também entra.
 - LER: só leitura. Mais de 300 linhas → com faixa `arquivo:ini-fim`. Várias do mesmo arquivo: `a.sql:1-52 · :118-252`.
@@ -33,7 +33,7 @@ SAÍDA: arquivos em `docsDir`, no modelo anexado.
 - PADRÃO: arquivo que serve de exemplo, com faixa se for grande. Módulo ou pasta pode ser citado, mas não libera leitura: o que o agente precisa abrir vai em LER.
 - FAZER: passos que não deixam escolha ao programador.
 - TESTES: entrada → saída. Pelo menos 1 caso por regra do FAZER, e 1 por condição dentro dela (repetido, fora de ordem, limite exato, vazio, "sem alterar"). Regra sem caso sai errada: o modelo local só corrige o que o teste cobra. RISCO fiscal, dinheiro, dados ou segurança: sucesso, erro e borda.
-- PRONTO: comandos que provam: o que roda só o teste desta task e o da suíte. Um comando por par de crases, sem `;`, `|` nem `>`: é daí que sai o que o agente pode rodar. Formatador só com os arquivos da task (`npx prettier --check src/cfop.ts`), nunca do projeto inteiro (`npm run format`): o agente não pode rodar. Texto que não é comando vai sem crase. Tela: manual: <passo e resultado> (sem crase).
+- PRONTO: comandos que provam: o que roda só o teste desta task. A suíte inteira fica fora: o kit roda uma vez no fechamento do lote (só entra se a task não tem teste próprio). Um comando por par de crases, sem `;`, `|` nem `>`: é daí que sai o que o agente pode rodar. Formatador só com os arquivos da task (`npx prettier --check src/cfop.ts`), nunca do projeto inteiro (`npm run format`): o agente não pode rodar. Texto que não é comando vai sem crase. Tela: manual: <passo e resultado> (sem crase).
 - TIPO: api | frontend | parsing | dados | infra | config | teste (só cobertura de código pronto). RISCO: baixo | fiscal | dinheiro | dados | seguranca.
 
 ## DIVIDIR
