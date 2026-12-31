@@ -1,12 +1,12 @@
 // Roda a suíte uma vez e gera um relatório curto (.kit/relatorio-testes.md) para a IA analisar.
 // Uma suíte por vez no projeto, com TEMP próprio: scripts que compilam em pasta fixa quebram se rodarem juntos.
-import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import util from 'node:util';
 import { registrarAtividade } from './atividade.mjs';
 import { noCheckout } from './caminhos.mjs';
+import { ESTOUROU, executarComLimite } from './comlimite.mjs';
 import { edicoesDe } from './despacho.mjs';
 import { atualizar, garantirPasta, textoDaTrava, travar } from './estado.mjs';
 import { mascarar } from './seguranca.mjs';
@@ -69,17 +69,20 @@ export function montarRelatorio({ raiz, comando, saida, testes, texto }) {
   return { status, texto: `${mascarar(p.join('\n\n'))}\n` };
 }
 
-const VELHA = 12 * 60e3;
+// O hook de Stop é encerrado em 10 min, por isso o padrão de 9; pelo CLI a suíte lenta pode terminar.
+export const MINUTOS_CLI = 20;
+// Maior que o prazo do CLI: antes disso a trava de uma suíte viva não é velha.
+export const TRAVA_VELHA = 25 * 60e3;
 export const travaDosTestes = (principal) => path.join(principal, '.kit', 'testes.lock');
 
-export function rodarSuite(cfg, { sessao, espera = 9 * 60e3 } = {}) {
+export function rodarSuite(cfg, { sessao, espera = 9 * 60e3, minutos = 9 } = {}) {
   const { raiz } = cfg;
   const comando = cfg.comandos.testReport || cfg.comandos.test;
   if (!comando) return { status: 'SEM COMANDO', texto: 'Nenhum comando de teste em .kit/config.json (comandos.test).\n' };
   const principal = cfg.principal || raiz;
   const trava = path.join(garantirPasta(principal), 'testes.lock');
-  const soltar = travar(trava, { espera, velha: VELHA });
-  if (!soltar) return { status: 'OCUPADO', texto: `Outra sessão está rodando a suíte${textoDaTrava(trava, VELHA)}\n` };
+  const soltar = travar(trava, { espera, velha: TRAVA_VELHA });
+  if (!soltar) return { status: 'OCUPADO', texto: `Outra sessão está rodando a suíte${textoDaTrava(trava, TRAVA_VELHA)}\n` };
 
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'kit-testes-'));
   const inicio = Date.now();
@@ -91,15 +94,16 @@ export function rodarSuite(cfg, { sessao, espera = 9 * 60e3 } = {}) {
     if (fs.existsSync(envFile)) for (const [k, v] of Object.entries(util.parseEnv(fs.readFileSync(envFile, 'utf8')))) env[k] ??= v;
     const xml = path.join(tmp, 'xml');
     fs.mkdirSync(xml);
-    const r = spawnSync(comando.replaceAll('{dir}', `"${xml}"`), {
-      cwd: raiz, shell: true, encoding: 'utf8', windowsHide: true, maxBuffer: 50e6, timeout: 9 * 60e3,
+    // Encerra a árvore inteira: o timeout do spawnSync mata só o cmd, e a suíte cortada seguiria ocupando a CPU da próxima.
+    const r = executarComLimite(comando.replaceAll('{dir}', `"${xml}"`), [], {
+      minutos, cwd: raiz, shell: true, encoding: 'utf8', windowsHide: true, maxBuffer: 50e6,
       env: { ...env, TEMP: tmp, TMP: tmp, TMPDIR: tmp },
     });
     const arquivos = fs.readdirSync(xml, { recursive: true }).map(String).filter((f) => f.endsWith('.xml'));
     const rel = montarRelatorio({
       raiz, comando, saida: r.status ?? -1,
       testes: arquivos.length ? arquivos.flatMap((f) => lerJUnit(fs.readFileSync(path.join(xml, f), 'utf8'))) : null,
-      texto: `${r.stdout || ''}\n${r.stderr || ''}\n${r.error ? r.error.message : ''}`,
+      texto: `${r.stdout || ''}\n${r.stderr || ''}\n${r.error ? r.error.message : ''}${r.status === ESTOUROU ? `ETIMEDOUT: a suíte passou de ${minutos} min e foi encerrada` : ''}`,
     });
     fs.writeFileSync(path.join(principal, '.kit', 'relatorio-testes.md'), rel.texto);
     registrarAtividade(cfg, { tipo: 'teste', detalhe: `${rel.status} (${Math.round((Date.now() - inicio) / 1000)}s)`, extra: { status: rel.status, ms: Date.now() - inicio } });

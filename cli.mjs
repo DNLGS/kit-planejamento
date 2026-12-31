@@ -39,7 +39,7 @@ import { detectarIa, executarSessaoCli, lerPendencias, pausarRodar, registrarPen
 import { iniciarSessaoInterativa } from './nucleo/sessao.mjs';
 import { acharTask, impeditivos, listarTasks, prontas, validar } from './nucleo/tarefas.mjs';
 import { provaFresca } from './nucleo/vigia.mjs';
-import { rodarSuite } from './nucleo/testes.mjs';
+import { MINUTOS_CLI, rodarSuite } from './nucleo/testes.mjs';
 import { executarBuildDireto, executarVerificacaoDireta } from './nucleo/verificar.mjs';
 
 const [cmd = 'ajuda', ...resto] = process.argv.slice(2);
@@ -219,7 +219,7 @@ const COMANDOS = {
   },
 
   testar() {
-    const r = rodarSuite(projeto(), { sessao });
+    const r = rodarSuite(projeto(), { sessao, minutos: MINUTOS_CLI });
     dizer(r.texto);
     if (!['PASSOU', 'INCOMPLETO'].includes(r.status)) process.exitCode = 1;
   },

@@ -421,6 +421,12 @@ export function montar({ cfg, ia, agente, task, tasks = null, worktree, liberado
     }
   }
   if (perfil.suite && cli && cfg.comandos.test) comandos.push(`"suíte" já roda ${cfg.comandos.test}: não rode à parte, mesmo que o pedido ou PRONTO cite.`);
+  // Cada agente rodando a suíte antes de entregar custa minutos por task e disputa a CPU com os outros; quem prova o conjunto é o fechamento.
+  const { test: suite } = cfg.comandos;
+  const testesDaTask = (task?.escrita || []).filter((a) => a.teste).map((a) => barras(a.caminho));
+  if (suite && ['teste', 'codigo'].includes(perfil.escreve) && comandosDoPronto(task).livres.some((c) => c !== suite && testesDaTask.some((f) => barras(c).includes(f)))) {
+    comandos.push(`"${suite}" é a suíte inteira: o kit roda uma vez no fechamento. Rode só o teste desta task, mesmo que o pedido ou PRONTO cite os dois.`);
+  }
   // O comando do Delphi é montado pelo kit e não aparece em PRONTO: não precisa do aviso.
   const build = perfil.build && cli ? comandoBuild(cfg) : null;
   if (build && !build.preservar) comandos.push(`"build" já roda ${build.comando}: não rode à parte, mesmo que o pedido ou PRONTO cite.`);

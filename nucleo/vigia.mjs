@@ -7,7 +7,7 @@ import { comandoBuild, editouDesde, travaDoBuild } from './build.mjs';
 import { barras, mesmo, noCheckout } from './caminhos.mjs';
 import { perfilDe, semCorteDeSaida } from './escopo.mjs';
 import { atualizar, lerEstado, travaAtiva } from './estado.mjs';
-import { travaDosTestes } from './testes.mjs';
+import { TRAVA_VELHA, travaDosTestes } from './testes.mjs';
 
 const DIA = 24 * 3600e3;
 const VERDE = ['PASSOU', 'INCOMPLETO'];
@@ -40,10 +40,10 @@ export function provaFresca(cfg, raiz, tipo) {
     || (tipo === 'build' && e.build && mesmo(e.build.raiz, raiz) ? e.build : null)
     || (tipo === 'suite' && e.testes && mesmo(e.testes.raiz, raiz) ? e.testes : null);
   if (!p || !VERDE.includes(p.status)) return null;
-  const cmdAtual = tipo === 'build'
-    ? (comandoBuild({ ...cfg, raiz })?.comando || '')
-    : (cfg.comandos?.test || '');
-  if (p.comando && cmdAtual && normalizarCmd(p.comando) !== normalizarCmd(cmdAtual)) return null;
+  // rodarSuite grava a prova com testReport; o hook, com test. As duas são a mesma suíte.
+  const atuais = (tipo === 'build' ? [comandoBuild({ ...cfg, raiz })?.comando] : [cfg.comandos?.test, cfg.comandos?.testReport])
+    .filter(Boolean).map(normalizarCmd);
+  if (p.comando && atuais.length && !atuais.includes(normalizarCmd(p.comando))) return null;
   const mudou = tipo === 'build'
     ? editouDesde(raiz, Object.values(e.semBuild || {}), p.inicio)
     : Object.entries(e.sujo || {}).some(([f, q]) => q >= p.inicio && noCheckout(raiz, f));
@@ -134,7 +134,7 @@ export function acompanhar(cfg, e, a, { ia, acao, comando, caminho, faixa, motiv
     const tipo = doKit(cmd, 'testar') ? 'suite' : doKit(cmd, 'compilar') ? 'build' : null;
     if (tipo) {
       const trava = tipo === 'build' ? travaDoBuild(pastaDe(cfg, a)) : travaDosTestes(cfg.principal);
-      if (travaAtiva(trava, 12 * 60e3)) {
+      if (travaAtiva(trava, tipo === 'suite' ? TRAVA_VELHA : 12 * 60e3)) {
         const oque = tipo === 'suite' ? 'a suíte' : 'o build';
         return {
           texto: `${oque} já está rodando agora em segundo plano. Não rode de novo nem faça polling: encerre o turno sem chamar ferramentas e aguarde a notificação de término.`,

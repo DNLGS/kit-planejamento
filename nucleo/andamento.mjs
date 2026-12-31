@@ -60,9 +60,12 @@ export function faltaVerde(cfg) {
   const e = lerEstado(cfg.principal);
   const faltas = [];
   if (cfg.comandos.test) {
-    if (!['PASSOU', 'INCOMPLETO'].includes(e.testes?.status)) faltas.push(`suíte não está verde (${e.testes?.status || 'não rodou'})`);
-    else if (!mesmo(e.testes.raiz, cfg.raiz)) faltas.push(`suíte verde foi em ${e.testes.raiz}; rode aqui, já com tudo integrado`);
-    else if (Object.entries(e.sujo).some(([f, q]) => q >= e.testes.inicio && noCheckout(cfg.raiz, f))) faltas.push('houve edição depois da última suíte');
+    // "e.testes" é a última de qualquer pasta: outra sessão rodando a dela não desfaz a suíte verde daqui.
+    const daqui = (p) => mesmo(p.raiz, cfg.raiz);
+    const s = e.testes && !daqui(e.testes) && e.provas.suite?.find(daqui) || e.testes;
+    if (!['PASSOU', 'INCOMPLETO'].includes(s?.status)) faltas.push(`suíte não está verde (${s?.status || 'não rodou'})`);
+    else if (!daqui(s)) faltas.push(`suíte verde foi em ${s.raiz}; rode aqui, já com tudo integrado`);
+    else if (Object.entries(e.sujo).some(([f, q]) => q >= s.inicio && noCheckout(cfg.raiz, f))) faltas.push('houve edição depois da última suíte');
   }
   const build = faltaBuild(cfg, e);
   if (build) faltas.push(build);

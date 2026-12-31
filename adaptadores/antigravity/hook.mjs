@@ -9,7 +9,7 @@ import { emAndamento, lerEstado, travaAtiva } from '../../nucleo/estado.mjs';
 import { antes, aoIniciar, aoPedir, depoisDeEditar, formatarPendentes, motivoFalha, pedirBuild, precisaTestar, verificarPressaoContexto } from '../../nucleo/eventos.mjs';
 import { registrarErro } from '../../nucleo/melhorias.mjs';
 import { verificarModeloComando } from '../../nucleo/sessao.mjs';
-import { rodarSuite, travaDosTestes } from '../../nucleo/testes.mjs';
+import { rodarSuite, TRAVA_VELHA, travaDosTestes } from '../../nucleo/testes.mjs';
 import { registrarProvaComando } from '../../nucleo/vigia.mjs';
 import { comandoCli, papelDe } from '../gerar.mjs';
 import { modeloSubagenteAntigravity } from '../modelos.mjs';
@@ -308,7 +308,7 @@ export function tratar(e) {
       const base = perfilDe(v.agente).base;
       const esperandoBg = !v.veredito && (
         (base === 'construtor' && travaAtiva(travaDoBuild(v.worktree || cfg.raiz), 12 * 60e3))
-        || (base === 'verificador' && travaAtiva(travaDosTestes(cfg.principal), 12 * 60e3))
+        || (base === 'verificador' && travaAtiva(travaDosTestes(cfg.principal), TRAVA_VELHA))
       );
       if (esperandoBg) return { decision: 'allow' };
       formatarPendentes(cfg, e.conversationId);
