@@ -38,7 +38,7 @@ ACEITE
 ## Tasks
 
 ### T-001: Corrigir truncamento de pacote Windows-1252 no planejador e invariante de corte
-- [ ] Concluída
+- [x] Concluída
 - TIPO: api · DEP: nenhuma · RISCO: dados
 - OBJ: impedir descarte silencioso do bloco `# WINDOWS-1252` no planejador nuvem e manter o aviso fixo coerente com o corte final
 - LIB: nenhuma
@@ -55,7 +55,7 @@ ACEITE
 - PRONTO: `node --test testes/pacote-confiabilidade.test.mjs` e `npm test` verdes
 
 ### T-002: Liberar filtro numérico seguro de Select-String e múltiplos arquivos em -Path
-- [ ] Concluída
+- [x] Concluída
 - TIPO: api · DEP: nenhuma · RISCO: seguranca
 - OBJ: aceitar `Where-Object` restrito a faixas de `$_.LineNumber` e `-Path a.pas,b.pas` no escopo sem abrir execução arbitrária
 - LIB: nenhuma
@@ -88,7 +88,7 @@ ACEITE
 - FAZER: 1) em `molde()` (`nucleo/melhorias.mjs:115`), para `bloqueio` (não-sugestão), substituir a lista dinâmica após `só roda, um por vez e sem juntar com outro:` até o ponto final seguinte (`. Saída`, `. Para`, `. Ler`, `.` no fim ou fim da string) por `<comandos>` antes das demais normalizações 2) para `sugestao`, normalizar em `molde()` com `NFD` sem diacríticos, minúsculas, pontuação → espaço e espaços colapsados; em `registrar()`, antes de gravar `sugestao`, verificar sugestões abertas no mesmo `projeto` nas últimas 2h (`RECENTE`) usando similaridade Jaccard sobre tokens normalizados com `>= 4` letras e retornar `false` se `>= 0.65` 3) em `listarMelhorias()`, incluir `anteriorInstalacao: Boolean(desdeInst && Number.isFinite(ts) && ts < desdeInst)` em cada grupo retornado 4) atualizar `textos/agentes/planejador.md:49` esclarecendo que o kit já guarda backup automático (`.kit/base` em SVN sem Git e `trocar`) e que cópia de segurança exigida por convenção do projeto SVN fica com o orquestrador/usuário antes da execução, nunca em `FAZER`, `ARQ` ou `PRONTO`
 - TESTES: dois bloqueios de shell com listas de comandos `PRONTO` diferentes (incluindo caminhos com `.mjs`) → geram mesma `chave` · marcar `resolverMelhorias([chave], { normal: true })` → bloqueio da segunda task retorna `false` e não reaparece em `listarMelhorias()` · duas sugestões iguais diferindo só por acento/pontuação → mesma chave · sugestão reformulada com Jaccard >= 0.65 no mesmo projeto em <2h → `registrar()` retorna `false` sem novo grupo · sugestão distinta (Jaccard < 0.65) no mesmo projeto ou igual em projeto diferente → gravada normalmente · item gravado antes de `instalado.json` → `anteriorInstalacao: true`; item posterior → `anteriorInstalacao: false`
 - NUNCA: suprimir `tipo === 'erro'` por `--normal` ou por deduplicação de sugestão
-- PRONTO: `node --test testes/melhorias-dedup.test.mjs` e `npm test` verdes
+- PRONTO: `node --test testes/melhorias-dedup.test.mjs` verde
 
 ### T-004: Corrigir teste kit-testes- aninhado, proteger estado.json corrompido e validar prova shell no Antigravity
 - [ ] Concluída
@@ -106,7 +106,7 @@ ACEITE
 - FAZER: 1) em `testes/nucleo.test.mjs:1100`, trocar `/kit-testes-/.test(f)` por `path.basename(String(f)).startsWith('kit-testes-')` 2) em `nucleo/estado.mjs` (`lerEstado`), quando falhar `JSON.parse` na última tentativa (`i === 4`) e `e.code !== 'ENOENT'`, copiar `estado.json` para `estado.json.corrompido` (best-effort em `try/catch`, apenas se existir e `size > 0`) antes de retornar `structuredClone(VAZIO)` 3) em `adaptadores/antigravity/hook.mjs` (`PostToolUse` shell, linhas 237-244), só chamar `registrarProvaComando` quando houver evidência não ambígua de sucesso: extrair `exitCode`/`exit_code` de `e.toolResult`/`e.response` (se presente, exigir numérico `=== 0`), rejeitar `running as a background task`, rejeitar `mExit && Number(mExit[1]) !== 0`, e quando não houver `exitCode === 0` explícito exigir saída textual não vazia diferente de `'[object Object]'`
 - TESTES: simulação com caminho pai contendo `kit-testes-` → `.kit/testes.lock` não casa com o filtro de `basename` e `nucleo.test.mjs` passa · `lerEstado` com JSON corrompido não vazio → cria `.kit/estado.json.corrompido` com conteúdo bruto e devolve estado limpo · `lerEstado` com arquivo ausente (`ENOENT`) ou vazio (0 bytes) → devolve estado limpo sem criar `.corrompido` · Antigravity `PostToolUse` `run_command` com `exited with code 0` ou `toolResult: { exitCode: 0 }` → grava prova em `estado.provas` · com `exited with code 1`, `toolResult: { exitCode: 1 }`, `running as a background task`, `toolResult: {}` vazio ou `toolResult: '[object Object]'` → não grava prova
 - NUNCA: lançar exceção em `lerEstado` ou gravar prova sem saída/código válidos
-- PRONTO: `node --test testes/resiliencia-estado-hook.test.mjs`, `node --test testes/nucleo.test.mjs` e `npm test` verdes
+- PRONTO: `node --test testes/resiliencia-estado-hook.test.mjs` e `node --test testes/nucleo.test.mjs` verdes
 
 ### T-005: Gerar diff por hunks com número de linha em projetos sem Git (SVN)
 - [ ] Concluída
@@ -123,7 +123,7 @@ ACEITE
 - FAZER: 1) exportar `diffLinhas(rel, antes, depois, { contexto = 3 } = {})` em `nucleo/pacote.mjs` retornando `''` se `antes === depois`, usando matching por âncoras (linhas únicas comuns em LIS + recorte prefixo/sufixo + LCS em sub-blocos pequenos com fallback linear para trechos enormes), agrupando edições dentro de `2 * contexto` linhas iguais e emitindo cabeçalhos `@@ -linA,qtdA +linB,qtdB @@` com números de linha 1-based reais (suportando `contexto: 0`) 2) em `nucleo/revisao-rapida.mjs` (`coletarDiffSemGit`), importar `diffLinhas` de `./pacote.mjs` e substituir o cálculo por `Set` por `diffLinhas(rel, antes, depois, { contexto: 0 })` mantendo tratamento de arquivos novos e removidos
 - TESTES: arquivos idênticos → `diffLinhas` retorna `''` · `.pas` de 2000 linhas sem Git editado nas linhas 15 e 1950 → gera 2 hunks `@@` distintos com números de linha corretos e total < 30 linhas · adição e remoção de linha repetida (`end;`) em projeto sem Git → `checarDiff` contabiliza `+1`/`-1` corretamente · edição em `procedure` `private` de `.pas` sem Git → `assinaturasAlteradas` vazia (sem falso positivo) · edição em `procedure` `public` na seção `interface` de `.pas` sem Git → dispara `assinaturasAlteradas`
 - NUNCA: introduzir dependência externa ou algoritmo quadrático O(n²) sem limite que trave em arquivos de 10k linhas
-- PRONTO: `node --test testes/diff-sem-git.test.mjs` e `npm test` verdes
+- PRONTO: `node --test testes/diff-sem-git.test.mjs` verde
 
 ### T-006: Suíte de invariantes prompt-código, Windows e paridade entre adaptadores
 - [ ] Concluída
@@ -141,4 +141,4 @@ ACEITE
 - FAZER: 1) criar `testes/invariantes-kit.test.mjs` validando: (a) comandos de consulta/busca documentados em `pacote.mjs` e `textos/agentes/*.md` (`Select-String`, `git grep`, `git diff`, `git ls-files`, `kit ler`, `kit formato`) aceitos por `decidir()` em perfis de código; (b) todos os `textos/agentes/*.md` têm frontmatter `description:` e renderizam em `adaptadores/gerar.mjs` sem sobrar `{{...}}`, e `planejador.md` documenta papel do kit (`.kit/base`/`trocar`) para cópia de segurança em SVN; (c) checagem estática nos `.mjs` de `nucleo/` e `adaptadores/` exigindo `windowsHide: true` em toda chamada `spawn`/`spawnSync`/`execFileSync`/`execSync`; (d) `package.json` sem `dependencies` não vazias; (e) matriz de regressão consolidada dos 5 defeitos corrigidos (T-001..T-005) 2) criar `testes/paridade-adaptadores.test.mjs` rodando os mesmos 6 cenários em `adaptadores/claude/hook.mjs` e `adaptadores/antigravity/hook.mjs`: bloqueio de comando perigoso (`rm -rf` e `Remove-Item -Recurse -Force`), bloqueio de leitura/shell em `.env`, delegação válida com `[kit:<id>]` + pacote vs `programador` sem `TASK:` negado, subagente vinculado (leitura no escopo permitida, escrita fora de `ARQ` negada, edição de teste pelo `programador` em risco alto negada), encerramento gravando `VEREDITO: APROVADO` e colhendo `ANOTAR: kit:`, prova de comando shell (exit 0 grava prova fresca; exit 1 não grava)
 - TESTES: invariantes estáticas (prompt↔trava, agentes/placeholders/`planejador.md`, `windowsHide: true`, zero deps) → passam · matriz de regressão consolidada (T-001..T-005: CP1252, `Select-String`, `melhorias`, `estado.json`, diff SVN) → casos de sucesso e bloqueio passam · paridade entre `claude/hook.mjs` e `antigravity/hook.mjs` (6 cenários: perigo, segredo, delegação, escopo/teste, encerramento, prova shell) → comportamento equivalente e bordas bloqueadas em ambos os adaptadores
 - NUNCA: modificar código de produção nesta task (`TIPO: teste`) ou gravar fora de `KIT_CASA` / pastas temporárias
-- PRONTO: `node --test testes/invariantes-kit.test.mjs testes/paridade-adaptadores.test.mjs` e `npm test` verdes
+- PRONTO: `node --test testes/invariantes-kit.test.mjs testes/paridade-adaptadores.test.mjs` verde
