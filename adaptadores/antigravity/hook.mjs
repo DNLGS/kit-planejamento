@@ -232,7 +232,7 @@ export function tratar(e) {
     const m = antes({
       cfg, ia: 'antigravity', agenteId: e.conversationId, agente: v?.agente, sub, acao, faixa,
       comando: args.CommandLine || args.command, dir: dirBase, cli: comandoCli(),
-      caminho, saida: saidaPropria(caminho, e.conversationId),
+      caminho, saida: saidaPropria(caminho, e.conversationId), inteiro: ['view_file', 'read_file'].includes(call.name) && !faixa,
     });
     if (m) return negar(m);
     return {};
