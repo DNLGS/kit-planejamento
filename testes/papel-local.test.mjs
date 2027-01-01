@@ -2,10 +2,13 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import path from 'node:path';
 import test from 'node:test';
-import { enfileirar, filaEmUso } from '../nucleo/aprendizados.mjs';
+import { enfileirar, filaEmUso, processarFila } from '../nucleo/aprendizados.mjs';
+import { quemAtende } from '../nucleo/config.mjs';
 import { encerrar, preparar, vincular } from '../nucleo/despacho.mjs';
 import { atualizar, lerEstado } from '../nucleo/estado.mjs';
+import { antes } from '../nucleo/eventos.mjs';
 import { executarLocal, montarPedidoLocal } from '../nucleo/local.mjs';
+import { decidirGateLeitor, procurarDireto } from '../nucleo/procurar.mjs';
 import { mockOllama, projeto, TASK } from './apoio.mjs';
 
 // Trava do agente local para leitor e escriba: a nuvem só entra depois que ele falhar.
@@ -69,7 +72,8 @@ test('leitor com busca objetiva continua mandando para procurar', (t) => {
   const p = comLocal(t);
   const { negar } = pedir(p, 'leitor', 'Onde está emitir?');
   assert.match(negar || '', /kit procurar/);
-  assert.doesNotMatch(negar, /kit local leitor/);
+  assert.match(negar, /rode primeiro `kit procurar /);
+  assert.doesNotMatch(negar, /é do agente local/);
 });
 
 test('escriba com fila vazia continua respondendo que a fila está vazia', (t) => {
@@ -240,4 +244,52 @@ test('escriba local que responde uma vez e perde o provedor na chamada seguinte,
   assert.equal(filaEmUso(p.raiz), true);
   assert.equal(falhas(p).anotar, undefined);
   assert.match(escriba(p).negar || '', /kit local escriba/);
+});
+
+test('quemAtende com local ligado manda ler e anotar para o agente local', (t) => {
+  const p = comLocal(t);
+  assert.equal(quemAtende(p.cfg, 'leitor'), 'kit local leitor');
+  assert.equal(quemAtende(p.cfg, 'escriba'), 'kit local escriba');
+});
+
+test('quemAtende com local desligado, papel fora de papeis e projeto sem kit volta para a nuvem', (t) => {
+  const desligado = comLocal(t, { local: { ativo: false } });
+  assert.equal(quemAtende(desligado.cfg, 'leitor'), 'agente leitor');
+  assert.equal(quemAtende(desligado.cfg, 'escriba'), 'agente escriba');
+  const semPapel = comLocal(t, { local: { papeis: ['programar'] } });
+  assert.equal(quemAtende(semPapel.cfg, 'leitor'), 'agente leitor');
+  assert.equal(quemAtende(semPapel.cfg, 'escriba'), 'agente escriba');
+  const semKit = { ativo: false, local: { ...LOCAL } };
+  assert.equal(quemAtende(semKit, 'leitor'), 'agente leitor');
+  assert.equal(quemAtende(semKit, 'escriba'), 'agente escriba');
+});
+
+test('processarFila com item livre e local ligado manda usar kit local escriba', (t) => {
+  const p = comLocal(t);
+  itemLivre(p);
+  const r = processarFila(p.cfg);
+  assert.equal(r.precisaLlm, true);
+  assert.match(r.texto, /kit local escriba/);
+  assert.doesNotMatch(r.texto, /agente escriba liberado/);
+});
+
+test('procurarDireto com consulta semântica e local ligado manda usar kit local leitor', (t) => {
+  const p = comLocal(t);
+  const r = procurarDireto(p.cfg, { consulta: SEMANTICA, registrarNoEstado: false });
+  assert.match(r.texto, /MODO: ESCALAR PARA LEITOR LLM/);
+  assert.match(r.texto, /kit local leitor/);
+});
+
+test('leitor com busca objetiva e local ligado recebe motivo com procurar e kit local leitor', (t) => {
+  const p = comLocal(t);
+  const r = decidirGateLeitor({ cfg: p.cfg, prompt: 'Onde está emitir?' });
+  assert.equal(r.permitir, false);
+  assert.match(r.motivo, /procurar/);
+  assert.match(r.motivo, /kit local leitor/);
+});
+
+test('arquivo grande lido pelo orquestrador com local ligado avisa com kit local leitor', (t) => {
+  const p = comLocal(t, { arquivos: { 'src/gigante.log': 'linha de log grande\n'.repeat(4000) } });
+  const aviso = antes({ acao: 'ler', caminho: path.join(p.raiz, 'src', 'gigante.log'), cfg: p.cfg, ia: 'claude' });
+  assert.match(aviso || '', /kit local leitor --ler /);
 });

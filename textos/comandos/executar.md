@@ -33,12 +33,12 @@ Task de exclusão, instalação de lib ou comando fora do kit: você faz. Só pe
    - Se devolver `PRECISA REVISOR LLM`, delegue 1 único `revisor` para as tasks indicadas e repita `{{KIT}} fechar`.
    - Se devolver `FORMATAR:`, rode o formatador nos arquivos indicados e repita `{{KIT}} fechar`.
    - Se build ou suíte reprovarem → passo 2 e repita `{{KIT}} fechar`.
-   - Se `aprendizados` reportar itens restantes para o `escriba`, acione `escriba` e aprove com `{{KIT}} aprendizados aprovar ...`; se não sobrar nada, siga.
+   - Se `aprendizados` reportar itens restantes para o `escriba`, use o que a linha indicar (`{{KIT}} local escriba "organize a fila"` com `anotar` no agente local; senão, o agente `escriba`) e aprove com `{{KIT}} aprendizados aprovar ...`; se não sobrar nada, siga.
 5. Se `fechar` indicar próximas tasks no ALVO, siga para o próximo lote. PR só no fim, um para todo o ALVO.
 
 ## FECHAR E COMMITAR (assim que o ALVO ficar pronto)
 8. APRENDIZADOS
-   - Fila com item → `{{KIT}} aprendizados processar`. Se devolver `ESCALAR PARA ESCRIBA LLM`, acione o `escriba`; se devolver `RESOLVIDO SEM LLM`, siga direto.
+   - Fila com item → `{{KIT}} aprendizados processar`. Se devolver `ESCALAR PARA ESCRIBA LLM`, use o que a linha `MODO:` indicar (`{{KIT}} local escriba "organize a fila"` ou o agente `escriba`); se devolver `RESOLVIDO SEM LLM`, siga direto.
    - `{{KIT}} aprendizados` → você decide: aprove o que tem causa confirmada e serve a outra tarefa, descarte o resto. Tudo num comando só, porque a numeração muda depois: `{{KIT}} aprendizados aprovar 1,3 descartar 2`. Liste o que fez no FIM.
    - Aprovado vira nota no Obsidian: `GERAL: sim` vale para todos os projetos; o resto, só para este. Sem vault → a fila fica guardada; avise no FIM.
 9. ARQUIVAR: plano 100% concluído → `{{KIT}} arquivar <nome>`. Pendência → não arquive, diga qual.

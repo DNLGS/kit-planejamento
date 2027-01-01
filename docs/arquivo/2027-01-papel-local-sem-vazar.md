@@ -57,12 +57,12 @@ DEPOIS DO MERGE: `node cli.mjs instalar`, senão a trava e os textos não valem 
 - PRONTO: `node --test testes/papel-local.test.mjs testes/limites-chamadas-ia.test.mjs testes/sem-llm.test.mjs` e `npm test` verdes
 
 ### T-030: Textos e avisos mandarem para o agente local quando o papel é dele
-- [ ] Concluída
+- [x] Concluída
 - TIPO: api · DEP: T-029 · RISCO: baixo
 - OBJ: nenhum texto do kit mandar abrir `leitor` ou `escriba` da nuvem quando o papel está no agente local
 - LIB: nenhuma
 - ARQ: nucleo/config.mjs · nucleo/aprendizados.mjs · nucleo/procurar.mjs · nucleo/fechar.mjs · nucleo/eventos.mjs · textos/comandos/executar.md · textos/agentes/orquestrador.md · textos/agentes/_local/_delegar.md · README.md · testes/papel-local.test.mjs (teste)
-- LER: nucleo/config.mjs:1-60 · nucleo/config.mjs:180-190 · nucleo/aprendizados.mjs:1-25 · nucleo/aprendizados.mjs:355-370 · nucleo/procurar.mjs:1-30 · nucleo/procurar.mjs:526-532 · nucleo/fechar.mjs:1-30 · nucleo/fechar.mjs:155-164 · nucleo/eventos.mjs:30-44 · README.md:96-108 · testes/apoio.mjs · testes/sem-llm.test.mjs:100-135
+- LER: nucleo/config.mjs:1-60 · nucleo/config.mjs:180-190 · nucleo/aprendizados.mjs:1-25 · nucleo/aprendizados.mjs:355-370 · nucleo/procurar.mjs:1-30 · nucleo/procurar.mjs:526-532 · nucleo/procurar.mjs:562-591 · nucleo/fechar.mjs:1-30 · nucleo/fechar.mjs:155-164 · nucleo/eventos.mjs:30-44 · README.md:96-108 · testes/apoio.mjs · testes/sem-llm.test.mjs:100-135
 - CONTRATO:
   ```js
   // nucleo/config.mjs
@@ -74,13 +74,13 @@ DEPOIS DO MERGE: `node cli.mjs instalar`, senão a trava e os textos não valem 
 - FAZER:
   1) criar `quemAtende` em `nucleo/config.mjs`
   2) `processarFila`: a linha `MODO: ESCALAR PARA ESCRIBA LLM` termina com `use ` + `quemAtende(cfg, 'escriba')` no lugar de "agente escriba liberado"
-  3) `procurarDireto`: a linha `MODO: ESCALAR PARA LEITOR LLM` termina com `use ` + `quemAtende(cfg, 'leitor')` no lugar de "delegue ao agente leitor (já liberado pelo kit)"
+  3) `procurarDireto`: a linha `MODO: ESCALAR PARA LEITOR LLM` termina com `use ` + `quemAtende(cfg, 'leitor')` no lugar de "delegue ao agente leitor (já liberado pelo kit)". `decidirGateLeitor`: o fim do motivo "o kit libera o leitor LLM na chamada seguinte" passa a ser `depois use ` + `quemAtende(cfg, 'leitor')`
   4) `fechar.mjs`: "restam N item(ns) para escriba" passa a citar `quemAtende(cfg, 'escriba')`
   5) `leituraGrande`: "Entender ou extrair → agente leitor" passa a usar `quemAtende(cfg, 'leitor')`; no caso local, o caminho vai em `--ler`
   6) `executar.md`, nas 2 linhas que mandam acionar o `escriba`: usar o que a linha `MODO:` indicar; `anotar` no agente local → `{{KIT}} local escriba "organize a fila"`
   7) `orquestrador.md`, linhas do leitor e do escriba: papel no agente local → `{{KIT}} local <agente>`, e a nuvem só depois de ele falhar. Regra nova: papel configurado pelo usuário (`local`, `ias`) não se troca para passar de uma trava
   8) `_delegar.md`: a frase da trava passa a incluir `leitor` e `escriba`, em qualquer risco; Ollama que não ligou → leitor: `{{KIT}} procurar` e leitura por faixa, escriba: a fila fica guardada
   9) `README.md`, linhas do leitor e do escriba na tabela de agentes: com o papel no agente local, a nuvem só entra se ele falhar
-- TESTES: `quemAtende` com local ligado → `kit local leitor` e `kit local escriba` · local desligado, papel fora de `papeis` e projeto sem kit → `agente leitor` e `agente escriba` · `processarFila` com item livre e local ligado → texto com `kit local escriba` e sem "agente escriba liberado" · `procurarDireto` com consulta semântica e local ligado → `kit local leitor` · arquivo grande lido pelo orquestrador com local ligado → aviso com `kit local leitor`
+- TESTES: `quemAtende` com local ligado → `kit local leitor` e `kit local escriba` · local desligado, papel fora de `papeis` e projeto sem kit → `agente leitor` e `agente escriba` · `processarFila` com item livre e local ligado → texto com `kit local escriba` e sem "agente escriba liberado" · `procurarDireto` com consulta semântica e local ligado → `kit local leitor` · leitor com busca objetiva e local ligado → motivo cita `procurar` e `kit local leitor` · arquivo grande lido pelo orquestrador com local ligado → aviso com `kit local leitor`
 - NUNCA: tirar `MODO: ESCALAR PARA ESCRIBA LLM` e `MODO: ESCALAR PARA LEITOR LLM`, que outros textos e testes procuram · mudar quando a triagem ou a busca escalam
 - PRONTO: `node --test testes/papel-local.test.mjs testes/sem-llm.test.mjs testes/invariantes-kit.test.mjs` e `npm test` verdes

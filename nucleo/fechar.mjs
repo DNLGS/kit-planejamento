@@ -7,6 +7,7 @@ import { lerFila, processarFila } from './aprendizados.mjs';
 import { arquivar, candidatos } from './arquivo.mjs';
 import { comandoBuild } from './build.mjs';
 import { barras, casa, temGit } from './caminhos.mjs';
+import { quemAtende } from './config.mjs';
 import { revisorAprovou } from './despacho.mjs';
 import { lerEstado } from './estado.mjs';
 import { integrar, pastaDe } from './paralelo.mjs';
@@ -159,7 +160,7 @@ export function fecharLote(cfg, {
   if (lerFila(cfg.principal).length > 0) {
     aprendizados = processarFila(cfg);
     if (aprendizados.erro) linhas.push(`APRENDIZADOS: ${aprendizados.erro}`);
-    else linhas.push(`APRENDIZADOS: ${aprendizados.precisaLlm ? `restam ${aprendizados.restantes} item(ns) para escriba` : `resolvido sem LLM (${aprendizados.pendentes} pendente(s), ${aprendizados.descartados} descartado(s))`}`);
+    else linhas.push(`APRENDIZADOS: ${aprendizados.precisaLlm ? `restam ${aprendizados.restantes} item(ns): use ${quemAtende(cfg, 'escriba')}` : `resolvido sem LLM (${aprendizados.pendentes} pendente(s), ${aprendizados.descartados} descartado(s))`}`);
   }
 
   // 6) Arquivar planos 100% concluídos.

@@ -10,7 +10,7 @@ import { buscar, carregar, formatar } from './aprendizados.mjs';
 import { registrarAtividade } from './atividade.mjs';
 import { comandoBuild, editouDesde } from './build.mjs';
 import { barras, contarLinhas, ehDocumento, MAX_LINHAS_MD, mesmo, noCheckout, relativo } from './caminhos.mjs';
-import { CASA, lerConfig } from './config.mjs';
+import { CASA, lerConfig, quemAtende } from './config.mjs';
 import { conferir, edicoesDe, registrarEdicao } from './despacho.mjs';
 import { atualizar, lerEstado } from './estado.mjs';
 import { registrar } from './melhorias.mjs';
@@ -39,7 +39,9 @@ function leituraGrande(caminho, faixa, cfg) {
   if (kb * 1024 <= limiteBytes) return null;
   // Só o início informado: vale o que falta até o fim do arquivo, não o tamanho dele inteiro.
   if (faixa?.ini > 1 && !faixa.qtd && bytesDesde(caminho, faixa.ini) <= limiteBytes) return null;
-  return `${path.basename(caminho)}: ${kb} KB. Não leia inteiro aqui. Entender ou extrair → agente leitor, com "LER: ${caminho}" e o que procurar (para busca objetiva em arquivos menores, use kit procurar). Editar → ache com busca e leia só a faixa (até 1500 linhas)`;
+  const quem = quemAtende(cfg, 'leitor');
+  const comoLer = quem.startsWith('kit ') ? `${quem} --ler "${caminho}" "<o que procurar>"` : `${quem}, com "LER: ${caminho}" e o que procurar`;
+  return `${path.basename(caminho)}: ${kb} KB. Não leia inteiro aqui. Entender ou extrair → ${comoLer} (para busca objetiva em arquivos menores, use kit procurar). Editar → ache com busca e leia só a faixa (até 1500 linhas)`;
 }
 
 const ASPAS = /"[^"]*"|'[^']*'/g;

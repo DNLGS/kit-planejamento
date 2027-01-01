@@ -99,8 +99,8 @@ T-013:
 | testador | LLM | escreve o teste que falha primeiro | só os testes da task |
 | programador | LLM | faz o teste passar | só o código da task |
 | revisor | LLM | procura defeito no diff | nada |
-| leitor | híbrido (CLI → LLM) | `kit procurar` resolve buscas objetivas sem LLM; agente `leitor` entra só para resumo/fluxo, arquivo >30 KB ou após `procurar` (gate no hook) | nada |
-| escriba | híbrido (CLI → LLM) | `kit aprendizados processar` descarta ruído/duplicatas/já no Obsidian e converte itens estruturados sem LLM; agente `escriba` entra só se sobrarem itens ambíguos (gate no hook) | nada; o kit grava no Obsidian |
+| leitor | híbrido (CLI → LLM) | `kit procurar` resolve buscas objetivas sem LLM; agente `leitor` entra só para resumo/fluxo, arquivo >30 KB ou após `procurar` (gate no hook); com `ler` no agente local, a nuvem só entra se ele falhar | nada |
+| escriba | híbrido (CLI → LLM) | `kit aprendizados processar` descarta ruído/duplicatas/já no Obsidian e converte itens estruturados sem LLM; agente `escriba` entra só se sobrarem itens ambíguos (gate no hook); com `anotar` no agente local, a nuvem só entra se ele falhar | nada; o kit grava no Obsidian |
 | build (`kit compilar`) | comando CLI (sem LLM) | compila, grava prova e veredito no estado (subagente LLM bloqueado) | nada |
 | verificação (`kit verificar`) | comando CLI (sem LLM) | roda suíte, lint, cobertura, `PRONTO` e formato, gravando prova e veredito (subagente LLM bloqueado) | nada |
 
