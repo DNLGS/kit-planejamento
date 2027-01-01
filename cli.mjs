@@ -19,7 +19,7 @@ import { acharMarkitdown, converter, limparConvertidos } from './nucleo/converte
 import { custos } from './nucleo/custo.mjs';
 import { conferir, doKit } from './nucleo/despacho.mjs';
 import { buscarHibrido } from './nucleo/embeddings.mjs';
-import { atualizar, garantirPasta } from './nucleo/estado.mjs';
+import { atualizar, garantirPasta, zerarRodadas } from './nucleo/estado.mjs';
 import { depoisDeEditar, regrasDoLocal } from './nucleo/eventos.mjs';
 import { criarGitLocal } from './nucleo/git-local.mjs';
 import { LINGUAGENS, montarGuiaLinguagem, normalizarLinguagem } from './nucleo/guia-linguagem.mjs';
@@ -322,7 +322,7 @@ const COMANDOS = {
   rodadas() {
     const c = projeto();
     const t = id(args[0]);
-    if (op('zerar')) atualizar(c.principal, (e) => { delete e.rodadas[t]; delete e.reprocessos[t]; if (e.delegacoes) delete e.delegacoes[t]; if (e.iniciados) for (const k of Object.keys(e.iniciados)) if (k.startsWith(`${t}:`)) delete e.iniciados[k]; });
+    if (op('zerar')) atualizar(c.principal, (e) => { zerarRodadas(e, t); delete e.reprocessos[t]; if (e.delegacoes) delete e.delegacoes[t]; if (e.iniciados) for (const k of Object.keys(e.iniciados)) if (k.startsWith(`${t}:`)) delete e.iniciados[k]; });
     dizer(op('zerar') ? `${t}: rodadas zeradas` : 'use --zerar');
   },
 

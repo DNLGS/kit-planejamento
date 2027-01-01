@@ -1061,7 +1061,7 @@ async function enviar(ex, messages, { comTools = false, opcoes, formato } = {}) 
   };
   const ativo = painelAtivo();
   const stream = ativo ? emissorStream(ex) : null;
-  const chamar = () => {
+  const pedirAo = () => {
     const dest = ex.destinoAtivo;
     const opcoesConfig = dest.opcoes && typeof dest.opcoes === 'object' ? dest.opcoes : {};
     const extraTentativa = ex.opcoesTentativa && typeof ex.opcoesTentativa === 'object' ? ex.opcoesTentativa : {};
@@ -1070,6 +1070,18 @@ async function enviar(ex, messages, { comTools = false, opcoes, formato } = {}) 
     return ehProvedorOpenAI(dest)
       ? chamarOpenAI({ url: dest.url, modelo: dest.modelo, messages, tools, contexto: dest.contexto, timeoutMs: dest.timeoutMs, fetchFn: ex.fetchFn, opcoes: mescladas, formato, localCfg: dest, onStream: stream?.onStream, pensar: Boolean(ex.pensar && dest.pensarProprio) })
       : chamarOllama({ url: dest.url, modelo: dest.modelo, messages, tools, contexto: dest.contexto, pensar: ex.pensar, timeoutMs: dest.timeoutMs, fetchFn: ex.fetchFn, opcoes: mescladas, formato, manter: dest.manterCarregado, onStream: stream?.onStream });
+  };
+  // Quem chama às vezes engole o erro (correção pelo teste, nova tentativa): o que aconteceu na última chamada fica aqui.
+  const chamar = async () => {
+    try {
+      const r = await pedirAo();
+      ex.provedorCaiu = false;
+      ex.respostas++;
+      return r;
+    } catch (e) {
+      ex.provedorCaiu = !estourouContexto(e) && !chamadaCortada(e);
+      throw e;
+    }
   };
   let res;
   try {
@@ -1500,6 +1512,8 @@ async function responder(ex, prontas, promptUsuario) {
       if (instrucao) recado = `\n\nO KIT JÁ APLICOU: ${feito}. Não refaça.`;
       else { ex.modo = 'pronto'; resposta = `FEITO: edição pronta aplicada pelo kit, sem modelo: ${feito}`; }
     } catch (e) {
+      // Recusada também é edição pronta: quem errou foi o pedido, não o modelo.
+      ex.modo = 'pronto';
       resposta = `FALTA: edição pronta não aplicada, nada foi alterado — ${e.message}`;
     }
   }
@@ -1690,6 +1704,8 @@ export async function executarLocal({
     cortes: 0,
     modeloAtivo,
     usouFallback: false,
+    provedorCaiu: false,
+    respostas: 0,
     modo: 'conversa',
     passos: 0,
     passosDasPartes: 0,
@@ -1709,7 +1725,9 @@ export async function executarLocal({
     respostaFinal = await responder(ex, separado.arquivos, promptUsuario);
   } catch (e) {
     if (!estourouContexto(e)) {
-      if (cfg.ativo) encerrar(cfg, agenteId, `FALTA: erro no modelo local (${ex.modeloAtivo}) — ${e.message}`, { local: telemetria(ex) });
+      // Chamada cortada até desistir: o provedor respondeu, quem falhou foi o modelo.
+      const cortada = chamadaCortada(e);
+      if (cfg.ativo) encerrar(cfg, agenteId, `FALTA: erro no modelo local (${ex.modeloAtivo}) — ${e.message}`, { local: telemetria(ex), falhou: cortada, respondeu: cortada });
       throw e;
     }
     respostaFinal = `FALTA: o pedido não cabe no contexto do modelo local (${contexto} tokens). ${DICA_CONTEXTO}`;
@@ -1797,7 +1815,10 @@ export async function executarLocal({
     }
   }
 
-  const encerrado = cfg.ativo ? encerrar(cfg, agenteId, respostaFinal, { local: telemetria(ex), uso: usoRemoto(ex), ...(verificacao && { gravou: alterados(ex.ctx).length > 0 }) }) : null;
+  // Edição pronta é do orquestrador, e ambiente quebrado não é culpa do modelo: nenhum dos dois libera a nuvem.
+  const falhou = Boolean(verificacao?.motivo) && ex.modo !== 'pronto' && !ex.provedorCaiu && !ehFalhaDeAmbiente(verificacao.teste?.saida || '') && !/a falha é do ambiente/i.test(respostaFinal);
+  const respondeu = ex.respostas > 0 && !ex.provedorCaiu;
+  const encerrado = cfg.ativo ? encerrar(cfg, agenteId, respostaFinal, { local: telemetria(ex), uso: usoRemoto(ex), falhou, respondeu, ...(verificacao && { gravou: alterados(ex.ctx).length > 0 }) }) : null;
   if (cfg.ativo) anotarExecucao(ex, respostaFinal);
   if (verificacao) {
     const desmentido = verificacao.motivo && /^\W*FEITO\b/m.test(respostaFinal) ? `FALTA: o relato diz FEITO, mas o kit conferiu: ${verificacao.motivo}\n` : '';

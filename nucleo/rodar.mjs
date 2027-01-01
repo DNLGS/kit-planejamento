@@ -9,7 +9,7 @@ import { barras } from './caminhos.mjs';
 import { executarComLimite } from './comlimite.mjs';
 import { lerModelo } from './config.mjs';
 import { custoDesde } from './custo.mjs';
-import { atualizar, garantirPasta, lerPendencias } from './estado.mjs';
+import { atualizar, garantirPasta, lerPendencias, zerarRodadas } from './estado.mjs';
 import { detectarIa, verificarIa } from './ias.mjs';
 import { usaLocal } from './local.mjs';
 import { disjuntor, listarMelhorias } from './melhorias.mjs';
@@ -339,7 +339,7 @@ export function rodarFila(cfg, { ia = '', alvo = '', modelo = '', esforco = '', 
     atualizar(cfg.principal, (e) => {
       for (const tid of ids) {
         delete e.reprocessos[tid];
-        delete e.rodadas[tid];
+        zerarRodadas(e, tid);
         if (e.iniciados) for (const k of Object.keys(e.iniciados)) if (k.startsWith(`${tid}:`)) delete e.iniciados[k];
       }
     });

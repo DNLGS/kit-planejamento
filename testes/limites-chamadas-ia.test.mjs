@@ -6,10 +6,11 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { concluir, desfazer } from '../nucleo/andamento.mjs';
 import { PADRAO } from '../nucleo/config.mjs';
-import { preparar } from '../nucleo/despacho.mjs';
+import { encerrar, preparar, vincular } from '../nucleo/despacho.mjs';
 import { atualizar, lerEstado } from '../nucleo/estado.mjs';
+import { executarLocal, montarPedidoLocal } from '../nucleo/local.mjs';
 import { acharTask, semTestador } from '../nucleo/tarefas.mjs';
-import { projeto } from './apoio.mjs';
+import { acharTypeScript, arquivosDoTs, mockOllama, projeto } from './apoio.mjs';
 
 const taskMd = ({ id = 'T-012', risco = 'baixo', extra = '', arq = 'src/cfop.mjs · tests/cfop.test.mjs (teste)', pronto = '`npm test` verde' } = {}) => `### ${id}: Validar CFOP
 - [ ] Concluída
@@ -287,6 +288,205 @@ test('pasta .worktrees/T-012 que nao eh worktree: revisor de task unica nao rece
   const r = preparar({ cfg: p.cfg, agente: 'revisor', prompt: 'TASK: T-012\nrevise', ia: 'claude', cli: 'kit' });
   assert.equal(r.negar, undefined);
   assert.equal(lerEstado(p.cfg.principal).despachos.at(-1).worktree, null);
+});
+
+// Trava do agente local: em risco baixo a nuvem só programa depois que ele falhar.
+const LOCAL = { ativo: true, modelo: 'm', fallback: '', papeis: ['testar', 'programar'], modelosPorPapel: { programar: 'openrouter/x/y' } };
+const ts = acharTypeScript();
+const comTs = { skip: ts ? false : 'nenhum TypeScript nesta máquina' };
+const comLocal = (t, { local = {}, arquivos = {}, ...task } = {}) => {
+  const p = projeto({
+    config: { local: { ...LOCAL, ...local } },
+    arquivos: {
+      'docs/planos/cfop.md': `# Plano\n\n${taskMd({ id: 'T-012', ...task })}\n${taskMd({ id: 'T-013' })}`,
+      'src/cfop.mjs': 'export function validarCfop() { return ""; }\n',
+      'tests/cfop.test.mjs': "import assert from 'node:assert/strict';\nimport test from 'node:test';\nimport { validarCfop } from '../src/cfop.mjs';\n\ntest('cfop', () => assert.equal(validarCfop('1'), 'erro'));\n",
+      ...arquivos,
+    },
+  });
+  t.after(p.fim);
+  const pedir = (agente = 'programador', { id = 'T-012', ia = 'claude', extra = '' } = {}) => preparar({ cfg: p.cfg, agente, prompt: `TASK: ${id}\n${extra}faça`, ia, cli: 'kit' });
+  return { p, pedir };
+};
+const PRONTO_TESTE = '`node --test tests/cfop.test.mjs` verde';
+const rodarLocal = (p, instrucao, fetchFn, agente = 'programador') => executarLocal({ cfg: p.cfg, agente, pedido: montarPedidoLocal({ task: 'T-012', instrucao }), fetchFn });
+const FORA = async () => { throw Object.assign(new Error('fetch failed'), { cause: { code: 'ECONNREFUSED' } }); };
+const zerar = (p) => {
+  const cli = fileURLToPath(new URL('../cli.mjs', import.meta.url));
+  execFileSync(process.execPath, [cli, 'rodadas', 'T-012', '--zerar'], { cwd: p.raiz, windowsHide: true });
+  assert.equal(lerEstado(p.cfg.principal).delegacoes?.['T-012'], undefined);
+};
+
+test('trava local: programador na nuvem em risco baixo eh negado com o comando e o modelo', (t) => {
+  const { pedir } = comLocal(t);
+  for (const ia of ['claude', 'antigravity', 'opencode']) {
+    const { negar } = pedir('programador', { ia });
+    assert.match(negar || '', /kit local programador --task T-012 /, ia);
+    assert.match(negar, /openrouter\/x\/y/);
+    assert.match(negar, /local ligar/);
+  }
+  assert.match(pedir('programador-forte').negar || '', /kit local programador --task T-012 /);
+  assert.match(pedir('programador-emissor').negar || '', /kit local programador-emissor --task T-012 /);
+});
+
+test('trava local: PASTA do pedido vai para o comando', (t) => {
+  const { pedir } = comLocal(t);
+  assert.match(pedir('programador', { extra: 'PASTA: .worktrees/T-012\n' }).negar || '', /--pasta "\.worktrees\/T-012"/);
+});
+
+test('trava local: testador com TDD separado tambem vai para o agente local', (t) => {
+  const { pedir } = comLocal(t, { extra: '- TDD: separado' });
+  assert.match(pedir('testador').negar || '', /kit local testador --task T-012 /);
+});
+
+test('trava local: passa quem ja eh local, risco alto, local desligado e papel da nuvem', (t) => {
+  assert.equal(comLocal(t).pedir('programador', { ia: 'ollama' }).negar, undefined);
+  assert.equal(comLocal(t, { risco: 'fiscal' }).pedir().negar, undefined);
+  assert.equal(comLocal(t, { local: { ativo: false } }).pedir().negar, undefined);
+  assert.equal(comLocal(t, { local: { papeis: ['ler', 'testar'] } }).pedir().negar, undefined);
+});
+
+test('trava local: uma falha do agente local libera a nuvem so naquela task', (t) => {
+  const { p, pedir } = comLocal(t);
+  vincular(p.cfg, 'a1', 'programador', pedir('programador', { ia: 'ollama' }).prompt);
+  encerrar(p.cfg, 'a1', 'FEITO: ok');
+  assert.ok(pedir().negar, 'sem falha continua negado');
+  vincular(p.cfg, 'a2', 'programador', pedir('programador', { ia: 'ollama' }).prompt);
+  encerrar(p.cfg, 'a2', 'FALTA: x', { falhou: true });
+  assert.match(pedir('programador', { id: 'T-013' }).negar || '', /--task T-013 /);
+  assert.equal(pedir().negar, undefined);
+});
+
+test('trava local: uma rodada reprovada libera a nuvem', (t) => {
+  const { p, pedir } = comLocal(t);
+  assert.ok(pedir().negar);
+  atualizar(p.cfg.principal, (e) => { e.rodadas['T-012'] = 1; });
+  assert.equal(pedir().negar, undefined);
+});
+
+test('trava local: modelo que nao altera nada conta como falha', async (t) => {
+  const { p, pedir } = comLocal(t, { pronto: PRONTO_TESTE });
+  assert.ok(pedir().negar);
+  const m = mockOllama(Array.from({ length: 8 }, () => ({ message: { role: 'assistant', content: 'FEITO: ok' } })));
+  await rodarLocal(p, 'Implemente', m.fetchFn);
+  assert.ok(m.chamadas.length > 0);
+  assert.equal(pedir().negar, undefined);
+});
+
+test('trava local: zerar a contagem nao apaga que o agente local ja falhou', (t) => {
+  const { p, pedir } = comLocal(t);
+  vincular(p.cfg, 'a1', 'programador', pedir('programador', { ia: 'ollama' }).prompt);
+  encerrar(p.cfg, 'a1', 'FALTA: x', { falhou: true });
+  zerar(p);
+  assert.equal(pedir().negar, undefined);
+});
+
+test('trava local: rodada reprovada continua valendo depois de zerar', (t) => {
+  const { p, pedir } = comLocal(t);
+  atualizar(p.cfg.principal, (e) => { e.rodadas['T-012'] = 3; });
+  zerar(p);
+  assert.equal(pedir().negar, undefined);
+  const limpo = comLocal(t);
+  zerar(limpo.p);
+  assert.ok(limpo.pedir().negar, 'zerar sem reprovação não libera');
+});
+
+test('trava local: so zerarRodadas apaga a contagem de uma task aberta', () => {
+  // concluir e desfazer (andamento.mjs) recomeçam a task do zero; os outros têm de guardar a reprovação.
+  const raiz = fileURLToPath(new URL('..', import.meta.url));
+  const fontes = ['cli.mjs', ...fs.readdirSync(path.join(raiz, 'nucleo')).filter((f) => f.endsWith('.mjs')).map((f) => `nucleo/${f}`)];
+  const apagam = fontes.filter((f) => /delete \w+\.rodadas\b/.test(fs.readFileSync(path.join(raiz, f), 'utf8')));
+  assert.deepEqual(apagam.sort(), ['nucleo/andamento.mjs', 'nucleo/estado.mjs']);
+});
+
+test('trava local: chamada de ferramenta cortada ate desistir conta como falha do modelo', async (t) => {
+  const { p, pedir } = comLocal(t, { pronto: PRONTO_TESTE });
+  const cortada = async () => ({ ok: false, status: 500, async text() { return '{"error":"llama-server returned invalid tool call arguments for \\"editar_arquivo\\": unexpected end of JSON input"}'; } });
+  assert.ok(pedir().negar);
+  await assert.rejects(rodarLocal(p, 'Implemente', cortada), /invalid tool call arguments/);
+  assert.equal(pedir().negar, undefined);
+});
+
+test('trava local: task desfeita volta a comecar pelo agente local', (t) => {
+  const { p, pedir } = comLocal(t);
+  const marcar = () => atualizar(p.cfg.principal, (e) => { e.falhouLocal = { 'T-012': 1 }; e.testadorLocal = { 'T-012': 2 }; });
+  const limpo = () => { const e = lerEstado(p.cfg.principal); return [e.falhouLocal?.['T-012'], e.testadorLocal?.['T-012']]; };
+  marcar();
+  concluir(p.cfg, 'T-012', { forcar: 'teste' });
+  assert.deepEqual(limpo(), [undefined, undefined]);
+  marcar();
+  desfazer(p.cfg, 'T-012', { semGit: true });
+  assert.deepEqual(limpo(), [undefined, undefined]);
+  assert.match(pedir().negar || '', /kit local programador/);
+});
+
+test('trava local: quedas do provedor no testador nao liberam a nuvem, nem no limite', async (t) => {
+  const { p, pedir } = comLocal(t, { extra: '- TDD: separado' });
+  for (let i = 0; i <= PADRAO.limites.maxTestadorPorTask; i++) await assert.rejects(rodarLocal(p, 'Escreva', FORA, 'testador'));
+  assert.match(pedir('testador', { ia: 'ollama' }).negar || '', /limite de/);
+  zerar(p);
+  assert.match(pedir('testador').negar || '', /kit local testador/);
+});
+
+test('trava local: provedor que cai durante a correcao nao libera a nuvem', comTs, async (t) => {
+  const { p, pedir } = comLocal(t, { pronto: PRONTO_TESTE, arquivos: arquivosDoTs(ts) });
+  let quedas = 0;
+  let n = 0;
+  const fetchFn = async (url, init) => {
+    if (!JSON.parse(init.body).tools) { quedas++; return FORA(); }
+    const message = n++ ? { role: 'assistant', content: 'FEITO: ok' }
+      : { role: 'assistant', content: '', tool_calls: [{ function: { name: 'editar_arquivo', arguments: { caminho: 'src/cfop.mjs', antigo: 'return "";', novo: 'return "x";' } } }] };
+    return { ok: true, status: 200, async json() { return { message }; }, async text() { return JSON.stringify({ message }); } };
+  };
+  const r = await rodarLocal(p, 'Implemente', fetchFn);
+  assert.ok(quedas > 0, 'a correção tem de ter chamado o provedor');
+  assert.match(r.resposta, /falhou/);
+  assert.match(pedir().negar || '', /kit local programador/);
+});
+
+test('trava local: testador local no limite libera a nuvem depois de zerar', (t) => {
+  const { p, pedir } = comLocal(t, { extra: '- TDD: separado' });
+  for (let i = 0; i < PADRAO.limites.maxTestadorPorTask; i++) {
+    assert.match(pedir('testador').negar || '', /kit local testador/);
+    vincular(p.cfg, `t${i}`, 'testador', pedir('testador', { ia: 'ollama' }).prompt);
+    encerrar(p.cfg, `t${i}`, 'FEITO: ok', { respondeu: true });
+  }
+  assert.match(pedir('testador').negar || '', /limite de/);
+  zerar(p);
+  assert.equal(pedir('testador').negar, undefined);
+});
+
+test('trava local: teste que cai por ambiente nao libera a nuvem', async (t) => {
+  const { p, pedir } = comLocal(t, { pronto: PRONTO_TESTE, local: { corrigirPeloTeste: false } });
+  fs.writeFileSync(path.join(p.raiz, 'tests/cfop.test.mjs'), "import net from 'node:net';\nimport test from 'node:test';\ntest('banco', () => new Promise((_, nao) => { net.connect(1, '127.0.0.1').on('error', nao); }));\n");
+  const editar = { message: { role: 'assistant', content: '', tool_calls: [{ function: { name: 'editar_arquivo', arguments: { caminho: 'src/cfop.mjs', antigo: 'return "";', novo: 'return "x";' } } }] } };
+  const m = mockOllama([editar, ...Array.from({ length: 8 }, () => ({ message: { role: 'assistant', content: 'FEITO: ok' } }))]);
+  const r = await rodarLocal(p, 'Implemente', m.fetchFn);
+  assert.match(r.resposta, /ECONNREFUSED/);
+  assert.match(pedir().negar || '', /kit local programador/);
+});
+
+test('trava local: edicao pronta recusada nao libera a nuvem', async (t) => {
+  const { p, pedir } = comLocal(t, { pronto: PRONTO_TESTE });
+  const m = mockOllama([]);
+  const r = await rodarLocal(p, 'TROCAR: src/cfop.mjs\n<<<<<<<\nlinha que nao existe\n=======\nx\n>>>>>>>', m.fetchFn);
+  assert.match(r.resposta, /edição pronta não aplicada/);
+  assert.match(pedir().negar || '', /kit local programador/);
+});
+
+test('trava local: provedor fora do ar nao libera a nuvem', async (t) => {
+  const { p, pedir } = comLocal(t, { pronto: PRONTO_TESTE });
+  await assert.rejects(rodarLocal(p, 'Implemente', FORA));
+  assert.match(pedir().negar || '', /kit local programador/);
+});
+
+test('trava local: edicao pronta que reprova nao libera a nuvem', async (t) => {
+  const { p, pedir } = comLocal(t, { pronto: PRONTO_TESTE });
+  const m = mockOllama([]);
+  const r = await rodarLocal(p, 'TROCAR: src/cfop.mjs\n<<<<<<<\nexport function validarCfop() { return ""; }\n=======\nexport function validarCfop() { return "x"; }\n>>>>>>>', m.fetchFn);
+  assert.equal(m.chamadas.length, 0);
+  assert.match(r.resposta, /falhou/);
+  assert.match(pedir().negar || '', /kit local programador/);
 });
 
 test('pasta .worktrees/T-012 que nao eh worktree: revisor em lote nao eh negado', (t) => {

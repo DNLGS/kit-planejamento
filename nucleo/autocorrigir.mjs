@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { INSTALADO, lerJson } from './config.mjs';
-import { atualizar } from './estado.mjs';
+import { atualizar, zerarRodadas } from './estado.mjs';
 import { disjuntor, listarMelhorias, resolverMelhorias } from './melhorias.mjs';
 
 function git(dir, args) {
@@ -141,7 +141,7 @@ function aplicarCorrecao({ repo, branch, headAntes, cfg, alvoProj, abertosAntes,
     atualizar(cfg.principal, (e) => {
       for (const tid of idsRep) {
         delete e.reprocessos[tid];
-        delete e.rodadas[tid];
+        zerarRodadas(e, tid);
         if (e.iniciados) for (const k of Object.keys(e.iniciados)) if (k.startsWith(`${tid}:`)) delete e.iniciados[k];
       }
     });
