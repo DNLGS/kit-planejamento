@@ -239,14 +239,17 @@ export const ehFormatador = (cmd) => /(^|\s)(prettier|dprint|biome\s+format|dotn
 export const soConfereFormato = (cmd) => ehFormatador(cmd) && /\s(--check|-c|--list-different|-l|--verify-no-changes)(\s|$)|\bdprint\s+check\b/.test(cmd) && !/\s(--write|-w)(\s|$)/.test(cmd);
 
 // Confere sem IA se a task está pronta para executar. Devolve a lista de problemas; os que começam com "aviso:" não impedem.
-export function validar(cfg, t) {
+// Quem valida várias passa "todas" (listarTasks com arquivadas) já lida: sem isso, cada task relê todos os planos.
+export function validar(cfg, t, { todas = listarTasks(cfg, { arquivadas: true }) } = {}) {
   const p = [];
   for (const c of OBRIGATORIOS) if (!(t.campos[c] || '').trim()) p.push(`falta ${c}`);
   for (const c of ['CONTRATO', 'LIB', 'PRONTO']) if (lacuna(t.campos[c] || '')) p.push(`${c} ainda com lacuna (<preencher>, TODO ou "a definir")`);
   if (t.campos.ARQ && !t.escrita.length) p.push('ARQ sem caminho de arquivo');
 
-  const todas = listarTasks(cfg, { arquivadas: true });
-  const criadoAntes = (caminho) => t.dep.some((d) => acharTask(cfg, d)?.escrita.some((e) => casa(e.caminho, caminho)));
+  // Como acharTask: sem o arquivo morto, e a primeira de cada ID vence.
+  const morto = path.join(cfg.raiz, cfg.docsDir, 'arquivo') + path.sep;
+  const porId = new Map(todas.filter((x) => !x.arquivo.startsWith(morto)).reverse().map((x) => [x.id, x]));
+  const criadoAntes = (caminho) => t.dep.some((d) => porId.get(d)?.escrita.some((e) => casa(e.caminho, caminho)));
   const fora = (caminho) => relativo(cfg.raiz, caminho) === null;
   const motivoFora = `fora de ${cfg.raiz}, e o agente só mexe dentro dela. Monorepo: planeje e execute com o kit na raiz do repositório`;
   for (const a of t.escrita) {

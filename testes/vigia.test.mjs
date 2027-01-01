@@ -12,7 +12,7 @@ import { antes } from '../nucleo/eventos.mjs';
 import { executarLocal, montarPedidoLocal, percentualDeCobertura } from '../nucleo/local.mjs';
 import { disjuntor, listarMelhorias, resolverMelhorias } from '../nucleo/melhorias.mjs';
 import { colherCriticos } from '../nucleo/rodar.mjs';
-import { acharTask, impeditivos, validar } from '../nucleo/tarefas.mjs';
+import { acharTask, impeditivos, listarTasks, validar } from '../nucleo/tarefas.mjs';
 import { rodarSuite } from '../nucleo/testes.mjs';
 
 const CLI = 'node C:/kit/cli.mjs';
@@ -345,6 +345,40 @@ test('validar: tamanho de arquivo criado por task anterior avisa, e o de arquivo
   assert.match(nasceu.join('\n'), /aviso: LER tests\/cfop\.test\.mjs: 900 linhas/);
   fs.writeFileSync(path.join(p.raiz, 'docs/planos/cfop.md'), montar('src/grande.mjs'));
   assert.match(impeditivos(validar(p.cfg, acharTask(p.cfg, 'T-013'))).join('\n'), /LER src\/grande\.mjs: 900 linhas; informe a faixa/);
+});
+
+test('validar: com a lista já lida responde igual e não relê os planos', (t) => {
+  const seguinte = TASK.replaceAll('T-012', 'T-013')
+    .replace('src/cfop.mjs (novo) · tests/cfop.test.mjs (novo, teste)', 'src/b.mjs (novo) · tests/b.test.mjs (novo, teste)')
+    .replace('- LER: src/grande.mjs:400-480 · src/cte.mjs', '- LER: src/cfop.mjs');
+  const montar = (dep) => `${TASK}\n${seguinte.replace('DEP: nenhuma', `DEP: ${dep}`)}`;
+  const p = usar(t, { arquivos: { 'docs/planos/cfop.md': montar('T-012') } });
+  const plano = path.join(p.raiz, 'docs/planos/cfop.md');
+  const ler = () => ({ task: acharTask(p.cfg, 'T-013'), todas: listarTasks(p.cfg, { arquivadas: true }) });
+
+  const ok = ler();
+  const esperado = validar(p.cfg, ok.task);
+  assert.deepEqual(impeditivos(esperado), []);
+  assert.deepEqual(validar(p.cfg, ok.task, { todas: ok.todas }), esperado);
+
+  fs.writeFileSync(plano, montar('T-999'));
+  const semDep = ler();
+  const problemas = validar(p.cfg, semDep.task);
+  assert.ok(problemas.includes('DEP T-999: não existe'), problemas.join('\n'));
+  assert.ok(problemas.includes('LER src/cfop.mjs: não existe'), problemas.join('\n'));
+  assert.deepEqual(validar(p.cfg, semDep.task, { todas: semDep.todas }), problemas);
+
+  fs.rmSync(plano);
+  assert.deepEqual(validar(p.cfg, ok.task, { todas: ok.todas }), esperado);
+});
+
+test('validar: DEP que só está no arquivo morto não justifica LER de arquivo que não existe', (t) => {
+  const atual = TASK.replace('DEP: nenhuma', 'DEP: T-001').replace('- LER: src/grande.mjs:400-480 · src/cte.mjs', '- LER: src/morto.mjs');
+  const velha = TASK.replaceAll('T-012', 'T-001').replace('- [ ]', '- [x]').replace('src/cfop.mjs (novo)', 'src/morto.mjs (novo)');
+  const p = usar(t, { arquivos: { 'docs/planos/cfop.md': atual, 'docs/arquivo/velho.md': velha } });
+  const problemas = validar(p.cfg, acharTask(p.cfg, 'T-012'));
+  assert.ok(problemas.includes('LER src/morto.mjs: não existe'), problemas.join('\n'));
+  assert.ok(!problemas.includes('DEP T-001: não existe'), problemas.join('\n'));
 });
 
 test('validar: avisa arquivo citado na task e fora de ARQ/LER/PADRÃO, sem impedir', (t) => {

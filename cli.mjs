@@ -129,8 +129,9 @@ const COMANDOS = {
     const c = projeto();
     const lote = prontas(c);
     if (!lote.length) return dizer('Nenhuma task pronta para executar.');
+    const todas = listarTasks(c, { arquivadas: true });
     for (const t of lote) {
-      const p = impeditivos(validar(c, t));
+      const p = impeditivos(validar(c, t, { todas }));
       dizer(`${t.id} ${t.titulo} · ${t.campos.TIPO || '?'} · risco ${t.campos.RISCO || '?'} · ${barras(path.relative(c.raiz, t.arquivo))}:${t.linha}${p.length ? `\n  INVÁLIDA: ${p.join('; ')}` : ''}`);
     }
     if (lote.length > 1) dizer('Sem arquivo em comum: podem rodar em paralelo.');
@@ -140,9 +141,10 @@ const COMANDOS = {
   validar() {
     const c = projeto();
     const alvo = args.length ? args.map((a) => acharTask(c, id(a)) || { id: a, sumiu: true }) : listarTasks(c).filter((t) => !t.feita);
+    const todas = listarTasks(c, { arquivadas: true });
     let ruins = 0;
     for (const t of alvo) {
-      const p = t.sumiu ? ['não existe'] : validar(c, t);
+      const p = t.sumiu ? ['não existe'] : validar(c, t, { todas });
       if (impeditivos(p).length) ruins++;
       dizer(`${t.id}: ${p.length ? `\n  - ${p.join('\n  - ')}` : 'ok'}`);
     }
@@ -197,9 +199,10 @@ const COMANDOS = {
       ? args.map((a) => acharTask(c, id(a)) || { id: a, sumiu: true })
       : prontas(c);
     if (!alvo.length) return dizer('Nenhuma task pronta para executar.');
+    const todas = listarTasks(c, { arquivadas: true });
     let ruins = 0;
     for (const t of alvo) {
-      const p = t.sumiu ? ['não existe'] : validar(c, t);
+      const p = t.sumiu ? ['não existe'] : validar(c, t, { todas });
       const imp = impeditivos(p);
       if (imp.length) ruins++;
       const loc = t.sumiu ? '' : ` · ${barras(path.relative(c.raiz, t.arquivo))}:${t.linha}`;
@@ -961,7 +964,8 @@ const COMANDOS = {
       const nega = conferir({ cfg: c, agenteId: 'doutor-inexistente', agente: 'programador', acao: 'ler', caminho: 'x' });
       ver(/sem pacote/.test(nega || ''), 'subagente sem pacote é barrado');
       const abertas = listarTasks(c).filter((t) => !t.feita);
-      const ruins = abertas.filter((t) => impeditivos(validar(c, t)).length);
+      const todas = listarTasks(c, { arquivadas: true });
+      const ruins = abertas.filter((t) => impeditivos(validar(c, t, { todas })).length);
       ver(!ruins.length, `tasks abertas válidas: ${abertas.length - ruins.length}/${abertas.length}`, 'validar');
       const passos = sincronizar(c.raiz, { simular: true });
       ver(!passos.length, 'modelos e agentes do projeto em dia', 'sincronizar');

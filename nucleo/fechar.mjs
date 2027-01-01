@@ -16,7 +16,8 @@ import { acharTask, direta, prontas } from './tarefas.mjs';
 import { executarBuildDireto, executarVerificacaoDireta } from './verificar.mjs';
 
 function git(raiz, ...a) {
-  return execFileSync('git', ['-C', raiz, ...a], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true }).trim();
+  // Só o fim: o espaço inicial do "git status --porcelain" (" M a.mjs") faz parte do dado.
+  return execFileSync('git', ['-C', raiz, ...a], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true }).trimEnd();
 }
 
 function arquivosParaCommit(cfg, tasks) {

@@ -122,6 +122,49 @@ test('integrar() com MERGE_HEAD ou CHERRY_PICK_HEAD preso no principal falha com
   fs.unlinkSync(cpHead);
 });
 
+// "a.mjs" é o primeiro do git status, com espaço antes do M: modificado sem git add.
+function comPrimeiroModificado(arq) {
+  const p = projeto({
+    git: true,
+    config: { comandos: { test: `"${process.execPath}" -e "process.exit(0)"`, build: '' } },
+    arquivos: {
+      '.env': null,
+      'a.mjs': 'export const a = 1;\n',
+      'src/b.mjs': 'export const b = 1;\n',
+      'docs/planos/lote.md': `# Lote\n\n### T-001: Mudar a e b\n- [ ] Concluída\n- TIPO: api · DEP: nenhuma · RISCO: baixo\n- OBJ: mudar a e b\n- LIB: nenhuma\n- ARQ: ${arq}\n- LER: src/cte.mjs\n- CONTRATO: sem mudança\n- FAZER: 1) mudar\n- TESTES: nenhum\n- NUNCA: nada\n- PRONTO: ok\n`,
+    },
+  });
+  git(p.raiz, 'config', 'core.autocrlf', 'false');
+  git(p.raiz, 'add', 'a.mjs');
+  git(p.raiz, 'commit', '-qm', 'a');
+  fs.writeFileSync(path.join(p.raiz, 'a.mjs'), 'export const a = 2;\n');
+  fs.writeFileSync(path.join(p.raiz, 'src/b.mjs'), 'export const b = 2;\n');
+  aprovarRevisor(p.cfg.principal, 'T-001');
+  return p;
+}
+
+test('fecharLote() com commit inclui o primeiro arquivo modificado do git status', (t) => {
+  const p = comPrimeiroModificado('a.mjs · src/b.mjs');
+  t.after(p.fim);
+  const r = fecharLote(p.cfg, { ids: ['T-001'], commitMsg: 'muda a e b' });
+  assert.equal(r.ok, true, r.texto);
+  const nomes = git(p.raiz, 'show', '--name-only', '--format=', 'HEAD').split('\n');
+  assert.ok(nomes.includes('a.mjs'), nomes.join(', '));
+  assert.ok(nomes.includes('src/b.mjs'), nomes.join(', '));
+  assert.doesNotMatch(r.texto, /FORA DO COMMIT/);
+});
+
+test('fecharLote() com commit deixa de fora o arquivo que não está em ARQ e mostra o nome completo', (t) => {
+  const p = comPrimeiroModificado('src/b.mjs');
+  t.after(p.fim);
+  const r = fecharLote(p.cfg, { ids: ['T-001'], commitMsg: 'muda b' });
+  assert.equal(r.ok, true, r.texto);
+  const nomes = git(p.raiz, 'show', '--name-only', '--format=', 'HEAD').split('\n');
+  assert.ok(nomes.includes('src/b.mjs'), nomes.join(', '));
+  assert.ok(!nomes.includes('a.mjs'), nomes.join(', '));
+  assert.match(r.texto, /FORA DO COMMIT: a\.mjs$/m);
+});
+
 test('fecharLote() com 2 worktrees precisando revisor emite delegações separadas com TASK: e PASTA:', (t) => {
   const p = comDuasTasks('fiscal');
   t.after(p.fim);
