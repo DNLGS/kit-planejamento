@@ -26,15 +26,34 @@ test('texto igual ao exemplo do contrato', (t) => {
     'USOS: src/frete.mjs',
     'DIRETO (2): src/nota.mjs, src/pedido.mjs',
     'POR TABELA (1): src/api.mjs',
-    'TESTES (1): testes/frete.test.mjs',
+    'TESTES DIRETOS (1): testes/frete.test.mjs',
+    'TESTES POR TABELA (0): nenhum',
   ].join('\n'));
 });
 
-test('nenhum uso mostra (0): nenhum nas 3 linhas', (t) => {
+test('teste direto não some atrás de mais de 30 ligados por tabela', (t) => {
+  const arquivos = {
+    'src/frete.mjs': 'export const frete = 1;\n',
+    'src/nota.mjs': "import { frete } from './frete.mjs';\nexport const nota = frete;\n",
+    'testes/z.test.mjs': "import { frete } from '../src/frete.mjs';\n",
+  };
+  for (let i = 1; i <= 32; i++) arquivos[`testes/a${String(i).padStart(2, '0')}.test.mjs`] = "import { nota } from '../src/nota.mjs';\n";
+  const p = projeto({ git: true, arquivos });
+  t.after(p.fim);
+  const r = usosDe(p.cfg, { arquivo: 'src/frete.mjs' });
+  const linhas = r.texto.split('\n');
+  assert.equal(linhas[3], 'TESTES DIRETOS (1): testes/z.test.mjs');
+  assert.ok(linhas[4].startsWith('TESTES POR TABELA (32): testes/a01.test.mjs, '), linhas[4]);
+  assert.ok(linhas[4].endsWith(', … mais 2'), linhas[4]);
+  assert.equal(r.testes[0], 'testes/z.test.mjs');
+  assert.equal(r.testes.length, 33);
+});
+
+test('nenhum uso mostra (0): nenhum nas 4 linhas', (t) => {
   const p = projeto({ git: true, arquivos: { 'src/frete.mjs': 'export const frete = 1;\n' } });
   t.after(p.fim);
   const linhas = usosDe(p.cfg, { arquivo: 'src/frete.mjs' }).texto.split('\n');
-  assert.equal(linhas.length, 4);
+  assert.equal(linhas.length, 5);
   for (const l of linhas.slice(1)) assert.ok(l.endsWith('(0): nenhum'), l);
 });
 
