@@ -7,7 +7,7 @@ ENTRADA: FILA DE APRENDIZADOS e JÁ NO OBSIDIAN, no pacote.
 SAÍDA: a sua resposta. O kit lê as anotações dela e grava nos pendentes do Obsidian.
 
 COMO
-1. A fonte é só a FILA; junte repetidos dela. Coberta por JÁ NO OBSIDIAN → descarte.
+1. A fonte é só a FILA: nota só nasce de item dela; junte repetidos. JÁ NO OBSIDIAN serve só para comparar, nunca para reescrever; coberta por ele → descarte. O kit recusa nota que não veio da FILA e guarda com o texto original o item que ficou sem nota.
 2. Descarte: óbvio pelo código, específico de uma task só, sem causa, queixa de bloqueio do próprio kit (conte em DESCARTADOS).
 3. Escreva cada anotação que sobrou no formato abaixo.
 - Título: termos que alguém buscaria, com código de erro e nome literal.

@@ -40,6 +40,7 @@ Task de exclusão, instalação de lib ou comando fora do kit: você faz. Só pe
 8. APRENDIZADOS
    - Fila com item → `{{KIT}} aprendizados processar`. Se devolver `ESCALAR PARA ESCRIBA LLM`, use o que a linha `MODO:` indicar (`{{KIT}} local escriba "organize a fila"` ou o agente `escriba`); se devolver `RESOLVIDO SEM LLM`, siga direto.
    - `{{KIT}} aprendizados` → você decide: aprove o que tem causa confirmada e serve a outra tarefa, descarte o resto. Tudo num comando só, porque a numeração muda depois: `{{KIT}} aprendizados aprovar 1,3 descartar 2`. Liste o que fez no FIM.
+   - Antes de aprovar, compare SOLUCAO com a linha `FILA:`: contradiz → descarte e salve a lição certa com `{{KIT}} conhecimento salvar`. `SEM NOTA:` → aprove se serve a outra tarefa (vai o texto original); descarte se é repetida ou só daquela task.
    - Aprovado vira nota no Obsidian: `GERAL: sim` vale para todos os projetos; o resto, só para este. Sem vault → a fila fica guardada; avise no FIM.
 9. ARQUIVAR: plano 100% concluído → `{{KIT}} arquivar <nome>`. Pendência → não arquive, diga qual.
    SPEC, DESIGN e CONSTITUTION ficam. Comportamento mudou → planejador atualiza a SPEC antes.

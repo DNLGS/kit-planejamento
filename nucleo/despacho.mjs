@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { anotarPendentes, colher, concluirFila, enfileirar, filaEmUso, hashFila, lerDoEscriba, lerFila, processarFila } from './aprendizados.mjs';
+import { anotarPendentes, colher, concluirFila, conferirRetorno, enfileirar, filaEmUso, hashFila, itensEmUso, lerDoEscriba, lerFila, processarFila } from './aprendizados.mjs';
 import { registrarAtividade } from './atividade.mjs';
 import { barras, casa, lerLista, mesmo, noCheckout, relativo } from './caminhos.mjs';
 import { raizPrincipal } from './config.mjs';
@@ -454,21 +454,27 @@ export function encerrar(cfg, agenteId, resposta, extra = {}) {
   }
   // Por último: se o Obsidian falhar, o agente já está encerrado e a fila continua guardada.
   // Sem fila em uso é evento repetido. A fila só esvazia se veio anotação válida ou se ele disse que descartou todas.
+  let escriba;
   if (base === 'escriba' && filaEmUso(cfg.principal)) {
     const temVereditoOk = /(?:^\W*VEREDITO\W+|\bVEREDITO\**:\W*)(APROVADO|OK)\b/im.test(texto);
     const novos = lerDoEscriba(texto);
     if (novos.length && (temVereditoOk || /^\W*PENDENTES\W+[1-9]\d*\b/im.test(texto))) {
-      anotarPendentes(cfg, novos);
+      const r = conferirRetorno(cfg, itensEmUso(cfg.principal), novos);
+      const entraram = anotarPendentes(cfg, r.entram);
       concluirFila(cfg.principal);
+      escriba = { entraram, recusadas: r.recusadas, semNota: r.semNota };
     } else if (temVereditoOk && /^\W*PENDENTES\W+0\b/im.test(texto)) {
+      const r = conferirRetorno(cfg, itensEmUso(cfg.principal), novos);
+      const entraram = anotarPendentes(cfg, r.entram);
       concluirFila(cfg.principal);
+      escriba = { entraram, recusadas: r.recusadas, semNota: r.semNota };
     }
   }
   // Escriba local que respondeu e não esvaziou a fila também falhou.
   if (base === 'escriba' && v.ia === 'ollama' && extra.respondeu && filaEmUso(cfg.principal)) {
     atualizar(cfg.principal, (e) => { (e.falhouLocal ||= {})[PAPEL_LOCAL[base]] = Date.now(); });
   }
-  return { anotados: itens.length, veredito, semVeredito, cobrar: cobrar ? problema : null };
+  return { anotados: itens.length, veredito, semVeredito, cobrar: cobrar ? problema : null, ...(escriba && { escriba }) };
 }
 
 // "sujo" vale para todas as sessões (concluir); "editou" diz de quem é a edição, para a suíte só segurar quem mexeu.

@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 // Título, sintoma e causa dizem do que a nota trata. Solução, lugar e "(ex.: ...)" podem citar o projeto como exemplo.
-const assunto = (s) => s.split('\n').filter((l) => !/^(SOLUCAO|ONDE|ORIGEM|GERAL|TIPO):/i.test(l)).join('\n').replace(/\(ex\.?:[^)]*\)/gi, '');
+const assunto = (s) => s.split('\n').filter((l) => !/^(SOLUCAO|ONDE|ORIGEM|GERAL|TIPO|FILA|SEM NOTA):/i.test(l)).join('\n').replace(/\(ex\.?:[^)]*\)/gi, '');
 const CAMINHO = /(?<![\w/:.-])[\w.@-]+(?:\/[\w.@-]+)+/g;
 const NOME = /(?<![\w$])[a-zA-Z]\w{4,}(?![\w$])/g;
 // Nome composto (a_b, aB). Palavra comum fica fora: "empresa" e "sessao" são tabelas daqui e português em qualquer lugar.

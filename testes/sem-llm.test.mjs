@@ -203,7 +203,7 @@ test('escriba híbrido: fila vazia ou resolvida sem LLM bloqueia escriba; itens 
   ], { task: 'T-014', agente: 'programador', data: '2026-12-29' });
   const auto = preparar({ cfg: p.cfg, agente: 'escriba', prompt: 'organize', ia: 'claude', cli: 'kit' });
   assert.match(auto.negar, /fila de aprendizados resolvida sem LLM/);
-  assert.equal(lerPendentes(p.cfg).length, 2);
+  assert.equal(lerPendentes(p.cfg).length, 3);
 });
 
 test('escriba no Antigravity: aceita linha em branco/###/negrito, persiste no Stop e cobra quando declara PENDENTES sem notas válidas', (t) => {

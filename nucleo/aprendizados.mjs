@@ -61,6 +61,8 @@ export function pegarFila(raiz, { teto = Infinity, tamanho = (x) => x.texto.leng
 export const concluirFila = (raiz) => fs.rmSync(emUso(raiz), { force: true });
 
 export const filaEmUso = (raiz) => fs.existsSync(emUso(raiz));
+// O que está na fila que já foi entregue ao escriba: é com isto que o retorno dele é conferido.
+export const itensEmUso = (raiz) => linhas(emUso(raiz));
 
 export function secoes(md) {
   return md.split(/^(?=## )/m).map((s) => s.trim()).filter((s) => s.startsWith('## '));
@@ -189,8 +191,65 @@ export function anotarPendentes(cfg, novos) {
   return entram.length;
 }
 
+// medido: nota do item >= 70% dos termos; outro assunto <= 50%
+const LIMITE = 0.55;
+const umaLinha = (s) => String(s).replace(/\s+/g, ' ').trim();
+
+// Só entra nos pendentes nota que veio de item da fila; item que nenhuma nota cobriu entra cru, com o texto original.
+export function conferirRetorno(cfg, itens, notas) {
+  const blocos = carregar(cfg);
+  const entram = [];
+  const recusadas = [];
+  const daFila = new Set();
+  let semNota = 0;
+  for (const nota of notas) {
+    const t = [...new Set(termos(nota.split('\n').filter((l) => !/^(TIPO|ORIGEM|GERAL):/i.test(l)).join('\n')))];
+    const donos = itens.filter((i) => sobreposicao([...new Set(termos(i.texto))], t) >= LIMITE);
+    if (!donos.length) {
+      recusadas.push(nota.split('\n')[0].replace(/^##\s*/, ''));
+      continue;
+    }
+    for (const i of donos) daFila.add(i);
+    // A ORIGEM que o modelo escreveu não vale: a do item da fila é que manda.
+    const origem = [...new Set(donos.map((i) => [i.task, i.data].filter(Boolean).join(' · ')).filter(Boolean))].join(', ');
+    let secao = nota;
+    if (origem) {
+      secao = /^ORIGEM:.*$/m.test(secao)
+        ? secao.replace(/^ORIGEM:.*$/m, () => `ORIGEM: ${origem}`)
+        : `${secao}\nORIGEM: ${origem}`;
+    }
+    entram.push(`${secao}\n${donos.map((i) => `FILA: ${umaLinha(i.texto)}`).join('\n')}`);
+  }
+  for (const i of itens) {
+    if (daFila.has(i)) continue;
+    semNota++;
+    const parecida = buscar(i.texto, blocos, 1)[0]?.nota || 'nenhuma';
+    entram.push(mascarar([
+      `## ${umaLinha(i.texto).slice(0, 90)}`,
+      `TIPO: ${i.tipo}`,
+      `SINTOMA: ${umaLinha(i.texto)}`,
+      'CAUSA: não confirmada',
+      'SOLUCAO: ver SINTOMA',
+      `ORIGEM: ${[i.task, i.data].filter(Boolean).join(' · ')}`,
+      'GERAL: nao',
+      `SEM NOTA: o escriba não escreveu nota deste item; mais parecida no Obsidian: ${parecida}`,
+    ].join('\n')));
+  }
+  // anotarPendentes joga fora título repetido: o título novo ganha " (2)", " (3)" e o item não some.
+  const ja = new Set([...lerPendentes(cfg), ...blocos.map((b) => b.texto)].map(tituloDe));
+  for (let k = 0; k < entram.length; k++) {
+    const [linha1, ...resto] = entram[k].split('\n');
+    let titulo = linha1;
+    for (let n = 2; ja.has(tituloDe(titulo)); n++) titulo = `${linha1} (${n})`;
+    entram[k] = [titulo, ...resto].join('\n');
+    ja.add(tituloDe(entram[k]));
+  }
+  return { entram, recusadas, semNota };
+}
+
 // Uma nota por aprendizado. GERAL: sim vale para todos os projetos.
 function gravarAprendizado(cfg, secao) {
+  secao = secao.split('\n').filter((l) => !/^(FILA|SEM NOTA):/.test(l)).join('\n');
   const p = pastas(cfg);
   const campo = (n) => secao.match(new RegExp(`^${n}:[ \\t]*(.+)$`, 'mi'))?.[1].trim();
   const dir = path.join(/^sim\b/i.test(campo('GERAL') || '') ? p.geral : p.projeto, 'Aprendizados');
