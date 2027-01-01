@@ -1,9 +1,14 @@
 // Copia o núcleo para ~/.kit-agentes e gera agentes, comandos e hooks nas pastas globais de cada IA.
 // Tudo que é sobrescrito vai antes para ~/.kit-agentes/backup/<data>/. --remover desfaz só o que o kit criou.
+import { spawnSync } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { setTimeout as pausa } from 'node:timers/promises';
+import { pathToFileURL } from 'node:url';
 import { barras } from '../nucleo/caminhos.mjs';
 import { CASA, INSTALADO, lerConfig, lerJson } from '../nucleo/config.mjs';
+import { lerServidor, pararServidor } from '../nucleo/servidor-hooks.mjs';
 import { comandoCli, doProjeto, globais, MARCA, PAPEL_AGENTE, PASTA_PROJETO } from './gerar.mjs';
 
 const FONTE = path.join(import.meta.dirname, '..');
@@ -15,7 +20,17 @@ export const IAS = {
 };
 const EVENTOS = { PreToolUse: 30, PostToolUse: 90, SubagentStop: 30, SessionStart: 30, UserPromptSubmit: 15, Stop: 600 };
 const registro = () => path.join(INSTALADO(), 'instalado.json');
-const doKit = (h) => /\.kit-agentes[\\/]/.test(JSON.stringify(h));
+const HOST = '127.0.0.1';
+const PORTA_INICIAL = 4790;
+const VERSAO_CLAUDE = '2.1.295'; // a primeira com onFailure: antes dela, servidor fora do ar soltaria a trava
+const ESPERA_SERVIDOR = 10000;
+const DO_SERVIDOR = ['servidor.json', 'servidor.on', 'curl-hook.cfg', 'sessoes'];
+const urlClaude = (porta) => `http://${HOST}:${porta}/claude`;
+// Sem o cabeçalho, um hook na mesma url é do usuário.
+const httpDoKit = (h) => h.type === 'http' && /^http:\/\/127\.0\.0\.1:\d+\/claude$/.test(h.url || '')
+  && Object.keys(h.headers || {}).some((k) => k.toLowerCase() === 'x-kit-token');
+const doKit = (h) => /\.kit-agentes[\\/]/.test(JSON.stringify(h)) || httpDoKit(h);
+const temHttp = (s) => Object.values(s?.hooks || {}).flat().some((g) => g.hooks?.some(httpDoKit));
 export const BIN_GLOBAL = () => path.join(CASA(), '.local', 'bin');
 
 function shimsCli() {
@@ -28,8 +43,8 @@ function shimsCli() {
   };
 }
 
-// Troca só as entradas do kit; o resto do settings.json fica como está.
-export function ajustarSettings(s, instalar) {
+// Troca só as entradas do kit; o resto do settings.json fica como está. servidor: { porta, token } quando ligado.
+export function ajustarSettings(s, instalar, servidor = null) {
   const hooks = {};
   for (const [evento, grupos] of Object.entries(s.hooks || {})) {
     const resto = grupos.map((g) => ({ ...g, hooks: (g.hooks || []).filter((h) => !doKit(h)) })).filter((g) => g.hooks.length);
@@ -40,7 +55,10 @@ export function ajustarSettings(s, instalar) {
     for (const [evento, timeout] of Object.entries(EVENTOS)) {
       // Sem matcher no PreToolUse: toda ferramenta de subagente passa pela trava. No PostToolUse só as que o kit usa.
       const matcher = evento === 'PostToolUse' ? { matcher: 'Bash|PowerShell|Edit|MultiEdit|NotebookEdit|Write|Agent|Task' } : {};
-      (hooks[evento] ||= []).push({ ...matcher, hooks: [{ type: 'command', command: 'node', args, timeout }] });
+      const entrada = servidor && ['PreToolUse', 'PostToolUse'].includes(evento)
+        ? { type: 'http', url: urlClaude(servidor.porta), timeout, ...(evento === 'PreToolUse' ? { onFailure: 'block' } : {}), headers: { 'x-kit-token': servidor.token } }
+        : { type: 'command', command: 'node', args, timeout };
+      (hooks[evento] ||= []).push({ ...matcher, hooks: [entrada] });
     }
   }
   const r = { ...s, hooks };
@@ -119,7 +137,9 @@ export function instalar({ ias = Object.keys(IAS), simular = false } = {}) {
       const f = path.join(dir, 'settings.json');
       const s = lerJson(f);
       if (s.erro) throw new Error(`settings.json ilegível, nada foi alterado nele: ${s.erro}`);
-      const novo = `${JSON.stringify(ajustarSettings(s.valor || {}, true), null, 2)}\n`;
+      // Mantém o modo atual; quem para e religa o servidor é religarServidor, depois da cópia.
+      const srv = lerServidor();
+      const novo = `${JSON.stringify(ajustarSettings(s.valor || {}, true, srv?.ativo && temHttp(s.valor) ? srv : null), null, 2)}\n`;
       if (!fs.existsSync(f) || fs.readFileSync(f, 'utf8') !== novo) {
         op.guardar(f);
         op.faz(`hooks em ${f}`, () => { fs.mkdirSync(dir, { recursive: true }); fs.writeFileSync(f, novo); });
@@ -140,6 +160,7 @@ export function instalar({ ias = Object.keys(IAS), simular = false } = {}) {
   return op.passos;
 }
 
+// Com o servidor no ar, chame antes pararParaRemover: sem servidor.json não há token para pará-lo.
 export function remover({ simular = false } = {}) {
   const op = operador(simular);
   const reg = lerJson(registro()).valor;
@@ -156,8 +177,182 @@ export function remover({ simular = false } = {}) {
     if (s.valor) { op.guardar(f); op.faz(`tira os hooks de ${f}`, () => fs.writeFileSync(f, `${JSON.stringify(ajustarSettings(s.valor, false), null, 2)}\n`)); }
   }
   // padrao.json e backup são do usuário: ficam.
-  for (const p of [...PARTES, 'instalado.json']) op.apagar(path.join(INSTALADO(), p));
+  for (const p of [...PARTES, 'instalado.json', ...DO_SERVIDOR]) op.apagar(path.join(INSTALADO(), p));
   return op.passos;
+}
+
+function lerSettings() {
+  const f = path.join(IAS.claude.dir(), 'settings.json');
+  const s = lerJson(f);
+  if (s.erro) throw new Error(`settings.json ilegível, nada foi alterado nele: ${s.erro}`);
+  return { f, valor: s.valor || {} };
+}
+
+const temClaude = () => Boolean(lerJson(registro()).valor?.ias?.includes('claude'));
+// Não lança: settings.json ilegível não pode impedir de desligar o servidor em quem nem usa o Claude.
+const httpSobrando = () => temHttp(lerJson(path.join(IAS.claude.dir(), 'settings.json')).valor);
+
+// servidor null: modo direto. Entrada http do kit sai mesmo sem instalado.json: com o servidor parado ela bloquearia tudo.
+function trocarModo(servidor) {
+  const claude = temClaude();
+  if (!claude && !httpSobrando()) return;
+  const { f, valor } = lerSettings();
+  // Registro sem o Claude: só tira as entradas, porque o remover não limparia as novas.
+  const novo = `${JSON.stringify(ajustarSettings(valor, claude || !fs.existsSync(registro()), servidor), null, 2)}\n`;
+  const existe = fs.existsSync(f);
+  if (servidor && existe) fs.chmodSync(f, 0o600); // vai guardar o token: fecha antes de gravar
+  if (existe && fs.readFileSync(f, 'utf8') === novo) return;
+  fs.mkdirSync(path.dirname(f), { recursive: true });
+  fs.writeFileSync(f, novo, servidor ? { mode: 0o600 } : {});
+}
+
+// Os dois arquivos guardam o token: só o dono lê. mode só vale ao criar, por isso o chmod.
+function gravarPrivado(nome, texto) {
+  const f = path.join(INSTALADO(), nome);
+  fs.writeFileSync(f, texto, { mode: 0o600 });
+  fs.chmodSync(f, 0o600);
+}
+
+const gravarServidor = ({ ativo, porta, token }) => gravarPrivado('servidor.json', `${JSON.stringify({ ativo, porta, token }, null, 2)}\n`);
+const gravarCurl = ({ porta, token }) => gravarPrivado('curl-hook.cfg', [
+  `url = "http://${HOST}:${porta}/antigravity"`,
+  `header = "x-kit-token: ${token}"`,
+  'header = "content-type: application/json"',
+  'header = "Expect:"', // corpo acima de 1 MB não espera o 100-continue
+  'data-binary = "@-"',
+  'silent',
+  'fail',
+  'noproxy = "*"',
+  '',
+].join('\n'));
+// O Windows recusa apagar enquanto um hook lê o arquivo; maxRetries só vale com recursive.
+const apagarOn = () => fs.rmSync(path.join(INSTALADO(), 'servidor.on'), { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+
+async function portaLivre(porta) {
+  const { createServer } = await import('node:net');
+  return new Promise((ok) => {
+    const s = createServer();
+    s.once('error', () => ok(false));
+    s.listen(porta, HOST, () => s.close(() => ok(true)));
+  });
+}
+
+async function acharPorta() {
+  for (let p = PORTA_INICIAL; p < PORTA_INICIAL + 100; p++) if (await portaLivre(p)) return p;
+  throw new Error(`nenhuma porta livre entre ${PORTA_INICIAL} e ${PORTA_INICIAL + 99}`);
+}
+
+// Para o servidor e espera a porta soltar. false: a porta está com outro programa.
+// Pede de novo a cada volta: um hook pode ter reaberto o servidor no meio.
+async function pararEEsperar(porta, limiteMs = 5000) {
+  const fim = Date.now() + limiteMs;
+  let nosso;
+  do {
+    nosso = await pararServidor();
+    if (await portaLivre(porta)) {
+      // Ele apaga o arquivo antes de soltar a porta: o que sobrou é de servidor que caiu.
+      apagarOn();
+      return true;
+    }
+    await pausa(100);
+  } while (Date.now() < fim);
+  return nosso;
+}
+
+function exigirVersaoClaude() {
+  // Fora da pasta do projeto: o cmd procura o executável primeiro na pasta atual.
+  const r = spawnSync('claude --version', { shell: true, cwd: CASA(), encoding: 'utf8', timeout: 15000, windowsHide: true });
+  const achada = r.status === 0 && String(r.stdout).match(/(\d+)\.(\d+)\.(\d+)/);
+  if (!achada) throw new Error(`não consegui conferir a versão do Claude Code (claude --version). O servidor exige ${VERSAO_CLAUDE} ou mais novo`);
+  const minima = VERSAO_CLAUDE.split('.').map(Number);
+  const i = minima.findIndex((n, k) => Number(achada[k + 1]) !== n);
+  if (i >= 0 && Number(achada[i + 1]) < minima[i]) throw new Error(`Claude Code ${achada[0]} não serve: o servidor exige ${VERSAO_CLAUDE} ou mais novo. Atualize com: claude update`);
+}
+
+// Ausente libera tudo; lista vazia não libera nada.
+function exigirUrlLiberada(porta) {
+  const lista = lerSettings().valor.allowedHttpHookUrls;
+  if (lista === undefined) return;
+  const url = urlClaude(porta);
+  const cobre = (p) => new RegExp(`^${String(p).split('*').map((x) => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('.*')}$`).test(url);
+  if (!Array.isArray(lista) || !lista.some(cobre)) throw new Error(`allowedHttpHookUrls do settings.json não libera o servidor. Inclua "http://${HOST}:*/claude" (ou "${url}") e repita`);
+}
+
+function validarLigar(porta) {
+  if (!fs.existsSync(registro()) || !fs.existsSync(path.join(INSTALADO(), 'nucleo', 'servidor-hooks.mjs'))) {
+    throw new Error('o kit não está instalado, ou é de versão sem servidor. Rode: node cli.mjs instalar');
+  }
+  if (!temClaude()) return;
+  exigirVersaoClaude();
+  exigirUrlLiberada(porta);
+}
+
+// O settings.json vem primeiro: se o resto falhar, a trava já não depende do servidor.
+async function voltarDireto({ suave = false } = {}) {
+  trocarModo(null);
+  const s = lerServidor();
+  if (s) gravarServidor({ ...s, ativo: false });
+  apagarOn();
+  await pararServidor({ suave });
+}
+
+export async function ligarServidor() {
+  const atual = lerServidor();
+  let mexeu = Boolean(atual?.ativo);
+  try {
+    let porta = atual?.porta ?? await acharPorta();
+    validarLigar(porta);
+    mexeu = true;
+    if (atual) {
+      trocarModo(null); // enquanto não há servidor, vale o modo direto
+      if (!(await pararEEsperar(porta))) {
+        porta = await acharPorta();
+        if (temClaude()) exigirUrlLiberada(porta);
+      }
+    }
+    const novo = { ativo: true, porta, token: atual?.token || randomBytes(32).toString('hex') };
+    gravarServidor(novo);
+    gravarCurl(novo);
+    // Sempre a cópia instalada: a do checkout é código editável do projeto.
+    const { garantirServidor } = await import(pathToFileURL(path.join(INSTALADO(), 'nucleo', 'servidor-hooks.mjs')));
+    if (!['vivo', 'voltou'].includes(await garantirServidor({ esperaMs: ESPERA_SERVIDOR }))) throw new Error(`o servidor de hooks não respondeu na porta ${porta}`);
+    trocarModo(novo);
+    return { porta };
+  } catch (e) {
+    if (!mexeu) throw e;
+    await voltarDireto();
+    throw new Error(`${e.message}. O servidor ficou desligado e os hooks estão no modo direto`);
+  }
+}
+
+// Depois de instalar: o servidor no ar ainda tem o código antigo na memória.
+export const religarServidor = async () => (lerServidor()?.ativo ? ligarServidor() : null);
+
+// false: já estava desligado. O servidor segue atendendo as sessões abertas até ficar 30 min sem pedido.
+export async function desligarServidor() {
+  const ativo = Boolean(lerServidor()?.ativo) || httpSobrando();
+  await voltarDireto({ suave: true });
+  return ativo;
+}
+
+export async function pararParaRemover() {
+  const s = lerServidor();
+  await voltarDireto();
+  if (s) await pararEEsperar(s.porta);
+}
+
+// httpNoSettings: o Claude aponta para o servidor, esteja ele ligado ou não.
+export async function estadoServidor() {
+  const s = lerServidor();
+  const httpNoSettings = httpSobrando();
+  if (!s) return { ativo: false, responde: false, httpNoSettings };
+  let pid = 0;
+  try {
+    const r = await fetch(`http://${HOST}:${s.porta}/saude`, { headers: { 'x-kit-token': s.token }, signal: AbortSignal.timeout(1500) });
+    if (r.ok) pid = (await r.json()).pid || 0;
+  } catch { /* não responde */ }
+  const on = lerJson(path.join(INSTALADO(), 'servidor.on')).valor;
+  return { ativo: s.ativo, httpNoSettings, porta: s.porta, responde: Boolean(pid), pid: pid || on?.pid, desde: on && (!pid || on.pid === pid) ? on.desde : undefined };
 }
 
 // Aplica modelo, esforço e especialidades do .kit/config.json nas pastas do projeto.
