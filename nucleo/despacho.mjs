@@ -16,7 +16,7 @@ import { vault } from './obsidian.mjs';
 import { montar, salvarBaseSemGit } from './pacote.mjs';
 import { decidirGateLeitor } from './procurar.mjs';
 import { checarDiff } from './revisao-rapida.mjs';
-import { acharTask, impeditivos, revisaoDispensavel, semTestador, validar } from './tarefas.mjs';
+import { acharTask, ehRiscoAlto, impeditivos, revisaoDispensavel, semTestador, validar } from './tarefas.mjs';
 import { acompanhar, conferirRelato, retomar } from './vigia.mjs';
 
 const DIA = 24 * 3600e3;
@@ -61,6 +61,24 @@ function pastaWorktree(cfg, id) {
   const legado = path.join(path.dirname(cfg.principal), `wt-${path.basename(cfg.principal)}-${id}`);
   const padrao = path.join(cfg.principal, '.worktrees', id);
   return [legado, padrao].find((p) => fs.existsSync(path.join(p, '.git')) && mesmo(raizPrincipal(p), cfg.principal)) || null;
+}
+
+// Risco baixo com o papel ligado em local.papeis: a nuvem só entra depois que o agente local falhou ou a task foi reprovada.
+// Só o texto do prompt não segurava: as sessões abriam o subagente da própria IA.
+const PAPEL_LOCAL = { testador: 'testar', programador: 'programar' };
+function barrarNuvem({ cfg, agente, base, ia, task, estado, cli, pasta }) {
+  const papel = PAPEL_LOCAL[base];
+  const local = cfg.local || {};
+  if (ia === 'ollama' || !papel || !doKit(agente) || !local.ativo || !local.papeis?.includes(papel) || ehRiscoAlto(task)) return '';
+  if (estado.rodadas[task.id] || estado.falhouLocal?.[task.id]) return '';
+  // Teste ruim não reprova na conferência do kit: no testador, valem as vezes em que o modelo respondeu.
+  const limite = cfg.limites?.maxTestadorPorTask ?? 2;
+  if (base === 'testador' && limite > 0 && (estado.testadorLocal?.[task.id] || 0) >= limite) return '';
+  const nome = agente === `${base}-forte` ? base : agente;
+  const modelo = local.modelosPorPapel?.[papel] || local.modelosPorPapel?.[nome] || local.modelo;
+  const cmd = cli || 'kit';
+  return `${task.id} é RISCO: baixo e "${papel}" é do agente local (${modelo}). Rode: ${cmd} local ${nome} --task ${task.id} ${pasta ? `--pasta "${pasta}" ` : ''}"<instrução>". `
+    + `Se ele falhar 1 vez, a nuvem é liberada nesta task. Provedor fora do ar → ${cmd} local ligar; não ligou → pare e avise o usuário`;
 }
 
 function prepararPedido({ cfg, agente, prompt, ia, cli, sessao }) {
@@ -123,6 +141,8 @@ function prepararPedido({ cfg, agente, prompt, ia, cli, sessao }) {
     const n = estado.rodadas[id] || 0;
     if (n >= cfg.limites.rodadas) return { negar: `${id}: ${n} rodadas reprovadas. Pare e mostre ao usuário o que falhou. Com o OK dele: ${cli} rodadas ${id} --zerar` };
     if (n >= 2 && agente === 'programador' && cfg.ias[ia]?.['programar.forte']) return { negar: `${id}: ${n} rodadas reprovadas. Use o agente programador-forte` };
+    const nuvem = barrarNuvem({ cfg, agente, base: perfil.base, ia, task, estado, cli, pasta: pastaBruta });
+    if (nuvem) return { negar: nuvem };
   }
 
   let worktree = pastaBruta;
@@ -311,6 +331,8 @@ export function conferir(pedido) {
 // Fim do subagente: guarda ANOTAR na fila (o que é do kit vai para a caixa de melhorias) e conta as rodadas reprovadas.
 // extra.cobrar: dá para falar com o agente agora. Devolve em "cobrar" o que dizer a ele, uma vez por assunto.
 // extra.gravou: quem executa o agente (local) já sabe se algum arquivo mudou.
+// extra.falhou: o kit conferiu o trabalho do agente local e reprovou; libera a nuvem nesta task.
+// extra.respondeu: o modelo local rodou de fato (não foi edição pronta nem queda do provedor).
 export function encerrar(cfg, agenteId, resposta, extra = {}) {
   const texto = String(resposta || '');
   const v = lerEstado(cfg.principal).agentes[agenteId];
@@ -334,6 +356,8 @@ export function encerrar(cfg, agenteId, resposta, extra = {}) {
     if (!a) return;
     const vereditoAntes = a.veredito || null;
     if (extra.gravou !== undefined) a.gravou = extra.gravou ? 1 : 0;
+    if (extra.falhou && v.task) (e.falhouLocal ||= {})[v.task] = 1;
+    if (extra.respondeu && v.task && base === 'testador') (e.testadorLocal ||= {})[v.task] = (e.testadorLocal[v.task] || 0) + 1;
     problema = conferirRelato(cfg, e, a, { texto, veredito: lido, semVeredito });
     if (problema?.tipo === 'prova') {
       // Aprovação que o registro desmente não entra: valeria como prova para concluir a task.

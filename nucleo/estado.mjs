@@ -17,6 +17,12 @@ export function lerPendencias(raiz) {
   }
 }
 
+// Recomeça a contagem sem esquecer que a task já foi reprovada: em risco baixo, é isso que mantém a nuvem liberada (despacho.mjs).
+export function zerarRodadas(e, id) {
+  if (e.rodadas[id]) (e.falhouLocal ||= {})[id] = 1;
+  delete e.rodadas[id];
+}
+
 export function garantirPasta(raiz) {
   fs.mkdirSync(pasta(raiz), { recursive: true });
   const ig = path.join(pasta(raiz), '.gitignore');
