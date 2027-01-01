@@ -1832,6 +1832,13 @@ export async function executarLocal({
     const pesquisas = usadas.map((u) => `\n- pesquisou na internet: "${u.consulta}" (${u.origem === 'guardada' ? 'nota já guardada' : 'nota nova'}: ${path.basename(u.nota)})`).join('');
     respostaFinal = `${desmentido}${respostaFinal}\n\n${verificacao.texto}${pesquisas}`;
   }
+  if (encerrado?.escriba) {
+    const { entraram, recusadas, semNota } = encerrado.escriba;
+    const linhas = [`- entraram nos pendentes: ${entraram}`];
+    if (recusadas.length) linhas.push(`- recusadas, não vieram da fila (${recusadas.length}): ${recusadas.join(' · ')}`);
+    if (semNota) linhas.push(`- sem nota do escriba, entraram com o texto original: ${semNota}`);
+    respostaFinal = `${respostaFinal}\n\nCONFERIDO PELO KIT (vale mais que o relato)\n${linhas.join('\n')}`;
+  }
   return {
     agente: nomeAgente,
     modelo: ex.modeloAtivo,

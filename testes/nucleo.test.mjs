@@ -427,7 +427,7 @@ test('escriba: o kit grava no Obsidian o que ele devolve, uma vez só', (t) => {
   assert.equal(lerFila(p.raiz).length, 1);
   const resposta = 'PENDENTES: 1\nDESCARTADOS: 0\nVEREDITO: OK\n\n## CFOP sem UF quebra\n**TIPO:** bug\n- CAUSA: UF vazia\nSOLUÇÃO: validar UF\n  antes de emitir\nGERAL: nao\n\nResumo final do agente.';
   encerrar(p.cfg, 'e1', resposta);
-  assert.deepEqual(lerPendentes(p.cfg), ['## CFOP sem UF quebra\nTIPO: bug\nCAUSA: UF vazia\nSOLUCAO: validar UF antes de emitir\nGERAL: nao']);
+  assert.deepEqual(lerPendentes(p.cfg), ['## CFOP sem UF quebra\nTIPO: bug\nCAUSA: UF vazia\nSOLUCAO: validar UF antes de emitir\nGERAL: nao\nORIGEM: T-012\nFILA: CFOP sem UF quebra ao emitir CT-e com NCM divergente']);
   assert.equal(lerFila(p.raiz).length, 0);
   resolverPendentes(p.cfg, 'todos', { descartar: true });
   encerrar(p.cfg, 'e1', resposta); // evento repetido não ressuscita o descartado

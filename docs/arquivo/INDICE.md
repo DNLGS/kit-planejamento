@@ -14,3 +14,4 @@
 | 2027-01 | [testes-diretos-no-usos](2027-01-testes-diretos-no-usos.md) | T-027 |
 | 2027-01 | [revisor-retomado](2027-01-revisor-retomado.md) | T-028 |
 | 2027-01 | [papel-local-sem-vazar](2027-01-papel-local-sem-vazar.md) | T-029, T-030 |
+| 2027-01 | [escriba-conferido](2027-01-escriba-conferido.md) | T-031, T-032 |
