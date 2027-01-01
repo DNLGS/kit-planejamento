@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-const VAZIO = { sujo: {}, editou: {}, semBuild: {}, formatar: {}, contextoAviso: {}, cobrouBuild: {}, build: null, agentes: {}, rodadas: {}, reprocessos: {}, vereditos: {}, revisoesRapidas: {}, despachos: [], testes: null, provas: {}, buscas: [], filaTriada: null };
+const VAZIO = { sujo: {}, editadoEm: {}, editou: {}, semBuild: {}, formatar: {}, contextoAviso: {}, cobrouBuild: {}, build: null, agentes: {}, rodadas: {}, reprocessos: {}, vereditos: {}, revisoesRapidas: {}, despachos: [], testes: null, provas: {}, buscas: [], filaTriada: null };
 const IGNORAR = 'estado.json\nestado.json.corrompido\n*.lock\n*.tmp\nfila/\nbase/\nrelatorio-testes.md\nerros.log\npendencias.json\npausar.flag\n';
 const pasta = (raiz) => path.join(raiz, '.kit');
 

@@ -571,7 +571,7 @@ test('concluir: exige suíte verde depois da última edição e revisão aprovad
   atualizar(p.raiz, (e) => { for (const k in e.sujo) e.sujo[k] -= 1000; });
   assert.equal(rodarSuite(p.cfg).status, 'PASSOU');
   assert.deepEqual(lerEstado(p.raiz).sujo, {});
-  atualizar(p.raiz, (e) => { e.vereditos['T-012'] = { revisor: { veredito: 'REPROVADO' } }; });
+  atualizar(p.raiz, (e) => { e.vereditos['T-012'] = { revisor: { veredito: 'REPROVADO', quando: Date.now() } }; });
   assert.throws(() => concluir(p.cfg, 'T-012'), /revisor reprovou/);
   atualizar(p.raiz, (e) => { e.vereditos['T-012'].revisor.veredito = 'APROVADO'; e.sujo.x = Date.now() + 1000; });
   assert.throws(() => concluir(p.cfg, 'T-012'), /edição depois/);
