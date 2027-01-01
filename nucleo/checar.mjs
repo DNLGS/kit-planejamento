@@ -15,15 +15,44 @@ const AINDA_NAO_EXISTE = new Set([2305, 2307, 2339, 2551, 2614, 2724]);
 const CONSEQUENCIA = new Set([7006, 7031, 2347]);
 const MAX_ERROS = 8;
 
-const modulos = new Map();
+const modulos = new Map(); // pasta → { arquivo, marca, ts }
+const carregados = new Map(); // arquivo → { marca, ts }
+function carregarTs({ arquivo, marca }) {
+  const antes = carregados.get(arquivo);
+  if (antes?.marca === marca) return antes.ts;
+  let ts = null;
+  try {
+    const exigir = createRequire(arquivo);
+    if (antes) delete exigir.cache[arquivo];
+    ts = exigir(arquivo);
+  } catch { /* instalação quebrada: vale como projeto sem TypeScript */ }
+  ts = typeof ts?.createProgram === 'function' ? ts : null;
+  carregados.set(arquivo, { marca, ts });
+  // O que outra versão montou não serve para esta: os números internos mudam entre versões.
+  programas.clear();
+  servicos.clear();
+  return ts;
+}
+
+// Qual TypeScript vale para a pasta agora, sem carregar. Mudou no disco (servidor de hooks fica horas de pé): o acharTs depois desta chamada carrega o novo.
+export function marcaTs(dir) {
+  let arquivo = '';
+  let marca = '';
+  try {
+    arquivo = createRequire(path.join(dir, 'kit.js')).resolve('typescript');
+    const s = fs.statSync(arquivo);
+    marca = `${arquivo}|${s.size}:${s.mtimeMs}`;
+  } catch { /* projeto sem TypeScript */ }
+  if (modulos.get(dir)?.marca !== marca) modulos.set(dir, { arquivo, marca, ts: undefined });
+  return marca;
+}
+
 // O TypeScript é o do projeto: a versão e as regras têm de ser as do build. Sem ele, só JS e JSON são conferidos.
 export function acharTs(dir) {
-  if (!modulos.has(dir)) {
-    let ts = null;
-    try { ts = createRequire(path.join(dir, 'kit.js'))('typescript'); } catch { /* projeto sem TypeScript */ }
-    modulos.set(dir, typeof ts?.createProgram === 'function' ? ts : null);
-  }
-  return modulos.get(dir);
+  if (!modulos.has(dir)) marcaTs(dir);
+  const m = modulos.get(dir);
+  if (m.ts === undefined) m.ts = m.marca ? carregarTs(m) : null;
+  return m.ts;
 }
 
 const chave = (f) => barras(path.resolve(f)).toLowerCase();

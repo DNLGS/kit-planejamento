@@ -6,6 +6,7 @@ import path from 'node:path';
 import { barras, ehDependencia, ehTeste, lerLista, lerTexto, relativo } from './caminhos.mjs';
 import { acharTs } from './checar.mjs';
 import { atualizar } from './estado.mjs';
+import { abrirIndice, semAcento } from './indice.mjs';
 import { mapa } from './mapa.mjs';
 import { ehSegredo } from './seguranca.mjs';
 
@@ -30,7 +31,6 @@ const VAZIAS = new Set(('a o as os um uma uns umas de da do das dos em no na nos
   + 'arquivo arquivos funcao funcoes metodo linha linhas codigo projeto procure procurar localize localizar ache achar acontece usa usado usada feito feita existe diga mostre resuma resumo resumir liste listar todos todas trecho '
   + 'the of in on to is are and or for with what where which how when').split(' '));
 
-const semAcento = (s) => s.normalize('NFD').replace(/\p{Diacritic}/gu, '');
 const enxuto = (s) => String(s).replace(/\s+/g, ' ').trim();
 
 // "gravarCookie" e "o cookie é gravado" precisam casar: separa camelCase e compara pelo começo da palavra.
@@ -57,7 +57,9 @@ function varrer(dir) {
   return nomes;
 }
 
-export function listarArquivos(dir) {
+export const listarArquivos = (dir) => listarComStat(dir).map((a) => a.rel);
+
+function listarComStat(dir) {
   let nomes;
   try {
     nomes = execFileSync('git', ['-C', dir, '-c', 'core.quotepath=off', 'ls-files', '--cached', '--others', '--exclude-standard'], { encoding: 'utf8', maxBuffer: 50e6, stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true }).split('\n');
@@ -65,7 +67,8 @@ export function listarArquivos(dir) {
     nomes = varrer(dir);
   }
   return [...new Set(nomes.map(barras).filter((f) => f && !BINARIO.test(f) && !SEM_VALOR.test(f) && !ehDependencia(f) && !ehSegredo(f)))]
-    .filter((f) => { try { const s = fs.statSync(path.join(dir, f)); return s.isFile() && s.size > 0 && s.size <= MAX_BYTES; } catch { return false; } });
+    .map((rel) => { try { return { rel, st: fs.statSync(path.join(dir, rel)) }; } catch { return null; } })
+    .filter((a) => a?.st.isFile() && a.st.size > 0 && a.st.size <= MAX_BYTES);
 }
 
 // Declarações pelo compilador: pega método, rota e caso de teste, que a expressão regular do mapa não vê.
@@ -118,22 +121,6 @@ function porLinhas(rel, linhas, abs, texto) {
   return itens;
 }
 
-// Lê cada arquivo do disco uma vez por busca: no Windows, abrir o arquivo custa mais que ler.
-// Acima do teto (em letras), o que não coube é relido a cada uso.
-export function leitorUnico({ ler = lerTexto, teto = 100e6 } = {}) {
-  const guardados = new Map();
-  let letras = 0;
-  return (abs) => {
-    if (guardados.has(abs)) return guardados.get(abs);
-    const texto = ler(abs);
-    if (letras + texto.length <= teto) {
-      letras += texto.length;
-      guardados.set(abs, texto);
-    }
-    return texto;
-  };
-}
-
 export function indexar(dir, arquivos, { ler = lerTexto } = {}) {
   const itens = [];
   for (const rel of arquivos.slice(0, MAX_ARQUIVOS)) {
@@ -155,9 +142,12 @@ export function indexar(dir, arquivos, { ler = lerTexto } = {}) {
   return itens;
 }
 
+const indiceDe = (raiz, principal) => abrirIndice({ raiz, principal, lista: listarComStat(raiz), declaracoes: (rel, texto) => indexar(raiz, [rel], { ler: () => texto }) });
+
 // BM25 simples: nome e caminho valem mais que o corpo, palavra rara vale mais que comum.
 // exatos: Map<rel, number[]> de linhas com ocorrência exata de nomes citados na pergunta (vão direto para o topo).
-export function ordenar(itens, pergunta, { exatos = null } = {}) {
+// total e letras: do conjunto inteiro, quando itens já vem sem os que não podem pontuar.
+export function ordenar(itens, pergunta, { exatos = null, total = itens.length, letras = itens.reduce((n, i) => n + i.corpo.length, 0) } = {}) {
   // Pergunta sobre código: teste e documento só passam na frente se ela falar deles.
   const querTeste = /\btestes?\b/i.test(pergunta);
   const querDoc = /\b(document\w*|docs?|regras?|spec|plano|task|crit[ée]rio|decis\w+|manual)\b/i.test(pergunta);
@@ -171,17 +161,32 @@ export function ordenar(itens, pergunta, { exatos = null } = {}) {
     return saco;
   });
   const quantos = new Map(busca.map((b) => [b, sacos.reduce((n, s) => n + (s.has(b) ? 1 : 0), 0)]));
-  const medio = itens.reduce((n, i) => n + i.corpo.length, 0) / (itens.length || 1);
+  const medio = letras / (total || 1);
   return itens.map((item, k) => {
     let nota = 0;
     for (const b of busca) {
       const f = sacos[k].get(b) || 0;
-      if (f) nota += (b.endsWith('*') ? 0.4 : 1) * Math.log(1 + itens.length / quantos.get(b)) * (f * 2.2) / (f + 1.2 * (0.4 + 0.6 * (item.corpo.length / medio)));
+      if (f) nota += (b.endsWith('*') ? 0.4 : 1) * Math.log(1 + total / quantos.get(b)) * (f * 2.2) / (f + 1.2 * (0.4 + 0.6 * (item.corpo.length / medio)));
     }
     const linhasExatas = exatos?.get(item.rel);
     const bateExato = linhasExatas?.some((n) => item.linha <= n && n <= item.fim) ? 50 : 0;
     return { item, nota: nota * peso(item.rel) + bateExato };
   }).sort((a, b) => b.nota - a.nota);
+}
+
+// O mesmo que ordenar os itens de todos os arquivos da lista, sem montar os de arquivo que não tem nenhum termo da pergunta.
+function ordenarNoIndice(indice, lista, pergunta, exatos) {
+  const partes = [...new Set(termos(pergunta))].flatMap(raizes).map((r) => r.replace('*', ''));
+  const itens = [];
+  let total = 0;
+  let letras = 0;
+  for (const rel of lista.slice(0, MAX_ARQUIVOS)) {
+    const declarados = indice.declarados(rel);
+    total += declarados.length;
+    for (const i of declarados) letras += i.letras;
+    if (exatos?.has(rel) || indice.podeTer(rel, partes)) itens.push(...indice.itens(rel));
+  }
+  return ordenar(itens, pergunta, { exatos, total, letras }).filter((o) => o.nota > 0);
 }
 
 // Função comprida entra pelo começo e pelas linhas que falam do assunto.
@@ -229,12 +234,12 @@ export function nomesCitados(pergunta) {
   return [...new Set([...crus, ...soltos.filter((n) => /[a-z\d][A-Z]|\w_\w/.test(n))])].filter((n) => !/[/\\]|\.\w{1,5}$/.test(n)).slice(0, 5);
 }
 
-function ocorrencias(dir, arquivos, nome, ler) {
+function ocorrencias(indice, arquivos, nome) {
   const re = new RegExp(`(?<![\\w$])${nome.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\w$])`);
   const achadas = [];
   for (const rel of arquivos) {
     let texto;
-    try { texto = ler(path.join(dir, rel)); } catch { continue; }
+    try { texto = indice.texto(rel); } catch { continue; }
     if (!texto.includes(nome)) continue;
     texto.split(/\r?\n/).forEach((l, i) => { if (re.test(l)) achadas.push(`${rel}:${i + 1}`); });
   }
@@ -332,23 +337,13 @@ async function responder({ pergunta, itens, perguntar, vistos, cabe, exatos, log
 }
 
 // Devolve o RETORNO do leitor, montado pelo kit, ou null quando não há o que indexar.
-export async function procurar({ dir, pedido, perguntar, contexto = 8192, podeLer = () => true, log = () => {} }) {
+export async function procurar({ dir, principal = '', pedido, perguntar, contexto = 8192, podeLer = () => true, log = () => {} }) {
   // Metade do contexto para o código: sobra lugar para a pergunta, a resposta e o texto que rende mais tokens por letra.
   const cabe = Math.max(2500, Math.floor(contexto * 1.6));
-  const arquivos = listarArquivos(dir).filter(podeLer);
+  const indice = indiceDe(dir, principal);
+  const arquivos = indice.arquivos.filter(podeLer);
   if (!arquivos.length || foraDoIndice(dir, pedido, arquivos)) return null;
   const pedidos = lugaresPedidos(dir, pedido, arquivos);
-  const ler = leitorUnico();
-  // Cache por arquivo: se a 1ª volta indexou os arquivos pedidos, a 2ª volta reaproveita sem reler do disco.
-  const porArquivo = new Map();
-  const indiceDe = (lista) => {
-    const faltam = lista.slice(0, MAX_ARQUIVOS).filter((f) => !porArquivo.has(f));
-    if (faltam.length) {
-      for (const f of faltam) porArquivo.set(f, []);
-      for (const item of indexar(dir, faltam, { ler })) porArquivo.get(item.rel)?.push(item);
-    }
-    return lista.slice(0, MAX_ARQUIVOS).flatMap((f) => porArquivo.get(f) || []);
-  };
   const perguntas = separarPerguntas(pedido);
   if (!perguntas.length) return null;
   const blocos = [];
@@ -358,7 +353,7 @@ export async function procurar({ dir, pedido, perguntar, contexto = 8192, podeLe
     let existentes = 0;
     const exatos = new Map();
     for (const nome of nomes) {
-      const o = ocorrencias(dir, arquivos, nome, ler);
+      const o = ocorrencias(indice, arquivos, nome);
       if (o.length) {
         existentes++;
         for (const hit of o) {
@@ -378,7 +373,7 @@ export async function procurar({ dir, pedido, perguntar, contexto = 8192, podeLe
     // 1ª volta onde o pedido mandou; 2ª no projeto inteiro, ou nos próximos lugares se já era o projeto inteiro.
     // Nenhum nome citado existe no projeto: a 2ª volta não teria o que achar.
     for (const lista of [pedidos.length ? pedidos : arquivos, ...(nomes.length && !existentes ? [] : [arquivos])]) {
-      const r = await responder({ pergunta, itens: indiceDe(lista), perguntar, vistos, cabe, exatos: exatos.size ? exatos : null, log });
+      const r = await responder({ pergunta, itens: lista.slice(0, MAX_ARQUIVOS).flatMap(indice.itens), perguntar, vistos, cabe, exatos: exatos.size ? exatos : null, log });
       if (r?.achou) { achado = r; break; }
     }
     if (achado) {
@@ -435,22 +430,13 @@ export function procurarDireto(cfg, { consulta, dir = '', liberados = [], max = 
   const raiz = dir ? path.resolve(cfg?.raiz || process.cwd(), dir) : (cfg?.raiz || process.cwd());
   const textoLimpo = limparConsulta(consulta);
   if (!textoLimpo) throw new Error('informe o que procurar (ex.: kit procurar "validarCfop")');
-  const arquivos = listarArquivos(raiz).filter(podeLer);
+  const indice = indiceDe(raiz, cfg?.ativo ? cfg.principal : '');
+  const arquivos = indice.arquivos.filter(podeLer);
   const textoLugares = `${consulta}\n${(liberados || []).map((l) => l.caminho).join(' ')}`;
   const pedidos = lugaresPedidos(raiz, textoLugares, arquivos);
   const fora = temArquivoGrandeOuFora(raiz, liberados, arquivos) || foraDoIndice(raiz, consulta, arquivos);
   const semantica = consultaSemantica(textoLimpo);
   const perguntas = separarPerguntas(textoLimpo);
-  const ler = leitorUnico();
-  const porArquivo = new Map();
-  const indiceDe = (lista) => {
-    const faltam = lista.slice(0, MAX_ARQUIVOS).filter((f) => !porArquivo.has(f));
-    if (faltam.length) {
-      for (const f of faltam) porArquivo.set(f, []);
-      for (const item of indexar(raiz, faltam, { ler })) porArquivo.get(item.rel)?.push(item);
-    }
-    return lista.slice(0, MAX_ARQUIVOS).flatMap((f) => porArquivo.get(f) || []);
-  };
 
   const blocos = [];
   const topArquivos = new Set();
@@ -459,7 +445,6 @@ export function procurarDireto(cfg, { consulta, dir = '', liberados = [], max = 
   let melhorNota = 0;
   let totalAchados = 0;
   const listaBase = pedidos.length ? pedidos : arquivos;
-  const itensBase = indiceDe(listaBase);
 
   for (const pergunta of perguntas) {
     const linhas = [];
@@ -467,7 +452,7 @@ export function procurarDireto(cfg, { consulta, dir = '', liberados = [], max = 
     const exatos = new Map();
     for (const nome of nomes) {
       todosNomes.add(nome);
-      const o = ocorrencias(raiz, arquivos, nome, ler);
+      const o = ocorrencias(indice, arquivos, nome);
       if (o.length) {
         totalExatos += o.length;
         for (const hit of o) {
@@ -483,9 +468,9 @@ export function procurarDireto(cfg, { consulta, dir = '', liberados = [], max = 
         ? `BUSCA EXATA: ${nome} → ${o.length} linha(s): ${o.slice(0, MAX_OCORRENCIAS).join(', ')}${o.length > MAX_OCORRENCIAS ? ', …' : ''}`
         : `BUSCA EXATA: ${nome} → não aparece em nenhum dos ${arquivos.length} arquivos do projeto`);
     }
-    let ordem = ordenar(itensBase, pergunta, { exatos: exatos.size ? exatos : null }).filter((o) => o.nota > 0);
+    let ordem = ordenarNoIndice(indice, listaBase, pergunta, exatos);
     if (!ordem.length && pedidos.length && !(nomes.length && !totalExatos)) {
-      ordem = ordenar(indiceDe(arquivos), pergunta, { exatos: exatos.size ? exatos : null }).filter((o) => o.nota > 0);
+      ordem = ordenarNoIndice(indice, arquivos, pergunta, exatos);
     }
     const escolhidos = ordem.slice(0, max);
     if (escolhidos[0]?.nota > melhorNota) melhorNota = escolhidos[0].nota;
