@@ -106,10 +106,10 @@ function porTs(ts, rel, texto) {
   return itens;
 }
 
-function porLinhas(rel, linhas, abs) {
+function porLinhas(rel, linhas, abs, texto) {
   const titulos = /\.mdx?$/i.test(rel)
     ? linhas.map((l, i) => ({ n: i + 1, l: l.replace(/^#+\s*/, '').slice(0, 90), sim: /^#{1,6}\s/.test(l) })).filter((x) => x.sim)
-    : mapa(abs, { max: 5000 }).itens;
+    : mapa(abs, { max: 5000, texto }).itens;
   if (!titulos.length) {
     return Array.from({ length: Math.ceil(linhas.length / BLOCO) }, (_, i) => ({ rel, nome: `linhas ${i * BLOCO + 1} a ${Math.min(linhas.length, (i + 1) * BLOCO)}`, linha: i * BLOCO + 1, fim: Math.min(linhas.length, (i + 1) * BLOCO), nota: '', comentario: '' }));
   }
@@ -118,18 +118,34 @@ function porLinhas(rel, linhas, abs) {
   return itens;
 }
 
-export function indexar(dir, arquivos) {
+// Lê cada arquivo do disco uma vez por busca: no Windows, abrir o arquivo custa mais que ler.
+// Acima do teto (em letras), o que não coube é relido a cada uso.
+export function leitorUnico({ ler = lerTexto, teto = 100e6 } = {}) {
+  const guardados = new Map();
+  let letras = 0;
+  return (abs) => {
+    if (guardados.has(abs)) return guardados.get(abs);
+    const texto = ler(abs);
+    if (letras + texto.length <= teto) {
+      letras += texto.length;
+      guardados.set(abs, texto);
+    }
+    return texto;
+  };
+}
+
+export function indexar(dir, arquivos, { ler = lerTexto } = {}) {
   const itens = [];
   for (const rel of arquivos.slice(0, MAX_ARQUIVOS)) {
     const abs = path.join(dir, rel);
     let texto;
-    try { texto = lerTexto(abs).replace(/\r\n/g, '\n'); } catch { continue; }
+    try { texto = ler(abs).replace(/\r\n/g, '\n'); } catch { continue; }
     if (texto.includes('\0')) continue;
     const linhas = texto.split('\n');
     const ts = /\.[mc]?[jt]sx?$/i.test(rel) ? acharTs(path.dirname(abs)) : null;
     let daqui = [];
     if (ts) try { daqui = porTs(ts, rel, texto); } catch { /* sintaxe que o compilador deste projeto não lê */ }
-    if (!daqui.length) daqui = porLinhas(rel, linhas, abs);
+    if (!daqui.length) daqui = porLinhas(rel, linhas, abs, texto);
     for (const i of daqui) {
       let { fim } = i;
       while (fim > i.linha && !linhas[fim - 1]?.trim()) fim--;
@@ -213,12 +229,12 @@ export function nomesCitados(pergunta) {
   return [...new Set([...crus, ...soltos.filter((n) => /[a-z\d][A-Z]|\w_\w/.test(n))])].filter((n) => !/[/\\]|\.\w{1,5}$/.test(n)).slice(0, 5);
 }
 
-function ocorrencias(dir, arquivos, nome) {
+function ocorrencias(dir, arquivos, nome, ler) {
   const re = new RegExp(`(?<![\\w$])${nome.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\w$])`);
   const achadas = [];
   for (const rel of arquivos) {
     let texto;
-    try { texto = lerTexto(path.join(dir, rel)); } catch { continue; }
+    try { texto = ler(path.join(dir, rel)); } catch { continue; }
     if (!texto.includes(nome)) continue;
     texto.split(/\r?\n/).forEach((l, i) => { if (re.test(l)) achadas.push(`${rel}:${i + 1}`); });
   }
@@ -322,13 +338,14 @@ export async function procurar({ dir, pedido, perguntar, contexto = 8192, podeLe
   const arquivos = listarArquivos(dir).filter(podeLer);
   if (!arquivos.length || foraDoIndice(dir, pedido, arquivos)) return null;
   const pedidos = lugaresPedidos(dir, pedido, arquivos);
+  const ler = leitorUnico();
   // Cache por arquivo: se a 1ª volta indexou os arquivos pedidos, a 2ª volta reaproveita sem reler do disco.
   const porArquivo = new Map();
   const indiceDe = (lista) => {
     const faltam = lista.slice(0, MAX_ARQUIVOS).filter((f) => !porArquivo.has(f));
     if (faltam.length) {
       for (const f of faltam) porArquivo.set(f, []);
-      for (const item of indexar(dir, faltam)) porArquivo.get(item.rel)?.push(item);
+      for (const item of indexar(dir, faltam, { ler })) porArquivo.get(item.rel)?.push(item);
     }
     return lista.slice(0, MAX_ARQUIVOS).flatMap((f) => porArquivo.get(f) || []);
   };
@@ -341,7 +358,7 @@ export async function procurar({ dir, pedido, perguntar, contexto = 8192, podeLe
     let existentes = 0;
     const exatos = new Map();
     for (const nome of nomes) {
-      const o = ocorrencias(dir, arquivos, nome);
+      const o = ocorrencias(dir, arquivos, nome, ler);
       if (o.length) {
         existentes++;
         for (const hit of o) {
@@ -424,12 +441,13 @@ export function procurarDireto(cfg, { consulta, dir = '', liberados = [], max = 
   const fora = temArquivoGrandeOuFora(raiz, liberados, arquivos) || foraDoIndice(raiz, consulta, arquivos);
   const semantica = consultaSemantica(textoLimpo);
   const perguntas = separarPerguntas(textoLimpo);
+  const ler = leitorUnico();
   const porArquivo = new Map();
   const indiceDe = (lista) => {
     const faltam = lista.slice(0, MAX_ARQUIVOS).filter((f) => !porArquivo.has(f));
     if (faltam.length) {
       for (const f of faltam) porArquivo.set(f, []);
-      for (const item of indexar(raiz, faltam)) porArquivo.get(item.rel)?.push(item);
+      for (const item of indexar(raiz, faltam, { ler })) porArquivo.get(item.rel)?.push(item);
     }
     return lista.slice(0, MAX_ARQUIVOS).flatMap((f) => porArquivo.get(f) || []);
   };
@@ -449,7 +467,7 @@ export function procurarDireto(cfg, { consulta, dir = '', liberados = [], max = 
     const exatos = new Map();
     for (const nome of nomes) {
       todosNomes.add(nome);
-      const o = ocorrencias(raiz, arquivos, nome);
+      const o = ocorrencias(raiz, arquivos, nome, ler);
       if (o.length) {
         totalExatos += o.length;
         for (const hit of o) {

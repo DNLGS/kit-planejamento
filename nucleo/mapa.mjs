@@ -14,9 +14,9 @@ const REGRAS = {
 };
 const EXT = { '.pas': 'pas', '.dpr': 'pas', '.inc': 'pas', '.js': 'js', '.jsx': 'js', '.mjs': 'js', '.cjs': 'js', '.ts': 'js', '.tsx': 'js', '.vue': 'js', '.cs': 'cs', '.java': 'java', '.py': 'py', '.go': 'go', '.sql': 'sql' };
 
-export function mapa(arquivo, { faixa = null, max = 40 } = {}) {
+export function mapa(arquivo, { faixa = null, max = 40, texto = lerTexto(arquivo) } = {}) {
   const re = REGRAS[EXT[path.extname(arquivo).toLowerCase()]];
-  const linhas = lerTexto(arquivo).split(/\r?\n/);
+  const linhas = texto.split(/\r?\n/);
   if (!re) return { total: linhas.length, itens: [] };
   let itens = linhas.map((l, i) => ({ n: i + 1, l: l.trim().slice(0, 140) })).filter((x) => re.test(linhas[x.n - 1]));
   if (faixa) itens = itens.filter((x) => x.n >= faixa[0] - 5 && x.n <= faixa[1] + 5);
