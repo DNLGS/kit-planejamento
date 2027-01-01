@@ -308,7 +308,11 @@ export function conferir(pedido) {
   const motivo = decidir(ctx);
   // "fim" preenchido e ainda agindo: o orquestrador retomou o mesmo agente.
   const precisa = (!motivo && ctx.linhas) || (v.fim && acao !== 'outra');
-  if (!precisa && !motivo && !['editar', 'criar', 'shell'].includes(acao)) return null;
+  const conta = precisa || motivo || ['editar', 'criar', 'shell'].includes(acao);
+  // Leitura do arquivo inteiro pelo revisor: é o que prova que ele viu a última edição.
+  const releu = !motivo && acao === 'ler' && pedido.inteiro === true && caminho && !faixa?.ini && !faixa?.qtd
+    && perfilDe(v.agente).base === 'revisor' && cabeInteiro(path.resolve(dir || cfg.raiz, caminho));
+  if (!conta && !releu) return null;
   let parou = null;
   try {
     atualizar(cfg.principal, (e) => {
@@ -316,10 +320,11 @@ export function conferir(pedido) {
       if (!a) return;
       if (a.fim && acao !== 'outra') { delete a.fim; delete a.contado; delete a.registrado; delete a.usoRegistrado; retomar(a); }
       if (!motivo) a.linhas += ctx.linhas || 0;
-      parou = acompanhar(cfg, e, a, { ia, acao, comando, caminho, faixa, motivo });
+      if (conta) parou = acompanhar(cfg, e, a, { ia, acao, comando, caminho, faixa, motivo });
+      if (releu && !parou) (a.lidos ||= {})[chaveLido(dir || cfg.raiz, caminho)] = Date.now();
     });
   } catch (erro) {
-    // Só a contagem do vigia: estado ocupado não pode recusar uma ação permitida.
+    // Só a contagem do vigia e a leitura do revisor: estado ocupado não pode recusar uma ação permitida.
     if (precisa) throw erro;
   }
   if (!parou) return motivo;
@@ -396,9 +401,10 @@ export function encerrar(cfg, agenteId, resposta, extra = {}) {
     const reprovadasEspecificas = veredito === 'REPROVADO' && idsAlvo.length > 1
       ? new Set([...texto.matchAll(/^\W*BLOQUEANTE\b[^\r\n]*?\b(T-\d+[a-z]?)\b/gim)].map((m) => m[1]))
       : null;
+    const raiz = a.worktree || cfg.raiz;
     for (const tid of idsAlvo) {
       const verTask = reprovadasEspecificas?.size ? (reprovadasEspecificas.has(tid) ? 'REPROVADO' : 'APROVADO') : veredito;
-      (e.vereditos[tid] ||= {})[base] = { veredito: verTask, quando: Date.now(), ...(base === 'revisor' && a.inicio && { desde: a.inicio }) };
+      (e.vereditos[tid] ||= {})[base] = { veredito: verTask, quando: Date.now(), ...(base === 'revisor' && a.inicio && { desde: releuEdicoes(cfg, e, a, acharTask(cfg, tid), raiz) ? Date.now() : a.inicio }) };
       if (verTask === 'REPROVADO' && !achado[2] && !a.contado) {
         e.rodadas[tid] = (e.rodadas[tid] || 0) + 1;
       }
@@ -440,10 +446,10 @@ export function encerrar(cfg, agenteId, resposta, extra = {}) {
 // (integração da worktree): não vence a dela, só a das outras. "antes" = última edição que não veio dessa task.
 export const registrarEdicao = (cfg, caminho, sessao, { revisadaEm = '' } = {}) => atualizar(cfg.principal, (e) => {
   const agora = Date.now();
-  // Mais velha que toda aprovação guardada e que toda revisão em andamento não vence nenhuma.
+  // Mais velha que toda aprovação guardada e que todo revisor registrado (o encerrado pode ser retomado) não vence nenhuma.
   const revisoes = [
     ...[...Object.values(e.vereditos).map((v) => v.revisor), ...Object.values(e.revisoesRapidas)].filter(Boolean).map(horaDaRevisao),
-    ...Object.values(e.agentes).filter((a) => emAndamento(a) && perfilDe(a.agente).base === 'revisor').map((a) => a.inicio),
+    ...Object.values(e.agentes).filter((a) => a.inicio && perfilDe(a.agente).base === 'revisor').map((a) => a.inicio),
   ];
   const corte = revisoes.length ? Math.min(...revisoes) : agora;
   for (const [f, q] of Object.entries(e.editadoEm)) if (q.quando <= corte) delete e.editadoEm[f];
@@ -463,14 +469,42 @@ export const registrarEdicao = (cfg, caminho, sessao, { revisadaEm = '' } = {}) 
 // A revisão vale para o código do início dela: edição enquanto o revisor lia também a vence.
 const horaDaRevisao = (v) => v.desde ?? v.quando ?? 0;
 
-// Algum arquivo de ARQ, neste checkout, mudou depois de "quando"? A integração da própria task não conta.
-export function editadaDesde(e, t, raiz, quando) {
-  return Object.entries(e.editadoEm || {}).some(([f, q]) => {
-    const hora = q.de && q.de === t.id ? q.antes : q.quando;
-    if (hora <= (quando || 0) || !noCheckout(raiz, f)) return false;
-    const rel = relativo(raiz, f);
-    return t.escrita.some((a) => casa(a.caminho, rel));
-  });
+// [caminho, hora] dos arquivos de ARQ que mudaram neste checkout depois de "quando". A integração da própria task não conta.
+function editadosDesde(e, t, raiz, quando) {
+  return Object.entries(e.editadoEm || {})
+    .map(([f, q]) => [f, q.de && q.de === t.id ? q.antes : q.quando])
+    .filter(([f, hora]) => {
+      if (hora <= (quando || 0) || !noCheckout(raiz, f)) return false;
+      const rel = relativo(raiz, f);
+      return t.escrita.some((a) => casa(a.caminho, rel));
+    });
+}
+
+export const editadaDesde = (e, t, raiz, quando) => editadosDesde(e, t, raiz, quando).length > 0;
+
+// Windows não diferencia maiúsculas.
+function chaveLido(raiz, caminho) {
+  const abs = barras(path.resolve(raiz, caminho));
+  return process.platform === 'win32' ? abs.toLowerCase() : abs;
+}
+
+// Acima disto a ferramenta de leitura de alguma IA corta o arquivo ou a linha sem avisar o hook.
+function cabeInteiro(abs) {
+  try {
+    if (fs.statSync(abs).size > 40000) return false;
+    const linhas = fs.readFileSync(abs, 'utf8').replace(/\r?\n$/, '').split(/\r?\n/);
+    return linhas.length <= 800 && linhas.every((l) => l.length <= 2000);
+  } catch {
+    return false; // sem conferir o tamanho, a leitura não prova nada
+  }
+}
+
+// O revisor leu inteiro, depois da última edição, tudo o que mudou em ARQ desde que começou?
+function releuEdicoes(cfg, e, a, t, raiz) {
+  // Na worktree ele só vê a cópia: edição no checkout principal continua sem revisão.
+  if (t && a.worktree && editadaDesde(e, t, cfg.raiz, a.inicio)) return false;
+  const editados = t ? editadosDesde(e, t, raiz, a.inicio) : [];
+  return editados.length > 0 && editados.every(([f, hora]) => a.lidos?.[chaveLido(raiz, f)] > hora);
 }
 
 export function revisorAprovou(e, t, raiz) {

@@ -178,7 +178,7 @@ export function tratar(e, { projeto } = {}) {
     const faixa = t.offset || t.limit ? { ini: Number(t.offset) || 1, qtd: Number(t.limit) || undefined } : undefined;
     const m = antes({
       cfg, ia: 'claude', agenteId: e.agent_id, agente: e.agent_type, sub, acao, faixa, comando: t.command, dir: e.cwd, cli: comandoCli(),
-      caminho: abs, saida: saidaPropria(abs, e),
+      caminho: abs, saida: saidaPropria(abs, e), inteiro: e.tool_name === 'Read' && !t.offset && !t.limit && !t.pages,
     });
     if (m) return negar(m);
     // O que o kit já conferiu dentro da worktree da task passa sem pedir permissão.

@@ -12,3 +12,4 @@
 | 2027-01 | [revisao-vencida](2027-01-revisao-vencida.md) | T-023 |
 | 2027-01 | [grafo-de-uso](2027-01-grafo-de-uso.md) | T-024, T-025, T-026 |
 | 2027-01 | [testes-diretos-no-usos](2027-01-testes-diretos-no-usos.md) | T-027 |
+| 2027-01 | [revisor-retomado](2027-01-revisor-retomado.md) | T-028 |

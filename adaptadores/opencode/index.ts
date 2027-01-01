@@ -60,6 +60,7 @@ export default Plugin.define({
             cfg, ia: "opencode", agenteId: e.sessionID, agente: e.agent, sub, acao: sub || CONHECIDAS.has(e.tool) ? acao : "outra",
             caminho: alvo ? path.resolve(cfg.raiz, alvo) : undefined, comando: i.command, dir: cfg.raiz, cli: comandoCli(),
             faixa: i.offset || i.limit ? { ini: Number(i.offset) || 1, qtd: Number(i.limit) || undefined } : undefined,
+            inteiro: e.tool === "read" && !i.offset && !i.limit,
           })
         }
       } catch (erro: any) {
