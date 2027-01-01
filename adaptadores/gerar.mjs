@@ -86,14 +86,21 @@ export function agente(ia, nome, { ias = {}, descricao, extra } = {}) {
   return `${yaml({ description, mode: primario ? 'primary' : 'subagent', model: valor, permissions: primario ? PERM_ORQUESTRADOR : permissoes(perfilDe(nome)) })}${marca}${corpo}\n`;
 }
 
+// Os eventos frequentes passam pelo hook.cmd/hook.sh, que usa o servidor local se estiver ligado: o comando é o mesmo nos dois modos.
 function hooksAntigravity() {
-  const command = `node "${barras(path.join(INSTALADO(), 'adaptadores', 'antigravity', 'hook.mjs'))}"`;
+  const dir = barras(path.join(INSTALADO(), 'adaptadores', 'antigravity'));
+  const command = `node "${dir}/hook.mjs"`;
+  const rapido = (evento, timeout) => ({
+    type: 'command',
+    command: `${process.platform === 'win32' ? `call "${dir}/hook.cmd"` : `sh "${dir}/hook.sh"`} ${evento} ${timeout - 5}`,
+    timeout,
+  });
   return `${JSON.stringify({
     'kit-agentes': {
       SessionStart: [{ type: 'command', command, timeout: 30 }],
-      PreInvocation: [{ type: 'command', command, timeout: 15 }],
-      PreToolUse: [{ matcher: '*', hooks: [{ type: 'command', command, timeout: 30 }] }],
-      PostToolUse: [{ matcher: 'run_command|edit_file|write_file|replace_file_content|multi_replace_file_content|write_to_file|send_message', hooks: [{ type: 'command', command, timeout: 90 }] }],
+      PreInvocation: [rapido('PreInvocation', 15)],
+      PreToolUse: [{ matcher: '*', hooks: [rapido('PreToolUse', 30)] }],
+      PostToolUse: [{ matcher: 'run_command|edit_file|write_file|replace_file_content|multi_replace_file_content|write_to_file|send_message', hooks: [rapido('PostToolUse', 90)] }],
       Stop: [{ type: 'command', command, timeout: 600 }],
     },
   }, null, 2)}\n`;
