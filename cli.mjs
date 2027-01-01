@@ -4,7 +4,7 @@ import { execFileSync, spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { comandoCli, especialidades } from './adaptadores/gerar.mjs';
-import { IAS, instalar, remover, sincronizar } from './adaptadores/instalador.mjs';
+import { desligarServidor, estadoServidor, IAS, instalar, ligarServidor, pararParaRemover, religarServidor, remover, sincronizar } from './adaptadores/instalador.mjs';
 import { conferirModelo, doOpencode, ESFORCOS_ANTIGRAVITY, ESFORCOS_CLAUDE } from './adaptadores/modelos.mjs';
 import { analisarMetricas, formatarAnalise } from './nucleo/analisar.mjs';
 import { concluir, desfazer, resumo } from './nucleo/andamento.mjs';
@@ -71,6 +71,7 @@ const OPCOES = {
   autocorrigir: ['--ia', '--modelo', '--esforco', '--projeto', '--fonte', '--auto-aplicar'],
   local: ['--task', '--pasta', '--ler', '--modelo', '--modelos', '--fallback', '--pensar', '--sem-pensar', '--sem-fallback', '--com-fallback', '--tentativas', '--max-passos', '--no-projeto', '--rodadas', '--casos', '--opcoes', '--salvar', '--listar', '--contexto'],
   painel: ['--porta', '--abrir'],
+  servidor: [],
   configurar: ['--maquina', '--global', '--chave-env', '--contexto', '--sem-partes', '--com-partes'],
   'configurar-global': ['--chave-env', '--contexto', '--sem-partes', '--com-partes', '--ia', '--modelo', '--esforco', '--simular', '--chat'],
   sincronizar: ['--simular'],
@@ -887,13 +888,18 @@ const COMANDOS = {
     dizer(`migrado. Sem uso a partir de agora, pode apagar: ${velhos.join(', ')}`);
   },
 
-  instalar() {
+  async instalar() {
     // Só vale para a máquina de verdade: com KIT_CASA (testes) a instalação é numa pasta temporária.
     if (process.env.KIT_AUTOCORRECAO && !process.env.KIT_CASA) throw new Error('sessão de autocorreção não instala nem remove o kit: a correção espera a aprovação do usuário');
-    if (op('remover')) return listar(remover({ simular: op('simular') }), op('simular'));
+    if (op('remover')) {
+      if (!op('simular')) await pararParaRemover();
+      return listar(remover({ simular: op('simular') }), op('simular'));
+    }
     const ias = valorDe('ia') ? valorDe('ia').split(',') : Object.keys(IAS);
     if (ias.some((x) => !IAS[x])) throw new Error(`--ia aceita: ${Object.keys(IAS).join(', ')}`);
     listar(instalar({ ias, simular: op('simular') }), op('simular'));
+    const srv = op('simular') ? null : await religarServidor();
+    if (srv) dizer(`servidor de hooks religado na porta ${srv.porta}`);
   },
 
   // Prova que está tudo ligado, em vez de supor.
@@ -922,6 +928,10 @@ const COMANDOS = {
         ver(/deny/.test(testar({ hookEventName: 'PreToolUse', toolCall: { name: 'run_command', args: { CommandLine: 'rm -rf x' } }, cwd: process.cwd() })), 'Antigravity: hook bloqueia comando perigoso');
       }
     }
+    const srv = await estadoServidor();
+    if (srv.ativo) ver(srv.responde, `servidor de hooks na porta ${srv.porta}: ${srv.responde ? `responde (pid ${srv.pid})` : 'ligado, mas não responde'}`, 'servidor ligar (ou servidor desligar)');
+    else if (srv.httpNoSettings) ver(false, 'servidor de hooks desligado, mas o settings.json do Claude ainda aponta para ele', 'servidor desligar');
+    else dizer('--    servidor de hooks desligado: hooks no modo direto');
     const c = lerConfig(process.cwd());
     if (c.local?.ativo) {
       for (const d of destinosAtivos(c)) {
@@ -1007,6 +1017,31 @@ const COMANDOS = {
     });
   },
 
+  async servidor() {
+    const acao = args[0] || 'estado';
+    if (!['ligar', 'desligar', 'estado'].includes(acao)) throw new Error('use: servidor ligar|desligar|estado');
+    if (acao === 'estado') {
+      const s = await estadoServidor();
+      const aviso = !s.ativo && s.httpNoSettings ? ' · o settings.json do Claude ainda aponta para ele: rode servidor desligar' : '';
+      if (!s.porta) return dizer(`servidor de hooks: desligado${aviso}`);
+      return dizer([
+        `servidor de hooks: ${s.ativo ? 'ligado' : 'desligado'}`,
+        `porta ${s.porta}`,
+        ...(s.pid ? [`pid ${s.pid}`] : []),
+        ...(s.desde ? [`desde ${new Date(s.desde).toLocaleString('pt-BR')}`] : []),
+        s.responde ? (s.ativo ? 'responde' : 'ainda atende as sessões abertas') : 'não responde',
+      ].join(' · ') + aviso);
+    }
+    if (process.env.KIT_AUTOCORRECAO && !process.env.KIT_CASA) throw new Error('sessão de autocorreção não liga nem desliga o servidor de hooks');
+    if (acao === 'ligar') {
+      const { porta } = await ligarServidor();
+      return dizer(`servidor de hooks ligado na porta ${porta}. Reabra as sessões do Claude para usarem o servidor`);
+    }
+    dizer(await desligarServidor()
+      ? 'servidor de hooks desligado, hooks no modo direto. Reabra as sessões do Claude: as abertas só são atendidas até 30 min sem pedido'
+      : 'servidor de hooks já estava desligado');
+  },
+
   ajuda: () => dizer(`comandos: ${Object.keys(COMANDOS).filter((x) => x !== 'ajuda').join(' · ')}`),
 };
 
@@ -1047,6 +1082,7 @@ const AJUDA_CMD = {
   autocorrigir: 'uso: autocorrigir [--ia antigravity|claude|opencode] [--modelo <m[#esforço]>] [--esforco <nível>] [--projeto <nome>] [--fonte <dir>] [--auto-aplicar tudo|seguro|nunca]',
   local: 'uso: local status | local ligar | local regras | local guia [arquivo|linguagem] | local modelo <m> [--fallback <m2>] [--no-projeto] | local benchmark [--listar] [--modelos m1,m2] [--rodadas N] [--casos id1,id2] [--tentativas N] [--com-fallback] [--pensar|--sem-pensar] [--opcoes \'{...}\'] [--salvar arq.json] | local <agente> [--task T-012] [--pasta <dir>] [--ler "<arqs>"] [--modelo <m>] [--pensar|--sem-pensar] [--tentativas N] [--sem-fallback] "<instrução>"',
   painel: 'uso: painel [--porta 4789] [--abrir]',
+  servidor: 'uso: servidor [ligar | desligar | estado]',
   modelos: 'uso: modelos [filtro]',
   configurar: 'uso: configurar [--maquina|--global|global] [<ia> <papel> <modelo#esforço|->] | configurar [--maquina|--global] local ativo <sim|nao> | local modelo|fallback <m|-> | local provedor <nome> <url|-> [--chave-env VAR] [--contexto N] [--sem-partes] | local <papel> <m|-|nuvem>',
   'configurar-global': 'uso: configurar-global [<ia> <papel> <modelo#esforço|->] | configurar-global local ... | configurar-global --chat [--ia antigravity|claude|opencode]',

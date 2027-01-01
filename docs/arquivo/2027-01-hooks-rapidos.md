@@ -178,7 +178,7 @@ ORDEM: T-011, T-012, T-013 e T-016 em paralelo (sem arquivo em comum) → T-014 
 - PRONTO: `node --test testes/servidor-hooks.test.mjs` e `npm test` verdes
 
 ### T-015: Ligar e desligar o servidor nas duas IAs
-- [ ] Concluída
+- [x] Concluída
 - TIPO: infra · DEP: T-012, T-013, T-014 · RISCO: seguranca
 - OBJ: `kit servidor ligar|desligar|estado` troca os hooks do Claude para HTTP e os do Antigravity para curl, com volta segura ao modo direto
 - LIB: nenhuma · `curl.exe` do sistema (Windows 10 1803 ou mais novo)
