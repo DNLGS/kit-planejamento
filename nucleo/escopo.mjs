@@ -289,7 +289,7 @@ const semBoolSelectString = (s) => (/^select-string\s+/i.test(s)
 const semSeguroBusca = (s) => semBoolSelectString(semLiteralBusca(s));
 const EH_BUSCA = /\b(grep|rg|select-string)\b/i;
 const BUSCA_SHELL = /^(git(?:\s+-C\s+(?:"[^"$`\r\n]+"|'[^'\r\n]+'|[^\s"'`$;|&<>]+))?\s+(?:grep\s+|ls-files(?:\s+|$)|diff(?:\s+|$)|show(?:\s+|$)|status(?:\s+|$)|log(?:\s+|$))|(?:rg|grep|select-string)\s+|(?:get-childitem|gci)(?:\s+|$))/i;
-const BUSCA_PERIGOSA = /(?:^|\s)(--pre(?:-glob)?|--no-index|--open-files-in-pager|--ext-diff|--output|-Force)(?:=|\s|$)/i;
+const BUSCA_PERIGOSA = /(?:^|\s)(--pre(?:-glob)?|--hostname-bin|--no-index|--open-files-in-pager|--ext-diff|--output|-Force)(?:=|\s|$)/i;
 // Maiúscula importa: -O abre programa ou lê arquivo de ordem; -o só mostra o trecho achado.
 const FLAG_O = /(?:^|\s)-O(?:=|\s|$)/;
 const GIT_CONFIG_FLAG = /(?:^|\s)-c(?:=|\s|$)/;
@@ -364,12 +364,28 @@ function aspaEscapadaEscondePipe(bruto) {
   return /[|;&<>`]|\$\(/.test(fora);
 }
 
+// Aspa escapada ou curva abre e fecha texto em outro lugar: a divisão em palavras não é confiável.
+const ASPA_ENGANOSA = /[\\/]["']|[‘’‚‛“”„]/;
+const semAspaNemBarra = (s) => s.replace(/["'‘’‚‛“”„\\/]/g, '');
+const palavrasLimpas = (cmd) => (cmd.match(/(?:"[^"]*"|'[^']*'|[^\s"'])+/g) || []).map(semAspaNemBarra);
+
 // "git grep -O<programa>" executa o programa. Vale colado (-Onode), agrupado (-nOnode), abreviado (--op=node) e com aspas ou barra no meio.
 // Depois de -e, -f, -A, -B, -C e -m, o resto da palavra é valor, não flag.
 function gitGrepAbrePrograma(cmd) {
-  return (cmd.match(/(?:"[^"]*"|'[^']*'|[^\s"'])+/g) || [])
-    .map((p) => p.replace(/["'\\/]/g, ''))
-    .some((p) => /^--op/.test(p) || /^-[^-efABCm]*O/.test(p));
+  const abre = (p) => /^--op/.test(p) || /^-[^-efABCm]*O/.test(p);
+  if (palavrasLimpas(cmd).some(abre)) return true;
+  return ASPA_ENGANOSA.test(cmd) && semAspaNemBarra(cmd).split(/\s+/).some(abre);
+}
+
+// Opção que executa programa ou grava arquivo, mesmo com aspas ou barra no meio ("--pre=x", --pr"e"=x, --pr\e=x).
+// Por palavra, só vale no começo dela: "foo --output bar" é texto.
+function temOpcaoPerigosa(cmd) {
+  if (BUSCA_PERIGOSA.test(cmd) || FLAG_O.test(cmd)) return true;
+  if (palavrasLimpas(cmd)
+    .some((p) => p.startsWith('-') && (p.startsWith('-O') || BUSCA_PERIGOSA.test(p.split(/\s/)[0])))) return true;
+  if (!ASPA_ENGANOSA.test(cmd)) return false;
+  const inteiro = semAspaNemBarra(cmd);
+  return BUSCA_PERIGOSA.test(inteiro) || /(?:^|\s)-O/.test(inteiro);
 }
 
 // Perfis de código (qualquer um fora de docs-only) podem rodar consulta/busca/git somente-leitura no projeto/worktree.
@@ -389,7 +405,7 @@ function ehBuscaLivreSegura(ctx, perfil, cmd) {
     if (semFiltro !== baseCmd) { baseCmd = semFiltro; continue; }
     break;
   }
-  if (!BUSCA_SHELL.test(baseCmd) || BUSCA_PERIGOSA.test(baseCmd) || FLAG_O.test(baseCmd) || GIT_CONFIG_FLAG.test(baseCmd)) return false;
+  if (!BUSCA_SHELL.test(baseCmd) || temOpcaoPerigosa(baseCmd) || GIT_CONFIG_FLAG.test(baseCmd)) return false;
   if (META.test(semSeguroBusca(baseCmd))) return false;
   const raiz = path.resolve(ctx.worktree || ctx.cfg.raiz);
   const gitC = baseCmd.match(/^git\s+-C\s+("[^"$`\r\n]+"|'[^'\r\n]+'|[^\s"'`$;|&<>]+)\s+(grep|ls-files|diff|show|status|log)(?:\s+|$)/i);
@@ -429,7 +445,7 @@ const desaspar = (t) => (/^(['"])[\s\S]*\1$/.test(t) ? t.slice(1, -1) : t);
 // Perfis de escopo fechado (testador, programador, verificador, planejador) podem buscar por shell APENAS em arquivos
 // explícitos já permitidos na leitura da task (equivalente à ferramenta Grep quando a IA não a expõe, como no Antigravity CLI).
 function ehBuscaEscopadaSegura(ctx, perfil, cmd) {
-  if (BUSCA_PERIGOSA.test(cmd) || META.test(semSeguroBusca(cmd)) || comandoTocaSegredo(cmd)) return false;
+  if (temOpcaoPerigosa(cmd) || META.test(semSeguroBusca(cmd)) || comandoTocaSegredo(cmd)) return false;
   // Aspas desbalanceadas (ou $ / ` dentro de aspas duplas) são recusadas.
   if (/["']/.test(cmd.replace(/'[^'\r\n]*'|"[^"$`\r\n]*"/g, ''))) return false;
   const tokens = cmd.match(/"[^"]*"|'[^']*'|\S+/g) || [];
@@ -579,6 +595,8 @@ function rodar(ctx, perfil) {
     if (cmd === c) return true;
     if (!cmd.startsWith(`${c} `)) return false;
     const resto = cmd.slice(c.length);
+    if (aspaEscapadaEscondePipe(bruto) || temOpcaoPerigosa(resto)) return false;
+    if (/^git\s(?:.*[\s"'])?grep[\s"']/i.test(cmd) && gitGrepAbrePrograma(cmd)) return false;
     return !META.test(EH_BUSCA.test(c) ? semLiteralBusca(resto) : resto);
   }) || ehParteDoFormato(cmd, lista.map(normal))) return null;
   if (COPIA.test(cmd)) return `${perfil.base}: ${SEM_COPIA}`;
