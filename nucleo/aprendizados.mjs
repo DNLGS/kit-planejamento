@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { conferirAlcance } from './alcance.mjs';
 import { barras } from './caminhos.mjs';
+import { quemAtende } from './config.mjs';
 import { atualizar, garantirPasta } from './estado.mjs';
 import { gravarNota, listarNotas, nomeProjeto, nomeSeguro, pastas, semFrente, vault } from './obsidian.mjs';
 import { mascarar } from './seguranca.mjs';
@@ -363,7 +364,7 @@ export function processarFila(cfg) {
     ...detalhes.slice(0, 12).map((d) => `- ${d}`),
     ...(detalhes.length > 12 ? [`- … +${detalhes.length - 12} itens`] : []),
     precisaLlm
-      ? `MODO: ESCALAR PARA ESCRIBA LLM (${restantes.length} item(ns) livre(s)/ambíguo(s) precisam de síntese semântica — agente escriba liberado)`
+      ? `MODO: ESCALAR PARA ESCRIBA LLM (${restantes.length} item(ns) livre(s)/ambíguo(s) precisam de síntese semântica — use ${quemAtende(cfg, 'escriba')})`
       : 'MODO: RESOLVIDO SEM LLM (fila zerada; não precisa chamar o agente escriba. Confira com kit aprendizados)',
   ];
   return { total: itens.length, pendentes, descartados, restantes: restantes.length, precisaLlm, detalhes, texto: linhas.join('\n') };

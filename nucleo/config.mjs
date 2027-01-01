@@ -186,6 +186,13 @@ export function gravarConfig(raiz, valor) {
   fs.writeFileSync(novo(raiz), `${JSON.stringify(valor, null, 2)}\n`);
 }
 
+// Quem atende o papel: o agente local quando o kit e o papel estão ligados; senão, o agente da nuvem.
+export function quemAtende(cfg, agente) {
+  const papel = { leitor: 'ler', escriba: 'anotar' }[agente];
+  const local = cfg?.ativo && cfg.local?.ativo && cfg.local.papeis?.includes(papel);
+  return local ? `kit local ${agente}` : `agente ${agente}`;
+}
+
 // "modelo#esforço" → { modelo, esforco }
 export function lerModelo(texto) {
   if (!texto || typeof texto !== 'string') return null;

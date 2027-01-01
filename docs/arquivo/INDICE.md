@@ -13,3 +13,4 @@
 | 2027-01 | [grafo-de-uso](2027-01-grafo-de-uso.md) | T-024, T-025, T-026 |
 | 2027-01 | [testes-diretos-no-usos](2027-01-testes-diretos-no-usos.md) | T-027 |
 | 2027-01 | [revisor-retomado](2027-01-revisor-retomado.md) | T-028 |
+| 2027-01 | [papel-local-sem-vazar](2027-01-papel-local-sem-vazar.md) | T-029, T-030 |

@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { barras, ehDependencia, ehTeste, lerLista, lerTexto, relativo } from './caminhos.mjs';
 import { acharTs } from './checar.mjs';
+import { quemAtende } from './config.mjs';
 import { atualizar } from './estado.mjs';
 import { abrirIndice, semAcento } from './indice.mjs';
 import { dependentes, montarLigacoes, temLigacoes } from './ligacoes.mjs';
@@ -526,7 +527,7 @@ export function procurarDireto(cfg, { consulta, dir = '', liberados = [], max = 
   }
 
   const modoLinha = precisaLlm
-    ? `MODO: ESCALAR PARA LEITOR LLM (${motivoLlm}) — se os trechos acima não bastarem, delegue ao agente leitor (já liberado pelo kit)`
+    ? `MODO: ESCALAR PARA LEITOR LLM (${motivoLlm}) — se os trechos acima não bastarem, use ${quemAtende(cfg, 'leitor')}`
     : 'MODO: RESOLVIDO SEM LLM (busca estrutural/exata suficiente; não precisa chamar o agente leitor)';
   const corpo = blocos.join('\n\n');
   const texto = `${corpo}\n\n${modoLinha}`;
@@ -586,6 +587,6 @@ export function decidirGateLeitor({ cfg, prompt, liberados = [], worktree = null
   const curta = consulta.replace(/\s+/g, ' ').replace(/"/g, "'").slice(0, 120) || 'termo';
   return {
     permitir: false,
-    motivo: `leitor LLM bloqueado para busca objetiva: rode primeiro \`${cli} procurar "${curta}"\` (determinístico, sem LLM). Se não bastar ou exigir análise semântica, o kit libera o leitor LLM na chamada seguinte`,
+    motivo: `leitor LLM bloqueado para busca objetiva: rode primeiro \`${cli} procurar "${curta}"\` (determinístico, sem LLM). Se não bastar ou exigir análise semântica, depois use ${quemAtende(cfg, 'leitor')}`,
   };
 }
