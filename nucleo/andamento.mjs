@@ -6,7 +6,7 @@ import { lerFila, lerPendentes, porMigrar } from './aprendizados.mjs';
 import { candidatos } from './arquivo.mjs';
 import { faltaBuild } from './build.mjs';
 import { barras, ehDocumento, mesmo, noCheckout } from './caminhos.mjs';
-import { registrarEdicao } from './despacho.mjs';
+import { editadaDesde, registrarEdicao, revisorAprovou, textoVencida } from './despacho.mjs';
 import { atualizar, emAndamento, lerEstado, lerPendencias } from './estado.mjs';
 import { disjuntor, listarMelhorias } from './melhorias.mjs';
 import { vault } from './obsidian.mjs';
@@ -78,7 +78,7 @@ export function revisaoRapidaValida(cfg, e, t) {
   const r = e.revisoesRapidas?.[t.id];
   if (!r?.ok || r.precisaRevisorLlm) return false;
   const mudouDepois = Object.entries(e.sujo || {}).some(([f, q]) => q > r.quando && noCheckout(cfg.raiz, f));
-  return !mudouDepois;
+  return !mudouDepois && !editadaDesde(e, t, cfg.raiz, r.quando);
 }
 
 // O que impede concluir a task agora. Vazio = nada.
@@ -94,7 +94,11 @@ export function faltasDe(cfg, t) {
         : `delegue a ele de novo com "TASK: ${t.id}"`;
     faltas.push(`${ruim[0]} reprovou (resolva e ${como})`);
   }
-  if (!e.vereditos[t.id]?.revisor && !direta(t) && !revisaoRapidaValida(cfg, e, t)) faltas.push('sem revisão');
+  const revisor = e.vereditos[t.id]?.revisor;
+  // REPROVADO já foi acusado acima.
+  if (revisor?.veredito !== 'REPROVADO' && !direta(t) && !revisorAprovou(e, t, cfg.raiz) && !revisaoRapidaValida(cfg, e, t)) {
+    faltas.push(revisor ? textoVencida(t.id) : 'sem revisão');
+  }
   return faltas;
 }
 

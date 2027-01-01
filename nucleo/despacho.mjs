@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { anotarPendentes, colher, concluirFila, enfileirar, filaEmUso, hashFila, lerDoEscriba, lerFila, processarFila } from './aprendizados.mjs';
 import { registrarAtividade } from './atividade.mjs';
-import { barras, lerLista, mesmo } from './caminhos.mjs';
+import { barras, casa, lerLista, mesmo, noCheckout, relativo } from './caminhos.mjs';
 import { raizPrincipal } from './config.mjs';
 import { registrarExecucao } from './custo.mjs';
 import { decidir, PERFIS, perfilDe } from './escopo.mjs';
@@ -184,9 +184,8 @@ function prepararPedido({ cfg, agente, prompt, ia, cli, sessao }) {
       return rel && !rel.startsWith('..') && !path.isAbsolute(rel);
     });
     const todasAprovadas = tasksLote.every((t) => {
-      const v = estado.vereditos?.[t.id]?.revisor;
-      if (v?.veredito !== 'APROVADO') return false;
-      const quando = v.quando || 0;
+      if (!revisorAprovou(estado, t, alvo)) return false;
+      const quando = horaDaRevisao(estado.vereditos[t.id].revisor);
       return !sujoAlvo.some(([, ts]) => (ts || 0) > quando);
     });
     if (todasAprovadas) {
@@ -399,7 +398,7 @@ export function encerrar(cfg, agenteId, resposta, extra = {}) {
       : null;
     for (const tid of idsAlvo) {
       const verTask = reprovadasEspecificas?.size ? (reprovadasEspecificas.has(tid) ? 'REPROVADO' : 'APROVADO') : veredito;
-      (e.vereditos[tid] ||= {})[base] = { veredito: verTask, quando: Date.now() };
+      (e.vereditos[tid] ||= {})[base] = { veredito: verTask, quando: Date.now(), ...(base === 'revisor' && a.inicio && { desde: a.inicio }) };
       if (verTask === 'REPROVADO' && !achado[2] && !a.contado) {
         e.rodadas[tid] = (e.rodadas[tid] || 0) + 1;
       }
@@ -437,8 +436,20 @@ export function encerrar(cfg, agenteId, resposta, extra = {}) {
 }
 
 // "sujo" vale para todas as sessões (concluir); "editou" diz de quem é a edição, para a suíte só segurar quem mexeu.
-export const registrarEdicao = (cfg, caminho, sessao) => atualizar(cfg.principal, (e) => {
+// "editadoEm" não é limpo pela suíte: é o que vence a aprovação. "revisadaEm" = ID da task cuja revisão já viu esta versão
+// (integração da worktree): não vence a dela, só a das outras. "antes" = última edição que não veio dessa task.
+export const registrarEdicao = (cfg, caminho, sessao, { revisadaEm = '' } = {}) => atualizar(cfg.principal, (e) => {
   const agora = Date.now();
+  // Mais velha que toda aprovação guardada e que toda revisão em andamento não vence nenhuma.
+  const revisoes = [
+    ...[...Object.values(e.vereditos).map((v) => v.revisor), ...Object.values(e.revisoesRapidas)].filter(Boolean).map(horaDaRevisao),
+    ...Object.values(e.agentes).filter((a) => emAndamento(a) && perfilDe(a.agente).base === 'revisor').map((a) => a.inicio),
+  ];
+  const corte = revisoes.length ? Math.min(...revisoes) : agora;
+  for (const [f, q] of Object.entries(e.editadoEm)) if (q.quando <= corte) delete e.editadoEm[f];
+  const anterior = e.editadoEm[barras(caminho)];
+  const antes = !anterior ? 0 : revisadaEm && anterior.de === revisadaEm ? anterior.antes : anterior.quando;
+  e.editadoEm[barras(caminho)] = { quando: agora, de: revisadaEm, antes };
   // Subagente com sessão própria (OpenCode, Antigravity): a edição é de quem o chamou.
   const dona = e.agentes[sessao]?.sessao || sessao || SEM_DONO;
   e.sujo[barras(caminho)] = agora;
@@ -448,6 +459,26 @@ export const registrarEdicao = (cfg, caminho, sessao) => atualizar(cfg.principal
     for (const [s, arquivos] of Object.entries(mapa)) if (Object.values(arquivos).every((q) => agora - q > DIA)) delete mapa[s];
   }
 });
+
+// A revisão vale para o código do início dela: edição enquanto o revisor lia também a vence.
+const horaDaRevisao = (v) => v.desde ?? v.quando ?? 0;
+
+// Algum arquivo de ARQ, neste checkout, mudou depois de "quando"? A integração da própria task não conta.
+export function editadaDesde(e, t, raiz, quando) {
+  return Object.entries(e.editadoEm || {}).some(([f, q]) => {
+    const hora = q.de && q.de === t.id ? q.antes : q.quando;
+    if (hora <= (quando || 0) || !noCheckout(raiz, f)) return false;
+    const rel = relativo(raiz, f);
+    return t.escrita.some((a) => casa(a.caminho, rel));
+  });
+}
+
+export function revisorAprovou(e, t, raiz) {
+  const v = e.vereditos?.[t.id]?.revisor;
+  return v?.veredito === 'APROVADO' && !editadaDesde(e, t, raiz, horaDaRevisao(v));
+}
+
+export const textoVencida = (id) => `houve edição depois da revisão (delegue ao revisor de novo com "TASK: ${id}")`;
 
 // Edições que a sessão responde: as dela e as sem dono conhecido.
 export const edicoesDe = (e, sessao, mapa = e.editou) => [...new Set([SEM_DONO, sessao || SEM_DONO])].map((s) => mapa[s] || {});

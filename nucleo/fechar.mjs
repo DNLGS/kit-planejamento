@@ -7,6 +7,7 @@ import { lerFila, processarFila } from './aprendizados.mjs';
 import { arquivar, candidatos } from './arquivo.mjs';
 import { comandoBuild } from './build.mjs';
 import { barras, casa, temGit } from './caminhos.mjs';
+import { revisorAprovou } from './despacho.mjs';
 import { lerEstado } from './estado.mjs';
 import { integrar, pastaDe } from './paralelo.mjs';
 import { publicar } from './publicar.mjs';
@@ -72,7 +73,7 @@ export function fecharLote(cfg, {
   for (const t of tasks) {
     const wt = pastaDe(cfg, t.id);
     const temWt = fs.existsSync(wt);
-    const jaRevisada = estadoInicial.vereditos?.[t.id]?.revisor?.veredito === 'APROVADO';
+    const jaRevisada = revisorAprovou(estadoInicial, t, temWt ? wt : cfg.raiz);
     if (!jaRevisada && !direta(t)) {
       const outrasLote = !temWt && tasks.length > 1 ? tasks.filter((x) => x.id !== t.id).flatMap((x) => x.escrita || []) : [];
       const diff = checarDiff(cfg, { task: t, outrasPermitidas: outrasLote, pasta: temWt ? wt : '' });
