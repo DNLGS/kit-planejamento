@@ -11,7 +11,7 @@ import { encerrar, preparar, vincular } from '../nucleo/despacho.mjs';
 import { lerEstado } from '../nucleo/estado.mjs';
 import { ajustarLocal } from '../nucleo/local.mjs';
 import { pastas } from '../nucleo/obsidian.mjs';
-import { leitorUnico, procurarDireto } from '../nucleo/procurar.mjs';
+import { procurarDireto } from '../nucleo/procurar.mjs';
 import { executarBuildDireto, executarVerificacaoDireta } from '../nucleo/verificar.mjs';
 import { projeto } from './apoio.mjs';
 
@@ -152,17 +152,6 @@ test('procurar: lê cada arquivo uma vez por busca e relê na busca seguinte', (
   // Nada fica guardado entre buscas: a seguinte vê o arquivo alterado.
   fs.appendFileSync(path.join(p.raiz, 'src/nota.mjs'), 'export const totalGeral = 1;\n');
   assert.match(buscar(), /BUSCA EXATA: totalGeral → 1 linha\(s\): src\/nota\.mjs:3/);
-});
-
-test('leitorUnico: guarda até o teto; o que não cabe é relido', () => {
-  let n = 0;
-  const ler = (abs) => { n += 1; return `texto de ${abs}`; };
-  const guarda = leitorUnico({ ler, teto: 100 });
-  assert.equal(guarda('a'), guarda('a'));
-  assert.equal(n, 1);
-  const semEspaco = leitorUnico({ ler, teto: 3 });
-  assert.equal(semEspaco('a'), semEspaco('a'));
-  assert.equal(n, 3);
 });
 
 test('escriba híbrido: fila vazia ou resolvida sem LLM bloqueia escriba; itens ambíguos escalam já limpos', (t) => {

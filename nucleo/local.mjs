@@ -1450,6 +1450,7 @@ async function testesPorPartes(ex) {
 // Leitor: o kit procura e confere; o modelo só escolhe e responde, em JSON com lista fechada.
 const peloMapa = (ex) => procurar({
   dir: ex.dirTrabalho,
+  principal: ex.cfg.ativo ? ex.cfg.principal : '',
   pedido: ex.pedidoLivre,
   contexto: ex.contexto,
   log: ex.log,
