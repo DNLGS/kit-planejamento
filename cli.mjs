@@ -31,7 +31,7 @@ import { cheia, listarMelhorias, registrar, resolverMelhorias } from './nucleo/m
 import { ativarConhecimentoLocal, definirVault, gravarNota, listarNotas, pastas, semFrente, vault } from './nucleo/obsidian.mjs';
 import { iniciarServidorPainel } from './nucleo/painel.mjs';
 import { avisoRunner, criar, descartar, integrar, ver } from './nucleo/paralelo.mjs';
-import { procurarDireto } from './nucleo/procurar.mjs';
+import { procurarDireto, usosDe } from './nucleo/procurar.mjs';
 import { publicar } from './nucleo/publicar.mjs';
 import { checarDiff } from './nucleo/revisao-rapida.mjs';
 import { fecharLote } from './nucleo/fechar.mjs';
@@ -51,6 +51,7 @@ const OPCOES = {
   'checar-diff': ['--pasta', '--ignorar'],
   fechar: ['--commit', '--publicar', '--cobertura', '--sem-commits', '--sem-cache'],
   procurar: ['--pasta', '--ler', '--max'],
+  usos: ['--pasta'],
   formato: ['--corrigir'],
   preparar: [],
   'git-local': ['--simular'],
@@ -310,6 +311,11 @@ const COMANDOS = {
       max,
     });
     dizer(r.texto);
+  },
+
+  usos() {
+    if (args.length !== 1) throw new Error('uso: usos <arquivo> [--pasta <dir>]');
+    dizer(usosDe(lerConfig(process.cwd()), { arquivo: args[0], dir: valorDe('pasta') }).texto);
   },
 
   concluir: () => dizer(concluir(projeto(), id(args[0]), { forcar: valorDe('forcar') })),
@@ -1065,6 +1071,7 @@ const AJUDA_CMD = {
   'checar-diff': 'uso: checar-diff [T-012] [--pasta <dir>]',
   fechar: 'uso: fechar [T-012 ...] [--commit "<msg>"] [--publicar "<título>"] [--cobertura] [--sem-commits] [--sem-cache]',
   procurar: 'uso: procurar "<o que localizar>" [--pasta <dir>] [--ler "<caminhos>"] [--max N]',
+  usos: 'uso: usos <arquivo> [--pasta <dir>]',
   concluir: 'uso: concluir T-012 [--forcar "<motivo>"]',
   desfazer: 'uso: desfazer T-012 [--sem-git] [--simular]',
   limpar: 'uso: limpar [--simular] [--worktrees] [--temp] [--logs] [--tudo]',

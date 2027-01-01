@@ -10,3 +10,4 @@
 | 2027-01 | [procurar-rapido](2027-01-procurar-rapido.md) | T-021 |
 | 2027-01 | [indice-procurar](2027-01-indice-procurar.md) | T-022 |
 | 2027-01 | [revisao-vencida](2027-01-revisao-vencida.md) | T-023 |
+| 2027-01 | [grafo-de-uso](2027-01-grafo-de-uso.md) | T-024, T-025, T-026 |

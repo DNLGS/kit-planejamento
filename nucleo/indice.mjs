@@ -7,6 +7,7 @@ import v8 from 'node:v8';
 import { lerTexto } from './caminhos.mjs';
 import { marcaTs } from './checar.mjs';
 import { dormir } from './estado.mjs';
+import { importsDe } from './ligacoes.mjs';
 
 const TETO = 50e6; // letras guardadas; o que passa disso é lido na hora
 const MARGEM_MS = 2000; // escrito há menos que isto: a data pode não distinguir a próxima escrita
@@ -20,7 +21,7 @@ const marca = (f) => { const s = fs.statSync(f); return `${s.size}:${s.mtimeMs}`
 
 // Mudou o código que extrai as declarações: o índice antigo não vale.
 // Lida na carga do módulo: kit reinstalado com o processo aberto não marca como novo o que o código antigo extraiu.
-const VERSAO = ['indice.mjs', 'procurar.mjs', 'mapa.mjs', 'checar.mjs', 'caminhos.mjs'].map((f) => marca(path.join(import.meta.dirname, f))).join('|');
+const VERSAO = ['indice.mjs', 'ligacoes.mjs', 'procurar.mjs', 'mapa.mjs', 'checar.mjs', 'caminhos.mjs'].map((f) => marca(path.join(import.meta.dirname, f))).join('|');
 
 // As declarações dependem do TypeScript do projeto: instalado ou trocado depois, o arquivo é relido.
 function tsPorPasta(raiz) {
@@ -88,6 +89,7 @@ export function abrirIndice({ raiz, principal = '', lista, declaracoes, teto = T
         quando,
         recente: texto === null || agora - Math.max(st.mtimeMs, st.ctimeMs) < MARGEM_MS,
         itens,
+        importa: importsDe(rel, texto || ''),
         texto: texto || '',
         // Tudo que pode pontuar na busca, sem acento e em minúsculas: diz quais arquivos nem precisam ser olhados.
         busca: semAcento(`${rel}\n${itens.map((i) => `${i.nome}\n${i.nota}\n${i.comentario}`).join('\n')}\n${texto || ''}`).toLowerCase(),
@@ -104,6 +106,7 @@ export function abrirIndice({ raiz, principal = '', lista, declaracoes, teto = T
     arquivos: [...dados.keys()],
     texto,
     declarados: (rel) => dados.get(rel).itens,
+    importa: (rel) => dados.get(rel).importa,
     podeTer: (rel, partes) => { const { busca } = dados.get(rel); return busca === null || partes.some((p) => busca.includes(p)); },
     itens(rel) {
       const { itens } = dados.get(rel);

@@ -10,6 +10,7 @@ PEDIDO: $ARGUMENTS
 ## 1. ENTENDER
 - Obsidian primeiro: `{{KIT}} conhecimento buscar "<termos do pedido>" --todos`. Já foi tratado? O que achar vai para o DOSSIE, com o nome da nota.
 - Localização: rode `{{KIT}} procurar "<termos/símbolo>"` (sem LLM) para achar onde vive, quem usa e teste existente; acione o agente `leitor` só quando precisar de resumo/explicação de fluxo ou se `procurar` escalar. 1 pedido por área.
+- Arquivo que já existe e vai para ARQ → rode `{{KIT}} usos <arquivo>` (JS, TS e Delphi; sem LLM): quem quebra com a mudança vai para ARQ ou LER, e teste ligado vai para LER.
 - Bug: ache a causa antes de planejar. Sem causa → a 1ª task é reproduzir.
 
 ## 2. TRIAGEM (sugira, com motivo)

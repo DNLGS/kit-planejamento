@@ -6,8 +6,9 @@ import path from 'node:path';
 import { registrarAtividade } from './atividade.mjs';
 import { barras, casa, ehConfigDeLint, ehDocumento, ehTeste, lerTexto, mesmo, relativo, temGit, temSvn } from './caminhos.mjs';
 import { atualizar, lerEstado } from './estado.mjs';
+import { dependentes, montarLigacoes, temLigacoes } from './ligacoes.mjs';
 import { diffLinhas } from './pacote.mjs';
-import { listarArquivos } from './procurar.mjs';
+import { indiceDe, listarArquivos } from './procurar.mjs';
 import { ehSegredo } from './seguranca.mjs';
 import { acharTask, direta, ehRiscoAlto, listarTasks } from './tarefas.mjs';
 
@@ -185,30 +186,48 @@ function coletarDiffSemGit(cfg, raiz, listaTasks) {
   return { arquivos, novos, diffTexto: blocos.join('\n') };
 }
 
-function buscarChamadores(raiz, simbolos, ignorarArquivos) {
+// origens: Map<símbolo, Set<arquivo onde a assinatura mudou>>. Quem depende desse arquivo por import vai em locais; quem só cita o nome, em citam.
+function buscarChamadores(cfg, raiz, simbolos, origens, ignorarArquivos) {
   if (!simbolos.length) return [];
   const ignorar = new Set(ignorarArquivos.map((f) => barras(f).toLowerCase()));
-  const todos = listarArquivos(raiz).filter((f) => !ignorar.has(barras(f).toLowerCase()));
-  const res = [];
-  for (const simbolo of simbolos.slice(0, 6)) {
+  const alvos = (lista) => lista.filter((f) => !ignorar.has(barras(f).toLowerCase()));
+  let indice = null;
+  let ligacoes = null;
+  try {
+    indice = indiceDe(raiz, cfg?.ativo ? cfg.principal : '');
+    ligacoes = montarLigacoes(indice);
+  } catch { indice = null; /* sem índice: tudo em locais */ }
+  const todos = alvos(indice ? indice.arquivos : listarArquivos(raiz));
+  const ler = (rel) => (indice ? indice.texto(rel) : lerTexto(path.join(raiz, rel)));
+  const ocorrencias = (arquivos, simbolo) => {
     const re = new RegExp(`(?<![\\w$])${simbolo.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\w$])`);
-    const locais = [];
-    for (const rel of todos) {
+    const achados = [];
+    for (const rel of arquivos) {
       let texto;
-      try { texto = lerTexto(path.join(raiz, rel)); } catch { continue; }
+      try { texto = ler(rel); } catch { continue; }
       if (!texto.includes(simbolo)) continue;
       const linhas = texto.split(/\r?\n/);
       for (let i = 0; i < linhas.length; i++) {
-        if (re.test(linhas[i])) {
-          locais.push(`${rel}:${i + 1}`);
-          if (locais.length >= 10) break;
-        }
+        if (!re.test(linhas[i])) continue;
+        achados.push(`${rel}:${i + 1}`);
+        if (achados.length >= 10) return achados;
       }
-      if (locais.length >= 10) break;
     }
-    res.push({ simbolo, locais });
-  }
-  return res;
+    return achados;
+  };
+  return simbolos.slice(0, 6).map((simbolo) => {
+    const de = [...(origens.get(simbolo) || [])];
+    // Linguagem sem ligações, ou arquivo apagado (o import dele não tem mais destino): não dá para separar.
+    const separa = indice && de.length && de.every((f) => temLigacoes(f) && indice.arquivos.includes(f));
+    if (!separa) return { simbolo, locais: ocorrencias(todos, simbolo), citam: [] };
+    const ligados = de.map((f) => dependentes(ligacoes, f));
+    const dependem = new Set([...ligados.flatMap((d) => d.diretos), ...ligados.flatMap((d) => d.indiretos)]);
+    return {
+      simbolo,
+      locais: ocorrencias(alvos([...dependem]), simbolo),
+      citam: ocorrencias(todos.filter((f) => !dependem.has(f) && !ehDocumento(f, cfg.docsDir)), simbolo),
+    };
+  });
 }
 
 // Inspeciona o diff de uma task (ou lote de tasks / checkout) sem LLM. Grava resultado em estado.revisoesRapidas quando há task.
@@ -360,6 +379,7 @@ export function checarDiff(cfg, { taskId = '', task: taskPassada = null, tasks: 
   }
 
   const assinaturasAlteradas = [];
+  const origens = new Map();
   const cacheAntes = new Map();
   for (const [arq, removidas] of removidasPorArq) {
     const adds = adicionadasPorArq.get(arq) || new Set();
@@ -373,6 +393,8 @@ export function checarDiff(cfg, { taskId = '', task: taskPassada = null, tasks: 
         if (!ehAssinaturaPublicaDelphi(cacheAntes.get(arq), item.linha, item.texto)) continue;
       }
       if (!assinaturasAlteradas.includes(simbolo)) assinaturasAlteradas.push(simbolo);
+      if (!origens.has(simbolo)) origens.set(simbolo, new Set());
+      origens.get(simbolo).add(arq);
     }
   }
 
@@ -384,7 +406,7 @@ export function checarDiff(cfg, { taskId = '', task: taskPassada = null, tasks: 
     bloqueantes.push(`nenhuma alteração encontrada para ${rotuloTask}`);
   }
 
-  const chamadores = buscarChamadores(raiz, assinaturasAlteradas, arquivosCodigo);
+  const chamadores = buscarChamadores(cfg, raiz, assinaturasAlteradas, origens, arquivosCodigo);
   const totalLinhas = linhasAdicionadas + linhasRemovidas;
   const maxLinhas = Number(cfg.execucao?.maxLinhasSemRevisao ?? 120);
   const ok = bloqueantes.length === 0;
@@ -418,7 +440,7 @@ export function checarDiff(cfg, { taskId = '', task: taskPassada = null, tasks: 
   if (assinaturasAlteradas.length) {
     linhasOut.push(`ASSINATURAS ALTERADAS: ${assinaturasAlteradas.join(', ')}`);
     for (const c of chamadores) {
-      linhasOut.push(`  chamadores de ${c.simbolo}: ${c.locais.length ? c.locais.join(', ') : 'nenhum externo encontrado'}`);
+      linhasOut.push(`  chamadores de ${c.simbolo}: ${c.locais.length ? c.locais.join(', ') : 'nenhum externo encontrado'}${c.citam.length ? ` · só citam o nome: ${c.citam.join(', ')}` : ''}`);
     }
   }
   if (bloqueantes.length) {
