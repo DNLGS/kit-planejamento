@@ -63,20 +63,32 @@ function pastaWorktree(cfg, id) {
   return [legado, padrao].find((p) => fs.existsSync(path.join(p, '.git')) && mesmo(raizPrincipal(p), cfg.principal)) || null;
 }
 
-// Risco baixo com o papel ligado em local.papeis: a nuvem só entra depois que o agente local falhou ou a task foi reprovada.
+// Papel ligado em local.papeis: a nuvem só entra depois que o agente local falhou (no código, só em risco baixo, ou após reprovação).
 // Só o texto do prompt não segurava: as sessões abriam o subagente da própria IA.
-const PAPEL_LOCAL = { testador: 'testar', programador: 'programar' };
-function barrarNuvem({ cfg, agente, base, ia, task, estado, cli, pasta }) {
+const PAPEL_LOCAL = { testador: 'testar', programador: 'programar', leitor: 'ler', escriba: 'anotar' };
+// Leitor e escriba não dependem de task: a falha do local libera a nuvem só por este tempo.
+const LIBERACAO_LOCAL_MS = 15 * 60e3;
+const SEM_TASK_LOCAL = new Set(['leitor', 'escriba']);
+function barrarNuvem({ cfg, agente, base, ia, task, estado, cli, pasta, ler, id }) {
   const papel = PAPEL_LOCAL[base];
   const local = cfg.local || {};
-  if (ia === 'ollama' || !papel || !doKit(agente) || !local.ativo || !local.papeis?.includes(papel) || ehRiscoAlto(task)) return '';
+  if (ia === 'ollama' || !papel || !doKit(agente) || !local.ativo || !local.papeis?.includes(papel)) return '';
+  const nome = agente === `${base}-forte` ? base : agente;
+  const modelo = local.modelosPorPapel?.[papel] || local.modelosPorPapel?.[nome] || local.modelo;
+  const cmd = cli || 'kit';
+  if (SEM_TASK_LOCAL.has(base)) {
+    if (Date.now() - (estado.falhouLocal?.[papel] || 0) < LIBERACAO_LOCAL_MS) return '';
+    const lerSemAspas = ler?.replace(/["`]/g, '');
+    const opcoes = `${lerSemAspas ? `--ler "${lerSemAspas}" ` : ''}${pasta ? `--pasta "${pasta}" ` : ''}${id ? `--task ${id} ` : ''}`;
+    const semLocal = base === 'leitor' ? `use ${cmd} procurar e leitura por faixa` : 'a fila fica guardada: siga e avise o usuário no fim';
+    return `"${papel}" é do agente local (${modelo}). Rode: ${cmd} local ${nome} ${opcoes}"${base === 'leitor' ? '<pergunta>' : 'organize a fila'}". `
+      + `Se ele falhar 1 vez, a nuvem é liberada. Provedor fora do ar → ${cmd} local ligar; não ligou → ${semLocal}`;
+  }
+  if (ehRiscoAlto(task)) return '';
   if (estado.rodadas[task.id] || estado.falhouLocal?.[task.id]) return '';
   // Teste ruim não reprova na conferência do kit: no testador, valem as vezes em que o modelo respondeu.
   const limite = cfg.limites?.maxTestadorPorTask ?? 2;
   if (base === 'testador' && limite > 0 && (estado.testadorLocal?.[task.id] || 0) >= limite) return '';
-  const nome = agente === `${base}-forte` ? base : agente;
-  const modelo = local.modelosPorPapel?.[papel] || local.modelosPorPapel?.[nome] || local.modelo;
-  const cmd = cli || 'kit';
   return `${task.id} é RISCO: baixo e "${papel}" é do agente local (${modelo}). Rode: ${cmd} local ${nome} --task ${task.id} ${pasta ? `--pasta "${pasta}" ` : ''}"<instrução>". `
     + `Se ele falhar 1 vez, a nuvem é liberada nesta task. Provedor fora do ar → ${cmd} local ligar; não ligou → pare e avise o usuário`;
 }
@@ -131,6 +143,11 @@ function prepararPedido({ cfg, agente, prompt, ia, cli, sessao }) {
         return { negar: `fila de aprendizados resolvida sem LLM (${tri.pendentes} pendente(s), ${tri.descartados} descartado(s), 0 restante(s)): não é necessário chamar o agente escriba. Confira com \`${cli || 'kit'} aprendizados\`` };
       }
     }
+  }
+  const barrarSemTask = () => barrarNuvem({ cfg, agente, base: perfil.base, ia, estado, cli, pasta: pastaBruta, ler: campo(texto, 'LER'), id });
+  if (perfil.base === 'escriba') {
+    const nuvem = barrarSemTask();
+    if (nuvem) return { negar: nuvem };
   }
   if (task && ['teste', 'codigo'].includes(perfil.escreve)) {
     const p = impeditivos(validar(cfg, task));
@@ -202,6 +219,10 @@ function prepararPedido({ cfg, agente, prompt, ia, cli, sessao }) {
   if (ia !== 'ollama' && perfil.base === 'leitor') {
     gateLeitor = decidirGateLeitor({ cfg, prompt: texto, liberados, worktree, cli: cli || 'kit', estado });
     if (!gateLeitor.permitir) return { negar: gateLeitor.motivo };
+  }
+  if (perfil.base === 'leitor') {
+    const nuvem = barrarSemTask();
+    if (nuvem) return { negar: nuvem };
   }
   if (perfil.base === 'revisor' && !task && !liberados.length) liberados = alterados(worktree || cfg.raiz);
   const despacho = {
@@ -360,7 +381,12 @@ export function encerrar(cfg, agenteId, resposta, extra = {}) {
     if (!a) return;
     const vereditoAntes = a.veredito || null;
     if (extra.gravou !== undefined) a.gravou = extra.gravou ? 1 : 0;
-    if (extra.falhou && v.task) (e.falhouLocal ||= {})[v.task] = 1;
+    if (SEM_TASK_LOCAL.has(base)) {
+      // A nuvem que roda consome a liberação; a falha do local a abre.
+      // Falha posterior ao início deste agente ainda não foi consumida por ele.
+      if (v.ia !== 'ollama' && !(e.falhouLocal?.[PAPEL_LOCAL[base]] > v.inicio)) delete e.falhouLocal?.[PAPEL_LOCAL[base]];
+      if (extra.falhou) (e.falhouLocal ||= {})[PAPEL_LOCAL[base]] = Date.now();
+    } else if (extra.falhou && v.task) (e.falhouLocal ||= {})[v.task] = 1;
     if (extra.respondeu && v.task && base === 'testador') (e.testadorLocal ||= {})[v.task] = (e.testadorLocal[v.task] || 0) + 1;
     problema = conferirRelato(cfg, e, a, { texto, veredito: lido, semVeredito });
     if (problema?.tipo === 'prova') {
@@ -437,6 +463,10 @@ export function encerrar(cfg, agenteId, resposta, extra = {}) {
     } else if (temVereditoOk && /^\W*PENDENTES\W+0\b/im.test(texto)) {
       concluirFila(cfg.principal);
     }
+  }
+  // Escriba local que respondeu e não esvaziou a fila também falhou.
+  if (base === 'escriba' && v.ia === 'ollama' && extra.respondeu && filaEmUso(cfg.principal)) {
+    atualizar(cfg.principal, (e) => { (e.falhouLocal ||= {})[PAPEL_LOCAL[base]] = Date.now(); });
   }
   return { anotados: itens.length, veredito, semVeredito, cobrar: cobrar ? problema : null };
 }

@@ -1817,7 +1817,10 @@ export async function executarLocal({
   }
 
   // Edição pronta é do orquestrador, e ambiente quebrado não é culpa do modelo: nenhum dos dois libera a nuvem.
-  const falhou = Boolean(verificacao?.motivo) && ex.modo !== 'pronto' && !ex.provedorCaiu && !ehFalhaDeAmbiente(verificacao.teste?.saida || '') && !/a falha é do ambiente/i.test(respostaFinal);
+  // Leitor e escriba não têm verificação: falharam quando desistem com o provedor de pé.
+  const falhou = ['leitor', 'escriba'].includes(perfil.base)
+    ? DESISTIU.test(respostaFinal) && !ex.provedorCaiu
+    : Boolean(verificacao?.motivo) && ex.modo !== 'pronto' && !ex.provedorCaiu && !ehFalhaDeAmbiente(verificacao.teste?.saida || '') && !/a falha é do ambiente/i.test(respostaFinal);
   const respondeu = ex.respostas > 0 && !ex.provedorCaiu;
   const encerrado = cfg.ativo ? encerrar(cfg, agenteId, respostaFinal, { local: telemetria(ex), uso: usoRemoto(ex), falhou, respondeu, ...(verificacao && { gravou: alterados(ex.ctx).length > 0 }) }) : null;
   if (cfg.ativo) anotarExecucao(ex, respostaFinal);
