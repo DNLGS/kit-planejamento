@@ -334,6 +334,7 @@ Depois de instalar, o comando global `kit` fica disponível em `~/.local/bin` (o
 - `compilar [--task T-012] [--pasta <dir>]`: faz o build sem LLM, mostra só os erros e grava prova/veredito; funciona também em pasta sem kit
 - `verificar [T-012] [--pasta <dir>] [--cobertura]`: roda suíte, lint, cobertura, `PRONTO` e checagem de formato sem LLM e grava o veredito
 - `procurar "<consulta>" [--pasta <dir>] [--ler "<caminhos>"]`: busca determinística por índice AST/mapa + busca exata + BM25 (o índice fica em `.kit/indice/`, fora do git, e se atualiza sozinho: a cada busca só relê o arquivo que mudou); devolve `RESOLVIDO SEM LLM` ou libera o agente `leitor`
+- `usos <arquivo> [--pasta <dir>]`: quem importa o arquivo, quem depende dele por tabela e os testes ligados (JS, TS e Delphi; só orienta, import montado em tempo de execução não aparece)
 - `aprendizados processar`: triagem determinística da fila (descarta ruído/duplicatas/já no Obsidian e converte itens estruturados sem LLM), deixando só itens ambíguos para o `escriba`
 
 **Publicar e desfazer**

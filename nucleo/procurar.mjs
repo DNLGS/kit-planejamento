@@ -7,6 +7,7 @@ import { barras, ehDependencia, ehTeste, lerLista, lerTexto, relativo } from './
 import { acharTs } from './checar.mjs';
 import { atualizar } from './estado.mjs';
 import { abrirIndice, semAcento } from './indice.mjs';
+import { dependentes, montarLigacoes, temLigacoes } from './ligacoes.mjs';
 import { mapa } from './mapa.mjs';
 import { ehSegredo } from './seguranca.mjs';
 
@@ -26,6 +27,7 @@ const LETRAS_ITEM = 3000;
 const MAX_CANDIDATOS = 35;
 const MAX_PERGUNTAS = 6;
 const MAX_OCORRENCIAS = 12;
+const MAX_USOS = 30;
 
 const VAZIAS = new Set(('a o as os um uma uns umas de da do das dos em no na nos nas por pela pelo para com sem que e ou se ao aos e eh esta estao fica ficam foi ser sao tem ha como quando onde qual quais quem quanto '
   + 'arquivo arquivos funcao funcoes metodo linha linhas codigo projeto procure procurar localize localizar ache achar acontece usa usado usada feito feita existe diga mostre resuma resumo resumir liste listar todos todas trecho '
@@ -142,7 +144,24 @@ export function indexar(dir, arquivos, { ler = lerTexto } = {}) {
   return itens;
 }
 
-const indiceDe = (raiz, principal) => abrirIndice({ raiz, principal, lista: listarComStat(raiz), declaracoes: (rel, texto) => indexar(raiz, [rel], { ler: () => texto }) });
+export const indiceDe = (raiz, principal) => abrirIndice({ raiz, principal, lista: listarComStat(raiz), declaracoes: (rel, texto) => indexar(raiz, [rel], { ler: () => texto }) });
+
+// Quem importa o arquivo, quem depende dele por tabela e os testes ligados. Orienta; nenhuma trava decide por isto.
+export function usosDe(cfg, { arquivo, dir = '' }) {
+  const base = cfg?.raiz || process.cwd();
+  const raiz = dir ? path.resolve(base, dir) : base;
+  const indice = indiceDe(raiz, cfg?.ativo ? cfg.principal : '');
+  const pedido = relativo(raiz, barras(arquivo));
+  const rel = pedido && (indice.arquivos.find((f) => f === pedido) || indice.arquivos.find((f) => f.toLowerCase() === pedido.toLowerCase()));
+  if (!rel) throw new Error(`não achei ${arquivo} no projeto`);
+  if (!temLigacoes(rel)) throw new Error('usos só lê JS, TS e Delphi');
+  const d = dependentes(montarLigacoes(indice), rel);
+  const diretos = d.diretos.filter((f) => !ehTeste(f));
+  const indiretos = d.indiretos.filter((f) => !ehTeste(f));
+  const testes = [...d.diretos, ...d.indiretos].filter(ehTeste).sort();
+  const linha = (rotulo, nomes) => `${rotulo} (${nomes.length}): ${nomes.slice(0, MAX_USOS).join(', ') || 'nenhum'}${nomes.length > MAX_USOS ? `, … mais ${nomes.length - MAX_USOS}` : ''}`;
+  return { rel, diretos, indiretos, testes, texto: [`USOS: ${rel}`, linha('DIRETO', diretos), linha('POR TABELA', indiretos), linha('TESTES', testes)].join('\n') };
+}
 
 // BM25 simples: nome e caminho valem mais que o corpo, palavra rara vale mais que comum.
 // exatos: Map<rel, number[]> de linhas com ocorrência exata de nomes citados na pergunta (vão direto para o topo).
