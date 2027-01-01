@@ -158,9 +158,11 @@ export function usosDe(cfg, { arquivo, dir = '' }) {
   const d = dependentes(montarLigacoes(indice), rel);
   const diretos = d.diretos.filter((f) => !ehTeste(f));
   const indiretos = d.indiretos.filter((f) => !ehTeste(f));
-  const testes = [...d.diretos, ...d.indiretos].filter(ehTeste).sort();
+  const testesDiretos = d.diretos.filter(ehTeste);
+  const testesPorTabela = d.indiretos.filter(ehTeste);
   const linha = (rotulo, nomes) => `${rotulo} (${nomes.length}): ${nomes.slice(0, MAX_USOS).join(', ') || 'nenhum'}${nomes.length > MAX_USOS ? `, … mais ${nomes.length - MAX_USOS}` : ''}`;
-  return { rel, diretos, indiretos, testes, texto: [`USOS: ${rel}`, linha('DIRETO', diretos), linha('POR TABELA', indiretos), linha('TESTES', testes)].join('\n') };
+  const texto = [`USOS: ${rel}`, linha('DIRETO', diretos), linha('POR TABELA', indiretos), linha('TESTES DIRETOS', testesDiretos), linha('TESTES POR TABELA', testesPorTabela)].join('\n');
+  return { rel, diretos, indiretos, testes: [...testesDiretos, ...testesPorTabela], texto };
 }
 
 // BM25 simples: nome e caminho valem mais que o corpo, palavra rara vale mais que comum.
