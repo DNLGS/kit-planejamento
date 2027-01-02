@@ -11,12 +11,14 @@ import { concluir, desfazer, resumo } from './nucleo/andamento.mjs';
 import { inspecionarFormato, lerFaixa, normalizarDelphi, trocar } from './nucleo/ansi.mjs';
 import { buscar, carregar, formatar, lerFila, lerPendentes, migrar as migrarAprendizados, processarFila, resolverPendentes } from './nucleo/aprendizados.mjs';
 import { arquivar, candidatos } from './nucleo/arquivo.mjs';
+import { listarProjetos } from './nucleo/atividade.mjs';
 import { autocorrigirKit } from './nucleo/autocorrigir.mjs';
 import { comandoBuild, compilar } from './nucleo/build.mjs';
 import { barras, contarLinhas, lerLista, MAX_LINHAS_MD, mesmo, temGit, temSvn } from './nucleo/caminhos.mjs';
 import { gravarConfig, INSTALADO, lerConfig, lerJson, lerPadrao, normalizar, PADRAO, PAPEIS, PAPEIS_SEM_LLM } from './nucleo/config.mjs';
 import { acharMarkitdown, converter, limparConvertidos } from './nucleo/converter.mjs';
 import { custos } from './nucleo/custo.mjs';
+import { custoSessoes } from './nucleo/custo-sessao.mjs';
 import { conferir, doKit } from './nucleo/despacho.mjs';
 import { buscarHibrido } from './nucleo/embeddings.mjs';
 import { atualizar, garantirPasta, zerarRodadas } from './nucleo/estado.mjs';
@@ -507,7 +509,19 @@ const COMANDOS = {
   custo() {
     const c = op('todos') ? null : projeto();
     const { total, tasks, agentes, locais } = custos({ projeto: c && path.basename(c.principal), task: args[0] ? id(args[0]) : '' });
-    if (!agentes.length) return dizer('Nenhuma execução de agente registrada.');
+    const sessao = args[0] ? null : custoSessoes(c ? [c.principal] : listarProjetos().map((p) => p.raiz));
+    const mostrarSessao = () => {
+      if (!sessao) return;
+      const usd = (n) => `~$${n.toFixed(2)}`;
+      const mil = (n) => `${Math.round(n / 1000)}k`;
+      dizer(`\nSESSÃO PRINCIPAL (Claude Code, fora dos números acima: ${sessao.conversas} conversa(s)${sessao.desde ? ` desde ${new Date(sessao.desde).toLocaleDateString('pt-BR')}` : ''}, com ou sem o kit)`);
+      for (const m of sessao.modelos) dizer(`${m.modelo} · ${m.respostas} resposta(s) · contexto médio ${mil(m.contextoMedio)} · ${usd(m.custoUsd)}`);
+      if (sessao.altas.respostas) dizer(`com 100k ou mais de contexto: ${sessao.altas.respostas} resposta(s) · ${usd(sessao.altas.custoUsd)} de ${usd(sessao.custoUsd)}`);
+    };
+    if (!agentes.length) {
+      dizer('Nenhuma execução de agente registrada.');
+      return mostrarSessao();
+    }
     const min = (ms) => (ms < 60000 ? `${Math.round(ms / 1000)} s` : `${Math.round(ms / 60000)} min`);
     const tok = (x) => {
       const s = (x.tokensEntrada || 0) + (x.tokensSaida || 0);
@@ -523,8 +537,9 @@ const COMANDOS = {
       dizer(`\nPOR MODELO LOCAL\n${locais.map((m) => `${m.modelo} (${m.agente}) · ${m.vezes}x · média ${min(m.ms / m.vezes)} · ${(m.passos / m.vezes).toFixed(1)} passos/vez${m.fallbacks ? ` · ${m.fallbacks} fallback(s)` : ''}${m.picoContexto ? ` · pico ${(m.picoContexto / 1000).toFixed(1)}k tok` : ''}${tok(m)}`).join('\n')}`);
     }
     if ((total.tokensEntrada + total.tokensSaida) > 0 || total.custoUsd > 0) {
-      dizer(`\nTOTAL: ${total.vezes} execuções · ${min(total.ms)}${tok(total)}`);
+      dizer(`\nTOTAL DOS AGENTES: ${total.vezes} execuções · ${min(total.ms)}${tok(total)}`);
     }
+    mostrarSessao();
   },
 
   planejar: () => lancar('planejar'),
@@ -834,7 +849,8 @@ const COMANDOS = {
     const { ias, local } = maquina ? lerPadrao() : lerConfig(c.raiz);
     const ligado = usaLocal({ local });
     dizer(`\n${maquina ? 'MÁQUINA: vale em todo projeto que não define o próprio' : 'PROJETO'}\npapel · ${Object.keys(IAS).join(' · ')} · local`);
-    for (const p of PAPEIS) dizer(`${p} · ${Object.keys(IAS).map((x) => ias[x]?.[p] || (p === 'programar.forte' ? 'não usa' : 'modelo da sessão')).join(' · ')} · ${ligado && local.papeis.includes(p) ? modeloDoPapel(local, p) : '-'}`);
+    const semModelo = { 'programar.forte': 'não usa', 'revisar.leve': 'usa o de revisar' };
+    for (const p of PAPEIS) dizer(`${p} · ${Object.keys(IAS).map((x) => ias[x]?.[p] || semModelo[p] || 'modelo da sessão').join(' · ')} · ${ligado && local.papeis.includes(p) ? modeloDoPapel(local, p) : '-'}`);
     dizer(ligado
       ? `Ollama ligado (fallback ${local.fallback || 'nenhum'}): papel com modelo em "local" vai para ele; a nuvem só entra se ele falhar.`
       : 'Ollama desligado: tudo na nuvem. Para ligar: configurar local ativo sim');

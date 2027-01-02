@@ -10,7 +10,7 @@ PEDIDO: $ARGUMENTS
 
 REGRA: este comando SEMPRE grava na configuração global da máquina (`~/.kit-agentes/padrao.json`), usando `--maquina` em todo `configurar` abaixo. Nunca altere `.kit/config.json` do projeto atual.
 
-PAPEIS: orquestrar · planejar · ler · testar · programar · programar.forte · revisar · anotar
+PAPEIS: orquestrar · planejar · ler · testar · programar · programar.forte · revisar · revisar.leve · anotar
 (build e verificação rodam direto pelo CLI — `kit compilar` e `kit verificar` — sem LLM.)
 O papel `planejar` também define o modelo exigido pela trava de `/kit-planejar`, `/kit-novo` e `/kit-investigar` e usado automaticamente ao iniciar pelo terminal (`kit planejar`, `kit novo`, `kit investigar`).
 
@@ -22,6 +22,7 @@ O papel `planejar` também define o modelo exigido pela trava de `/kit-planejar`
    - orquestrar (usado no /rodar e `kit executar`): intermediário, esforço baixo ou médio
    - planejar, revisar, programar.forte: melhor disponível, esforço alto
    - revisar: fornecedor diferente de programar, se houver
+   - revisar.leve (claude e antigravity; opcional): intermediário, esforço alto. O kit usa fora de risco fiscal, dinheiro e segurança, e na segunda revisão da task
 3. Aplique a sugestão sem perguntar (herdar a sessão se o modelo sugerido não existir). O usuário ajusta depois com PEDIDO.
 4. Nuvem, um por papel: `{{KIT}} configurar --maquina <opencode|claude|antigravity> <papel> <modelo#esforço>` · para herdar: `... <papel> -`
    O kit recusa modelo ou esforço que não existe e avisa sobre modelo gratuito (política de dados).

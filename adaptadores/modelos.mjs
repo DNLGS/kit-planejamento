@@ -101,6 +101,7 @@ export function doOpencode({ ttlMs = TTL_OPENCODE_MS, executar = execSync, pausa
 export function conferirModelo(ia, papel, valor, atuais = {}) {
   const { modelo, esforco } = lerModelo(valor) || {};
   if (!modelo) return { erro: 'use modelo#esforço, por exemplo sonnet#medium' };
+  if (papel === 'revisar.leve' && modelo === 'inherit') return { erro: '"revisar.leve" precisa de um modelo; para voltar a usar o de revisar, use -' };
   if (ia === 'claude') {
     if (!CLAUDE.test(modelo)) return { erro: `modelo "${modelo}" não existe no Claude Code. Use haiku, sonnet, opus, fable ou claude-...` };
     if (esforco && !ESFORCOS_CLAUDE.includes(esforco)) return { erro: `esforço "${esforco}" não existe. Use ${ESFORCOS_CLAUDE.join(', ')}` };
@@ -121,6 +122,7 @@ export function conferirModelo(ia, papel, valor, atuais = {}) {
     if (esforco) return { erro: 'no Antigravity o nível de pensamento do subagente vai no nome do modelo (ex.: "Gemini Helium (Low)"), ou use inherit, flash_lite, flash, pro' };
     return { avisos: [] };
   }
+  if (papel === 'revisar.leve') return { erro: 'no OpenCode o modelo é fixo no agente: "revisar.leve" só vale em claude e antigravity' };
   const lista = doOpencode();
   if (!lista.length) return { erro: 'não consegui obter a lista de modelos do OpenCode (veio vazia). Tente de novo em alguns segundos' };
   const m = lista.find((x) => x.id === modelo);

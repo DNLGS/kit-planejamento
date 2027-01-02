@@ -265,12 +265,44 @@ function grandes(raiz, itens, max) {
   });
 }
 
-// Documentos em que quase não cabe mais nada: sem o aviso, o planejador só descobre o limite depois de escrever.
-function quaseCheios(cfg) {
+function documentos(cfg) {
   const d = path.join(cfg.raiz, cfg.docsDir);
   if (!fs.existsSync(d)) return [];
-  return fs.readdirSync(d, { recursive: true }).map((f) => barras(f)).filter((f) => /\.md$/i.test(f) && !f.startsWith('arquivo/'))
-    .map((f) => [`${cfg.docsDir}/${f}`, contarLinhas(path.join(d, f))]).filter(([, n]) => n >= MAX_LINHAS_MD * 0.9).map(([f, n]) => `${f} (${n})`);
+  return fs.readdirSync(d, { recursive: true }).map((f) => barras(f)).filter((f) => /\.md$/i.test(f) && !f.startsWith('arquivo/')).sort();
+}
+
+// Documentos em que quase não cabe mais nada: sem o aviso, o planejador só descobre o limite depois de escrever.
+function quaseCheios(cfg) {
+  return documentos(cfg).map((f) => [`${cfg.docsDir}/${f}`, contarLinhas(path.join(cfg.raiz, cfg.docsDir, f))])
+    .filter(([, n]) => n >= MAX_LINHAS_MD * 0.9).map(([f, n]) => `${f} (${n})`);
+}
+
+const DOC_GRANDE = 12 * 1024;
+
+// Seções dos documentos grandes, com as linhas: sem isto o planejador abre o DESIGN e as tasks de outras sprints inteiros.
+export function indiceDocs(cfg, teto = 6000) {
+  const linhas = [];
+  const semIndice = [];
+  let usado = 0;
+  for (const f of documentos(cfg)) {
+    const abs = path.join(cfg.raiz, cfg.docsDir, f);
+    if (fs.statSync(abs).size < DOC_GRANDE) continue;
+    const l = lerTexto(abs).split(/\r?\n/);
+    const secoes = [];
+    let bloco = false;
+    l.forEach((x, i) => {
+      if (/^\s*(```|~~~)/.test(x)) bloco = !bloco;
+      const titulo = !bloco && x.match(/^(?:##\s+(.+)|###\s+(T-\d+[a-z]?\b.*))$/);
+      if (titulo) secoes.push({ nome: (titulo[1] || titulo[2]).trim().slice(0, 50), ini: i + 1 });
+    });
+    if (!secoes.length) continue;
+    const texto = `${cfg.docsDir}/${f}: ${secoes.map((s, i) => `${s.nome} ${s.ini}-${(secoes[i + 1]?.ini ?? l.length + 1) - 1}`).join(' · ')}`;
+    if (usado + texto.length > teto) { semIndice.push(`${cfg.docsDir}/${f}`); continue; }
+    usado += texto.length + 1;
+    linhas.push(texto);
+  }
+  if (semIndice.length) linhas.push(`Grandes, sem índice aqui (ache a seção com busca): ${semIndice.join(' · ')}`);
+  return linhas.join('\n');
 }
 
 // Pré-injeta trechos de arquivos Windows-1252 já decodificados em UTF-8 para agentes sem shell (ex.: planejador) ou revisor.
@@ -500,6 +532,8 @@ export function montar({ cfg, ia, agente, task, tasks = null, worktree, liberado
     const cheios = quaseCheios(cfg);
     if (cheios.length) fixos.push(`PERTO DO LIMITE de ${MAX_LINHAS_MD} linhas: ${cheios.join(' · ')}. Vai acrescentar em um deles → antes, divida: índice curto no arquivo e partes em subpasta de mesmo nome, sem perder conteúdo.`);
     if (modelo) fixos.push(ler(path.join(MODELOS, `${modelo}.md`)).trim());
+    const indice = indiceDocs(cfg);
+    if (indice) fixos.push(`# ÍNDICE DOS DOCUMENTOS GRANDES (seção e linhas; abra só a faixa que precisa)\n${indice}`);
   }
 
   if (perfil.base === 'escriba') {

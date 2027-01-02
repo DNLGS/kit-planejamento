@@ -16,7 +16,7 @@ import { vault } from './obsidian.mjs';
 import { montar, salvarBaseSemGit } from './pacote.mjs';
 import { decidirGateLeitor } from './procurar.mjs';
 import { checarDiff } from './revisao-rapida.mjs';
-import { acharTask, ehRiscoAlto, impeditivos, revisaoDispensavel, semTestador, validar } from './tarefas.mjs';
+import { acharTask, ehRiscoAlto, impeditivos, revisaoDispensavel, revisaoLeve, semTestador, validar } from './tarefas.mjs';
 import { acompanhar, conferirRelato, retomar } from './vigia.mjs';
 
 const DIA = 24 * 3600e3;
@@ -283,7 +283,9 @@ function prepararPedido({ cfg, agente, prompt, ia, cli, sessao }) {
     detalhe: worktree ? `delegado em worktree ${path.basename(worktree)}` : 'delegado',
     extra: worktree ? { worktree: path.basename(worktree) } : null,
   });
-  return { prompt: `${texto}\n\n[kit:${despacho.id}]\n${pacote}` };
+  // Só vem preenchido quando o adaptador deve trocar o modelo que o agente tem escrito.
+  const modelo = perfil.base === 'revisor' && revisaoLeve(tasksLote, estado) ? cfg.ias[ia]?.['revisar.leve'] : '';
+  return { prompt: `${texto}\n\n[kit:${despacho.id}]\n${pacote}`, ...(modelo && { modelo }) };
 }
 
 // Liga a sessão/ID do subagente ao despacho. O texto traz a marca; sem ela, só vale se houver um único despacho pendente do agente.

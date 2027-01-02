@@ -8,7 +8,7 @@ ATUAL
 
 PEDIDO: $ARGUMENTS
 
-PAPEIS: orquestrar · planejar · ler · testar · programar · programar.forte · revisar · anotar
+PAPEIS: orquestrar · planejar · ler · testar · programar · programar.forte · revisar · revisar.leve · anotar
 (build e verificação rodam direto pelo CLI — `kit compilar` e `kit verificar` — sem LLM.)
 Coluna `local` com modelo → o papel vai para o Ollama, e o modelo da nuvem fica de reserva.
 PEDIDO fala em "todos os projetos" ou "máquina" → `--maquina` em todo `configurar` abaixo. Senão, só este projeto.
@@ -21,6 +21,7 @@ PEDIDO fala em "todos os projetos" ou "máquina" → `--maquina` em todo `config
    - orquestrar (usado no /rodar): intermediário, esforço baixo ou médio
    - planejar, revisar, programar.forte: melhor disponível, esforço alto
    - revisar: fornecedor diferente de programar, se houver
+   - revisar.leve (claude e antigravity; opcional): intermediário, esforço alto. O kit usa fora de risco fiscal, dinheiro e segurança, e na segunda revisão da task
 3. Aplique a sugestão sem perguntar (herdar a sessão se o modelo sugerido não existir). O usuário ajusta depois com PEDIDO.
 4. Nuvem, um por papel: `{{KIT}} configurar [--maquina] <opencode|claude|antigravity> <papel> <modelo#esforço>` · para herdar: `... <papel> -`
    O kit recusa modelo ou esforço que não existe e avisa sobre modelo gratuito (política de dados).

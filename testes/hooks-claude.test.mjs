@@ -77,6 +77,17 @@ test('hook roda por command + args, sem shell, e nega rm -rf', (t) => {
   assert.equal(JSON.parse(r.stdout).hookSpecificOutput.permissionDecision, 'deny');
 });
 
+test('instalar: limita a saida de comando, mas o valor do usuario vence e fica ao remover', (t) => {
+  const c = casa(t);
+  c.rodar('instalar');
+  assert.equal(c.settings().bashOutputMaxChars, 12000);
+  fs.writeFileSync(c.arq, JSON.stringify({ ...c.settings(), bashOutputMaxChars: 50000 }));
+  c.rodar('instalar');
+  assert.equal(c.settings().bashOutputMaxChars, 50000);
+  c.rodar('instalar', '--remover');
+  assert.deepEqual(c.settings(), { bashOutputMaxChars: 50000 });
+});
+
 test('remover: settings volta ao original', (t) => {
   const c = casa(t);
   fs.mkdirSync(path.dirname(c.arq), { recursive: true });
