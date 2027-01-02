@@ -120,6 +120,12 @@ function mapearSujoRelativo(raiz, sujo) {
   return mapa;
 }
 
+// Arquivo novo no formato do git, com "@@": é ele que diz quantas linhas são conteúdo.
+function diffDeNovo(rel, corpo) {
+  const linhas = corpo.split('\n');
+  return `--- /dev/null\n+++ b/${rel}\n@@ -0,0 +1,${linhas.length} @@\n${linhas.map((l) => `+${l}`).join('\n')}`;
+}
+
 function coletarDiffGit(raiz, { escrita = [], sujoRelMap = new Map() } = {}) {
   const git = (...a) => execFileSync('git', ['-C', raiz, ...a], { encoding: 'latin1', maxBuffer: 20e6, stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true })
     .split('\n').map(decodificarLinha).join('\n');
@@ -140,7 +146,7 @@ function coletarDiffGit(raiz, { escrita = [], sujoRelMap = new Map() } = {}) {
       const abs = path.join(raiz, f);
       if (!fs.existsSync(abs) || !fs.statSync(abs).isFile()) continue;
       const corpo = lerTexto(abs).replace(/\r\n/g, '\n');
-      diffTexto += `\n--- /dev/null\n+++ b/${f}\n${corpo.split('\n').map((l) => `+${l}`).join('\n')}\n`;
+      diffTexto += `\n${diffDeNovo(f, corpo)}\n`;
     }
     return { arquivos, novos, diffTexto };
   }
@@ -179,7 +185,7 @@ function coletarDiffSemGit(cfg, raiz, listaTasks) {
         arquivos.push(rel);
         novos.push(rel);
         const corpo = lerTexto(abs).replace(/\r\n/g, '\n');
-        blocos.push(`--- /dev/null\n+++ b/${rel}\n${corpo.split('\n').map((l) => `+${l}`).join('\n')}`);
+        blocos.push(diffDeNovo(rel, corpo));
       }
     }
   }
@@ -338,20 +344,29 @@ export function checarDiff(cfg, { taskId = '', task: taskPassada = null, tasks: 
   let arquivoOrigem = '';
   let arquivoAtual = '';
   let linhaOrig = 0;
+  // Linhas do trecho que ainda faltam, pelo "@@". Dentro dele, "--- x" é comentário SQL removido e "+++ x" é linha nova, não cabeçalho.
+  let faltaMenos = 0;
+  let faltaMais = 0;
   const removidasPorArq = new Map();
   const adicionadasPorArq = new Map();
 
   for (const linha of String(coletado.diffTexto || '').split(/\r?\n/)) {
-    if (linha.startsWith('diff --git ')) { arquivoOrigem = ''; arquivoAtual = ''; linhaOrig = 0; continue; }
-    if (linha.startsWith('--- a/')) { arquivoOrigem = barras(linha.slice(6)); continue; }
-    if (linha.startsWith('+++ b/')) { arquivoAtual = barras(linha.slice(6)); linhaOrig = 0; continue; }
-    if (linha.startsWith('+++ /dev/null')) { arquivoAtual = arquivoOrigem; linhaOrig = 0; continue; }
+    const noTrecho = (linha.startsWith('-') && faltaMenos > 0) || (linha.startsWith('+') && faltaMais > 0);
+    if (noTrecho) {
+      if (linha.startsWith('-')) faltaMenos--;
+      else faltaMais--;
+    } else if (linha.startsWith('diff --git ')) { arquivoOrigem = ''; arquivoAtual = ''; linhaOrig = 0; continue; }
+    if (!noTrecho && linha.startsWith('--- a/')) { arquivoOrigem = barras(linha.slice(6)); continue; }
+    if (!noTrecho && linha.startsWith('+++ b/')) { arquivoAtual = barras(linha.slice(6)); linhaOrig = 0; continue; }
+    if (!noTrecho && linha.startsWith('+++ /dev/null')) { arquivoAtual = arquivoOrigem; linhaOrig = 0; continue; }
     if (linha.startsWith('@@ ')) {
-      const mh = linha.match(/^@@ -(\d+)/);
+      const mh = linha.match(/^@@ -(\d+)(?:,(\d+))? \+\d+(?:,(\d+))? @@/);
       linhaOrig = mh ? Number(mh[1]) : 0;
+      faltaMenos = mh ? Number(mh[2] ?? 1) : 0;
+      faltaMais = mh ? Number(mh[3] ?? 1) : 0;
       continue;
     }
-    if (linha.startsWith('--- ') || linha.startsWith('+++ ')) continue;
+    if (!noTrecho && (linha.startsWith('--- ') || linha.startsWith('+++ '))) continue;
     if (INTERNO_KIT.test(arquivoAtual) || ignorarNoDiff.has(arquivoAtual.toLowerCase())) continue;
     if (listaTasks.length && ehDocumento(arquivoAtual, cfg.docsDir) && !emEscrita(arquivoAtual)) continue;
     const ehDoc = Boolean(arquivoAtual && ehDocumento(arquivoAtual, cfg.docsDir));
@@ -375,6 +390,8 @@ export function checarDiff(cfg, { taskId = '', task: taskPassada = null, tasks: 
       if (linhaOrig > 0) linhaOrig++;
     } else if (linha.startsWith(' ') && linhaOrig > 0) {
       linhaOrig++;
+      faltaMenos--;
+      faltaMais--;
     }
   }
 

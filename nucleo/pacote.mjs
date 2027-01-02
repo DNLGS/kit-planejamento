@@ -562,7 +562,7 @@ export function montar({ cfg, ia, agente, task, tasks = null, worktree, liberado
       comandos.push(`busca: Select-String -Path "*.ext" -Pattern "A|B" · listar arquivos: Get-ChildItem -Recurse -Name${extras} (projeto sem git; não use git grep${usaRg ? '' : ' nem rg'}; sem ;, |, $ ou subexpressões)`);
     } else {
       const exemploBusca = usaRg ? 'rg -n "<termo>"' : 'grep -rn "<termo>" .';
-      const exemploLista = usaRg ? 'rg --files' : 'find . -maxdepth 4';
+      const exemploLista = usaRg ? 'rg --files' : 'grep -rlI --exclude-dir=node_modules --exclude-dir=.git "" .';
       comandos.push(`busca: ${exemploBusca} · listar arquivos: ${exemploLista} (projeto sem git; sem ;, |, $ ou subexpressões)`);
     }
   }
@@ -578,6 +578,7 @@ export function montar({ cfg, ia, agente, task, tasks = null, worktree, liberado
   if (build && !build.preservar) comandos.push(`"build" já roda ${build.comando}: não rode à parte, mesmo que o pedido ou PRONTO cite.`);
   // Sem isto o agente filtra a saída com grep, é barrado e perde uma rodada.
   if (comandosDaTask && perfil.shell.length) comandos.push(dicaSaidaLonga(ia));
+  if (perfil.shell.length && comandos.some((c) => /: node --test\s/.test(c))) comandos.push('Ver uma falha só: o mesmo "node --test", com --test-name-pattern="<nome>" antes do arquivo (também aceita --test-reporter=dot).');
   // PRONTO de task antiga pode citar o formatador do projeto inteiro: sem este aviso, o agente tenta ou reclama que falta o comando.
   if (perfil.shell.length) {
     for (const c of comandosDoPronto(task).livres.filter((x) => ehFormatadorEmMassa(x, cfg))) comandos.push(`"${c}" em PRONTO formata o projeto inteiro: não rode nem devolva FALTA; é do orquestrador.`);

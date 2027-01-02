@@ -495,3 +495,17 @@ test('pasta .worktrees/T-012 que nao eh worktree: revisor em lote nao eh negado'
   assert.equal(r.negar, undefined);
   assert.ok(r.prompt);
 });
+
+test('edicao pronta (TROCAR) nao conta no limite de delegacoes nem eh barrada por ele', async (t) => {
+  const { p } = comLocal(t, { pronto: PRONTO_TESTE, risco: 'fiscal' });
+  const cheio = { total: 2, testador: 2 };
+  atualizar(p.cfg.principal, (e) => { e.delegacoes = { 'T-012': { ...cheio } }; e.iniciados = { 'T-012:testador': 1 }; });
+  const m = mockOllama([]);
+  const r = await rodarLocal(p, "TROCAR: tests/cfop.test.mjs\n<<<<<<<\ntest('cfop', () => assert.equal(validarCfop('1'), 'erro'));\n=======\ntest('cfop', () => assert.equal(validarCfop('1'), ''));\n>>>>>>>", m.fetchFn, 'testador');
+  assert.match(r.resposta, /edição pronta aplicada/);
+  assert.equal(m.chamadas.length, 0);
+  const e = lerEstado(p.cfg.principal);
+  assert.deepEqual(e.delegacoes['T-012'], cheio);
+  assert.equal(e.reprocessos?.['T-012'], undefined);
+  await assert.rejects(rodarLocal(p, 'Escreva o teste', m.fetchFn, 'testador'), /limite de 2 delegação/);
+});

@@ -103,7 +103,8 @@ export function fecharLote(cfg, {
     } else {
       const listaIds = precisamRevisor.map((x) => x.id).join(', ');
       const motivos = precisamRevisor.map((x) => `${x.id}: ${x.motivo}`).join(' · ');
-      linhas.push(`PRECISA REVISOR LLM: TASK: ${listaIds} (${motivos})`);
+      const pasta = precisamRevisor[0].pasta ? ` · PASTA: ${precisamRevisor[0].pasta}` : '';
+      linhas.push(`PRECISA REVISOR LLM: TASK: ${listaIds}${pasta} (${motivos})`);
       linhas.push('Delegue 1 único agente `revisor` com essas tasks e rode `fechar` novamente após APROVADO.');
     }
     return { ok: false, etapaFalhou: 'revisor', precisamRevisor, texto: linhas.join('\n') };
@@ -176,6 +177,7 @@ export function fecharLote(cfg, {
   // 7) Commit explícito (opcional, apenas caminhos de ARQ + docsDir).
   let commit = null;
   let pub = null;
+  let erroPublicar = '';
   if (!semCommits && temGit(cfg.raiz)) {
     if (commitMsg) {
       const { selecionados, paraAdd, ignorados } = arquivosParaCommit(cfg, tasks);
@@ -196,8 +198,14 @@ export function fecharLote(cfg, {
     }
     const tituloPub = publicarTitulo || (commitMsg && cfg.publicarAoConcluir === true ? commitMsg : '');
     if (tituloPub) {
-      pub = publicar(cfg, { titulo: tituloPub, sessao });
-      linhas.push(`PUBLICAR: ${pub}`);
+      // A task já foi concluída e commitada: o erro não pode levar junto o relatório do que deu certo.
+      try {
+        pub = publicar(cfg, { titulo: tituloPub, sessao });
+        linhas.push(`PUBLICAR: ${pub}`);
+      } catch (e) {
+        erroPublicar = e.message;
+        linhas.push(`PUBLICAR: FALHOU. ${erroPublicar}\nO resto do fechamento valeu: resolva e rode só \`${cli} publicar "${tituloPub}"\``);
+      }
     }
   }
 
@@ -205,8 +213,8 @@ export function fecharLote(cfg, {
   linhas.push(`PRÓXIMAS: ${prox.length ? prox.map((p) => `${p.id} ${p.titulo}`).join(' · ') : 'nenhuma (fila vazia)'}`);
 
   return {
-    ok: true,
-    etapaFalhou: null,
+    ok: !erroPublicar,
+    etapaFalhou: erroPublicar ? 'publicar' : null,
     integradas,
     build,
     verificar,

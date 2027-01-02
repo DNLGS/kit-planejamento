@@ -225,3 +225,80 @@ test('fecharLote() com commit vindo só de integrar(), commitMsg e publicarAoCon
   assert.equal(git(p.raiz, 'log', '--format=%s', `${base}..HEAD`), 'T-001: Primeira task');
   assert.ok(r.texto.includes('PUBLICAR:'), r.texto);
 });
+
+// Worktree com commit da task e a main juntada no meio.
+function comMergeNaBranch(t) {
+  const p = projetoLimpo();
+  t.after(p.fim);
+  git(p.raiz, 'config', 'core.autocrlf', 'false');
+  const destino = criar(p.cfg, 'T-012');
+  fs.writeFileSync(path.join(destino, 'src/cfop.mjs'), 'export const a = 1;\n');
+  git(destino, 'add', 'src/cfop.mjs');
+  git(destino, 'commit', '-qm', 'parte 1');
+  fs.writeFileSync(path.join(p.raiz, 'src/outro-da-main.mjs'), 'export const m = 1;\n');
+  git(p.raiz, 'add', 'src/outro-da-main.mjs');
+  git(p.raiz, 'commit', '-qm', 'da main');
+  git(destino, 'merge', '-q', '--no-edit', 'main');
+  fs.writeFileSync(path.join(destino, 'src/cfop.mjs'), 'export const a = 2;\n');
+  aprovarRevisor(p.cfg.principal, 'T-012');
+  return { p, destino };
+}
+
+test('integrar() com vários commits e merge da main na branch entra como um commit só', (t) => {
+  const { p } = comMergeNaBranch(t);
+  const antes = git(p.raiz, 'rev-parse', 'HEAD');
+  assert.match(integrar(p.cfg, 'T-012'), /T-012 integrada/);
+  assert.equal(git(p.raiz, 'rev-list', '--count', antes + '..HEAD'), '1');
+  assert.equal(git(p.raiz, 'diff', '--name-only', antes, 'HEAD'), 'src/cfop.mjs');
+  assert.equal(fs.readFileSync(path.join(p.raiz, 'src/cfop.mjs'), 'utf8'), 'export const a = 2;\n');
+  assert.match(git(p.raiz, 'log', '-1', '--format=%s'), /^T-012: /);
+});
+
+test('integrar() de novo, com o conteúdo já no checkout, só remove a worktree', (t) => {
+  const { p, destino } = comMergeNaBranch(t);
+  git(destino, 'commit', '-qam', 'parte 2');
+  // Como fica quando o commit entrou e a pasta não pôde ser apagada.
+  fs.writeFileSync(path.join(p.raiz, 'src/cfop.mjs'), 'export const a = 2;\n');
+  git(p.raiz, 'add', 'src/cfop.mjs');
+  git(p.raiz, 'commit', '-qm', 'T-012: entrou antes');
+  const antes = git(p.raiz, 'rev-parse', 'HEAD');
+  assert.match(integrar(p.cfg, 'T-012'), /T-012 já estava integrada/);
+  assert.equal(git(p.raiz, 'rev-parse', 'HEAD'), antes);
+  assert.equal(fs.existsSync(destino), false);
+  assert.equal(git(p.raiz, 'branch', '--list', 'kit/T-012'), '');
+});
+
+test('integrar() com conflito entre vários commits não altera o checkout nem apaga a worktree', (t) => {
+  const { p, destino } = comMergeNaBranch(t);
+  fs.writeFileSync(path.join(p.raiz, 'src/cfop.mjs'), 'export const a = 9;\n');
+  git(p.raiz, 'add', 'src/cfop.mjs');
+  git(p.raiz, 'commit', '-qm', 'conflita');
+  const antes = git(p.raiz, 'rev-parse', 'HEAD');
+  assert.throws(() => integrar(p.cfg, 'T-012'), /não integrada, nada foi alterado/);
+  assert.equal(git(p.raiz, 'rev-parse', 'HEAD'), antes);
+  assert.equal(git(p.raiz, 'status', '--porcelain', '--untracked-files=no'), '');
+  assert.ok(fs.existsSync(destino));
+});
+
+test('fecharLote() com uma task só, em worktree, diz a PASTA na delegação ao revisor', (t) => {
+  const p = comDuasTasks('fiscal');
+  t.after(p.fim);
+  const wt = criar(p.cfg, 'T-001');
+  fs.writeFileSync(path.join(wt, 'src/a.mjs'), 'export const a = 1;\n');
+  const r = fecharLote(p.cfg, { ids: ['T-001'], semCommits: true });
+  assert.equal(r.etapaFalhou, 'revisor');
+  assert.ok(r.texto.includes('TASK: T-001 · PASTA: ' + wt), r.texto);
+});
+
+test('fecharLote() com erro ao publicar mantém o relatório do que já foi feito', (t) => {
+  const p = comPrimeiroModificado('a.mjs · src/b.mjs');
+  t.after(p.fim);
+  git(p.raiz, 'remote', 'add', 'origin', path.join(p.raiz, 'nao-existe.git'));
+  const cfg = { ...p.cfg, publicarAoConcluir: true, publicacao: { modo: 'direto' } };
+  const r = fecharLote(cfg, { ids: ['T-001'], commitMsg: 'muda a e b', publicarTitulo: 'muda a e b' });
+  assert.equal(r.ok, false);
+  assert.equal(r.etapaFalhou, 'publicar');
+  assert.deepEqual(r.concluidas, ['T-001']);
+  assert.match(r.texto, /^COMMIT: /m);
+  assert.match(r.texto, /^PUBLICAR: FALHOU\./m);
+});

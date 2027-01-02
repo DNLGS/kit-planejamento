@@ -1646,7 +1646,7 @@ export async function executarLocal({
         };
       }
     }
-    const prep = preparar({ cfg, agente: nomeAgente, prompt: promptUsuario, ia: 'ollama', cli, sessao });
+    const prep = preparar({ cfg, agente: nomeAgente, prompt: promptUsuario, ia: 'ollama', cli, sessao, semModelo: separado.arquivos.length > 0 && !instrucao });
     if (prep.negar) throw new Error(`[kit] ${prep.negar}`);
     promptUsuario = prep.prompt;
     const v = vincular(cfg, agenteId, nomeAgente, promptUsuario, { dono: donoAtual() });

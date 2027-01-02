@@ -99,7 +99,8 @@ function esperarChecksGh(gh, raiz, topo, repo, pr, pausa, exigirCheck) {
 
 // CI GitLab: true só com o pipeline aprovado; false só quando não existe pipeline. Reprovado ou sem terminar no limite, lança.
 // exigirCheck: com .gitlab-ci.yml, nenhum pipeline no limite também lança.
-function esperarChecksGlab(glab, raiz, topo, branch, pausa, exigirCheck) {
+// ehAntigo(sha): o pipeline é de um commit nosso que não é a ponta enviada. MR reaproveitado mostra o anterior até o novo nascer.
+function esperarChecksGlab(glab, raiz, topo, branch, pausa, exigirCheck, ehAntigo = () => false) {
   const temCiFile = fs.existsSync(path.join(topo, '.gitlab-ci.yml'));
   for (let i = 0; ; i++) {
     let out = null;
@@ -108,7 +109,10 @@ function esperarChecksGlab(glab, raiz, topo, branch, pausa, exigirCheck) {
     } catch (e) {
       if (!/no pipeline|not found|\b404\b/i.test(e.message)) throw e;
     }
-    if (out === null || /^\W*no pipelines?\b/im.test(out)) {
+    const sha = out?.match(/^\s*SHA:\s*([0-9a-f]{40})\b/im)?.[1];
+    if (sha && ehAntigo(sha)) {
+      if (i >= 40) throw new Error('o CI ainda não terminou: o pipeline do último commit não apareceu no MR. Espere e repita publicar');
+    } else if (out === null || /^\W*no pipelines?\b/im.test(out)) {
       if (!temCiFile) return false;
       if (i >= 6) {
         if (exigirCheck) throw new Error('o projeto tem .gitlab-ci.yml, mas nenhum pipeline apareceu no MR. Confira o CI/CD do GitLab e repita publicar');
@@ -253,8 +257,10 @@ export function publicar(cfg, { titulo = '', sessao, gh = ghReal, glab = glabRea
       pr = { url, number: num };
     }
     const numero = String(pr.number);
+    // SHA que este repositório não conhece é o do merge que o GitLab testa (merged results): esse vale.
+    const ehAntigo = (sha) => sha !== ponta && Boolean(tentar('rev-parse', '-q', '--verify', `${sha}^{commit}`));
     try {
-      const temCi = esperarChecksGlab(glab, raiz, topo, branch, pausa, exigirCheck);
+      const temCi = esperarChecksGlab(glab, raiz, topo, branch, pausa, exigirCheck, ehAntigo);
       if (!temCi && !soDocs && cfg.mergeSemCi === false) {
         return `MR aberto, sem merge: ${pr.url}\n${assuntos}\nEste repositório não tem CI rodando no MR e "mergeSemCi" está false, então o merge fica com o usuário. Para o kit fazer o merge assim mesmo: "mergeSemCi": true no .kit/config.json. Commits novos entram neste mesmo MR.`;
       }

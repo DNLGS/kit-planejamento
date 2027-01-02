@@ -93,7 +93,8 @@ function barrarNuvem({ cfg, agente, base, ia, task, estado, cli, pasta, ler, id 
     + `Se ele falhar 1 vez, a nuvem é liberada nesta task. Provedor fora do ar → ${cmd} local ligar; não ligou → pare e avise o usuário`;
 }
 
-function prepararPedido({ cfg, agente, prompt, ia, cli, sessao }) {
+// semModelo: edição pronta (TROCAR) que o kit aplica sozinho. Não gasta modelo, então não entra no limite de delegações nem em reprocessos.
+function prepararPedido({ cfg, agente, prompt, ia, cli, sessao, semModelo = false }) {
   const texto = String(prompt || '');
   if (!doKit(agente) && !proprio(cfg, agente)) {
     return cfg.agentesLiberados.includes(agente) ? { prompt: texto }
@@ -178,7 +179,7 @@ function prepararPedido({ cfg, agente, prompt, ia, cli, sessao }) {
       return { negar: `lote de revisão contém task(s) com worktree aberta (${comWt.map((t) => t.id).join(', ')}). Revise cada worktree com "PASTA: <caminho>" ou integre antes de revisar em lote` };
     }
   }
-  if (id && ORCAMENTO_PAPEIS.has(perfil.base)) {
+  if (id && !semModelo && ORCAMENTO_PAPEIS.has(perfil.base)) {
     const cont = estado.delegacoes?.[id] || {};
     const maxTestador = cfg.limites?.maxTestadorPorTask ?? 2;
     const maxRevisor = cfg.limites?.maxRevisorPorTask ?? 3;
@@ -238,6 +239,10 @@ function prepararPedido({ cfg, agente, prompt, ia, cli, sessao }) {
     try { revisaoPrevia = checarDiff(cfg, { tasks: tasksLote, pasta: worktree || '', outrasPermitidas: ignorarPedido, gravarEstado: false }); } catch { /* segue sem prévia */ }
     if (revisaoPrevia && !revisaoPrevia.ok) {
       const bloq = revisaoPrevia.bloqueantes || [];
+      // Task já commitada: "REPROVADO" por diff vazio contradiria o pedido de revisar os arquivos como estão.
+      if (bloq.length && bloq.every((b) => b.startsWith('nenhuma alteração encontrada'))) {
+        revisaoPrevia.texto = `SEM DIFF: nenhuma alteração encontrada para ${tasksLote.map((t) => t.id).join(', ')} (já commitada?). Não é reprovação: confira os arquivos de ARQ como estão.`;
+      }
       const foraArq = (revisaoPrevia.arquivosForaArq || []).length > 0;
       const bloqSeg = bloq.some((b) => /segredo|\.bak|c[oó]pia|config.*lint|lint.*config|eslint|prettier|tsconfig/i.test(b));
       if (foraArq || bloqSeg) {
@@ -265,12 +270,12 @@ function prepararPedido({ cfg, agente, prompt, ia, cli, sessao }) {
   if (metaPacote.diffCortado) despacho.diffCortado = true;
   atualizar(cfg.principal, (e) => {
     e.despachos = [...e.despachos.filter((d) => Date.now() - d.quando < DIA), despacho];
-    if (id && ORCAMENTO_PAPEIS.has(perfil.base)) {
+    if (id && !semModelo && ORCAMENTO_PAPEIS.has(perfil.base)) {
       const d = ((e.delegacoes ||= {})[id] ||= {});
       d.total = (d.total || 0) + 1;
       d[perfil.base] = (d[perfil.base] || 0) + 1;
     }
-    if (id && despacho.escreve) {
+    if (id && !semModelo && despacho.escreve) {
       // 1ª delegação de cada perfil de escrita (testador/programador) na task é fluxo normal; só retrabalho soma em reprocessos.
       const chavePapel = `${id}:${perfil.base}`;
       const iniciados = (e.iniciados ||= {});
@@ -540,7 +545,8 @@ function cabeInteiro(abs) {
 // O revisor leu inteiro, depois da última edição, tudo o que mudou em ARQ desde que começou?
 function releuEdicoes(cfg, e, a, t, raiz) {
   // Na worktree ele só vê a cópia: edição no checkout principal continua sem revisão.
-  if (t && a.worktree && editadaDesde(e, t, cfg.raiz, a.inicio)) return false;
+  // A sessão pode estar em .claude/worktrees: o checkout principal é outra pasta ainda.
+  if (t && [cfg.raiz, cfg.principal].some((r) => r && !mesmo(r, raiz) && editadaDesde(e, t, r, a.inicio))) return false;
   const editados = t ? editadosDesde(e, t, raiz, a.inicio) : [];
   return editados.length > 0 && editados.every(([f, hora]) => a.lidos?.[chaveLido(raiz, f)] > hora);
 }

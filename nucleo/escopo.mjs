@@ -365,31 +365,40 @@ function aspaEscapadaEscondePipe(bruto) {
 }
 
 // Aspa escapada ou curva abre e fecha texto em outro lugar: a divisão em palavras não é confiável.
-const ASPA_ENGANOSA = /[\\/]["']|[‘’‚‛“”„]/;
+// Aspa dupla dentro de aspas simples, ou dobrada, também: o PowerShell 5.1 não a escapa ao chamar o programa, e 'a" "--pre=x" "b' chega como 3 argumentos.
+// Recebe o comando antes da troca de barras: depois dela, a pasta "src/" pareceria ter aspa escapada.
+const ASPA_ENGANOSA = /\\["']|[‘’‚‛“”„]|'[^']*"[^']*'|""/;
 const semAspaNemBarra = (s) => s.replace(/["'‘’‚‛“”„\\/]/g, '');
 const palavrasLimpas = (cmd) => (cmd.match(/(?:"[^"]*"|'[^']*'|[^\s"'])+/g) || []).map(semAspaNemBarra);
 
 // "git grep -O<programa>" executa o programa. Vale colado (-Onode), agrupado (-nOnode), abreviado (--op=node) e com aspas ou barra no meio.
 // Depois de -e, -f, -A, -B, -C e -m, o resto da palavra é valor, não flag.
-function gitGrepAbrePrograma(cmd) {
+function gitGrepAbrePrograma(cmd, bruto) {
   const abre = (p) => /^--op/.test(p) || /^-[^-efABCm]*O/.test(p);
   if (palavrasLimpas(cmd).some(abre)) return true;
-  return ASPA_ENGANOSA.test(cmd) && semAspaNemBarra(cmd).split(/\s+/).some(abre);
+  return ASPA_ENGANOSA.test(bruto) && semAspaNemBarra(cmd).split(/\s+/).some(abre);
 }
+
+// O git aceita opção longa abreviada: "--outp=x" grava arquivo como "--output=x".
+const GIT_PERIGOSAS = ['--output', '--ext-diff', '--no-index'];
+const abreviaPerigosa = (p) => {
+  const nome = p.split(/[=\s]/)[0];
+  return nome.length > 2 && GIT_PERIGOSAS.some((o) => o.startsWith(nome));
+};
 
 // Opção que executa programa ou grava arquivo, mesmo com aspas ou barra no meio ("--pre=x", --pr"e"=x, --pr\e=x).
 // Por palavra, só vale no começo dela: "foo --output bar" é texto.
-function temOpcaoPerigosa(cmd) {
+function temOpcaoPerigosa(cmd, bruto, ehGit = /^git\s/i.test(cmd)) {
   if (BUSCA_PERIGOSA.test(cmd) || FLAG_O.test(cmd)) return true;
   if (palavrasLimpas(cmd)
-    .some((p) => p.startsWith('-') && (p.startsWith('-O') || BUSCA_PERIGOSA.test(p.split(/\s/)[0])))) return true;
-  if (!ASPA_ENGANOSA.test(cmd)) return false;
+    .some((p) => p.startsWith('-') && (p.startsWith('-O') || BUSCA_PERIGOSA.test(p.split(/\s/)[0]) || (ehGit && abreviaPerigosa(p))))) return true;
+  if (!ASPA_ENGANOSA.test(bruto)) return false;
   const inteiro = semAspaNemBarra(cmd);
-  return BUSCA_PERIGOSA.test(inteiro) || /(?:^|\s)-O/.test(inteiro);
+  return BUSCA_PERIGOSA.test(inteiro) || /(?:^|\s)-O/.test(inteiro) || (ehGit && inteiro.split(/\s+/).some(abreviaPerigosa));
 }
 
 // Perfis de código (qualquer um fora de docs-only) podem rodar consulta/busca/git somente-leitura no projeto/worktree.
-function ehBuscaLivreSegura(ctx, perfil, cmd) {
+function ehBuscaLivreSegura(ctx, perfil, cmd, bruto) {
   if (perfil.le === 'docs') return false;
   if (perigo(cmd) || comandoTocaSegredo(cmd)) return false;
   let baseCmd = cmd.trim();
@@ -405,7 +414,7 @@ function ehBuscaLivreSegura(ctx, perfil, cmd) {
     if (semFiltro !== baseCmd) { baseCmd = semFiltro; continue; }
     break;
   }
-  if (!BUSCA_SHELL.test(baseCmd) || temOpcaoPerigosa(baseCmd) || GIT_CONFIG_FLAG.test(baseCmd)) return false;
+  if (!BUSCA_SHELL.test(baseCmd) || temOpcaoPerigosa(baseCmd, bruto) || GIT_CONFIG_FLAG.test(baseCmd)) return false;
   if (META.test(semSeguroBusca(baseCmd))) return false;
   const raiz = path.resolve(ctx.worktree || ctx.cfg.raiz);
   const gitC = baseCmd.match(/^git\s+-C\s+("[^"$`\r\n]+"|'[^'\r\n]+'|[^\s"'`$;|&<>]+)\s+(grep|ls-files|diff|show|status|log)(?:\s+|$)/i);
@@ -415,7 +424,7 @@ function ehBuscaLivreSegura(ctx, perfil, cmd) {
     if (relativo(raiz, path.resolve(ctx.dir || raiz, pasta)) === null) return false;
   }
   const gitGrep = Boolean(gitC && gitC[2].toLowerCase() === 'grep') || /^git\s+grep\s+/i.test(baseCmd);
-  if (gitGrep && gitGrepAbrePrograma(baseCmd)) return false;
+  if (gitGrep && gitGrepAbrePrograma(baseCmd, bruto)) return false;
   const tokens = baseCmd.match(/"[^"]*"|'[^']*'|\S+/g) || [];
   for (let i = 1; i < tokens.length; i++) {
     const t = tokens[i].replace(/^["']|["']$/g, '');
@@ -444,8 +453,8 @@ const desaspar = (t) => (/^(['"])[\s\S]*\1$/.test(t) ? t.slice(1, -1) : t);
 
 // Perfis de escopo fechado (testador, programador, verificador, planejador) podem buscar por shell APENAS em arquivos
 // explícitos já permitidos na leitura da task (equivalente à ferramenta Grep quando a IA não a expõe, como no Antigravity CLI).
-function ehBuscaEscopadaSegura(ctx, perfil, cmd) {
-  if (temOpcaoPerigosa(cmd) || META.test(semSeguroBusca(cmd)) || comandoTocaSegredo(cmd)) return false;
+function ehBuscaEscopadaSegura(ctx, perfil, cmd, bruto) {
+  if (temOpcaoPerigosa(cmd, bruto) || META.test(semSeguroBusca(cmd)) || comandoTocaSegredo(cmd)) return false;
   // Aspas desbalanceadas (ou $ / ` dentro de aspas duplas) são recusadas.
   if (/["']/.test(cmd.replace(/'[^'\r\n]*'|"[^"$`\r\n]*"/g, ''))) return false;
   const tokens = cmd.match(/"[^"]*"|'[^']*'|\S+/g) || [];
@@ -574,6 +583,23 @@ function ehParteDoFormato(cmd, lista) {
     .some((c) => c.resto === meu.resto && meu.arquivos.every((a) => c.arquivos.includes(a)));
 }
 
+// "git diff --stat && git diff -- a.mjs": várias consultas somente-leitura juntas. Cada parte passa pelas mesmas travas de uma sozinha.
+// Aspa que engana, ou aberta, não divide: o "&&" poderia estar em outro lugar para o shell.
+function partesDeConsulta(bruto) {
+  if (ASPA_ENGANOSA.test(bruto)) return [bruto];
+  const semTexto = bruto.replace(/'[^'\r\n]*'|"[^"\r\n]*"/g, (s) => '_'.repeat(s.length));
+  if (/["']/.test(semTexto)) return [bruto];
+  const partes = [];
+  let ini = 0;
+  for (const m of semTexto.matchAll(/&&/g)) { partes.push(bruto.slice(ini, m.index).trim()); ini = m.index + 2; }
+  return [...partes, bruto.slice(ini).trim()];
+}
+
+// "node --test --test-name-pattern="x" a.test.mjs": o mesmo teste liberado, só com filtro de nome ou relatório embutido do Node.
+// Devolve o comando sem essas opções. As opções do Node só valem antes do arquivo, por isso não cabem como complemento no fim.
+const FILTRO_NODE_TEST = /^(node(?:\.exe)?\s+--test)((?:\s+--test-(?:name-pattern=(?:"[^"$`\r\n]*"|'[^'\r\n]*'|[\w.-]+)|reporter=(?:dot|spec|tap)))+)(?=\s)/;
+const semFiltroNodeTest = (cmd, bruto) => (ASPA_ENGANOSA.test(bruto) ? cmd : cmd.replace(FILTRO_NODE_TEST, '$1'));
+
 function rodar(ctx, perfil) {
   let { dir } = ctx;
   // "cd / Set-Location <pasta da task> &&/;" antes e "2>&1 | tail -20" (ou Select-Object -Last 20) depois não mudam o que é executado.
@@ -590,13 +616,17 @@ function rodar(ctx, perfil) {
   cmd = normal(cmd);
   const doKit = rodarKit(ctx, perfil, cmd, dir);
   if (doKit !== undefined) return doKit;
-  if (!aspaEscapadaEscondePipe(bruto) && (ehBuscaLivreSegura({ ...ctx, dir }, perfil, cmd) || ehBuscaEscopadaSegura({ ...ctx, dir }, perfil, cmd))) return null;
+  if (!aspaEscapadaEscondePipe(bruto) && partesDeConsulta(bruto).every((parte) => {
+    const c = normal(parte);
+    return ehBuscaLivreSegura({ ...ctx, dir }, perfil, c, parte) || ehBuscaEscopadaSegura({ ...ctx, dir }, perfil, c, parte);
+  })) return null;
+  cmd = semFiltroNodeTest(cmd, bruto);
   if ([...lista, ...inteiros].map(normal).some((c) => {
     if (cmd === c) return true;
     if (!cmd.startsWith(`${c} `)) return false;
     const resto = cmd.slice(c.length);
-    if (aspaEscapadaEscondePipe(bruto) || temOpcaoPerigosa(resto)) return false;
-    if (/^git\s(?:.*[\s"'])?grep[\s"']/i.test(cmd) && gitGrepAbrePrograma(cmd)) return false;
+    if (aspaEscapadaEscondePipe(bruto) || temOpcaoPerigosa(resto, bruto, /^git\s/i.test(cmd))) return false;
+    if (/^git\s(?:.*[\s"'])?grep[\s"']/i.test(cmd) && gitGrepAbrePrograma(cmd, bruto)) return false;
     return !META.test(EH_BUSCA.test(c) ? semLiteralBusca(resto) : resto);
   }) || ehParteDoFormato(cmd, lista.map(normal))) return null;
   if (COPIA.test(cmd)) return `${perfil.base}: ${SEM_COPIA}`;
@@ -619,7 +649,7 @@ function rodar(ctx, perfil) {
   const dicaKit = ctx.cli && cmd.startsWith(`${normal(ctx.cli)} `) && /^(ler|trocar|formato)(?:\s|$)/.test(cmd.slice(normal(ctx.cli).length + 1))
     ? ` Sintaxe válida do kit: ${ctx.cli} ler <arquivo> <início>-<fim> | ${ctx.cli} formato <arquivo...> (sem encadear com ;).`
     : '';
-  return `${perfil.base} só roda, um por vez e sem juntar com outro: ${lista.join(' | ') || 'nada (nenhum comando em .kit/config.json)'}.${dicaSaida}${dicaBusca}${dicaKit} Ler e editar arquivo é só pelas ferramentas dedicadas, mesmo que a sessão sugira o shell; ${dicaExtras}`;
+  return `${perfil.base} só roda, um por vez e sem juntar com outro: ${lista.join(' | ') || 'nada (nenhum comando em .kit/config.json)'}.${dicaSaida}${dicaBusca}${dicaKit} Ler e editar arquivo é só pelas ferramentas dedicadas${ctx.ia === 'ollama' ? ' (ler_arquivo, buscar_texto, editar_arquivo; não use cat nem grep)' : ''}, mesmo que a sessão sugira o shell; ${dicaExtras}`;
 }
 
 const BLOQUEADAS = {
