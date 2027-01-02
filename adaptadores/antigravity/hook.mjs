@@ -217,7 +217,7 @@ export function tratar(e) {
       const prompt = String(args.Prompt || '');
       const r = preparar({ cfg, agente, prompt, ia: 'antigravity', cli: comandoCli(), sessao: e.conversationId });
       if (r.negar) return negar(r.negar);
-      const modeloCfg = cfg.ias?.antigravity?.[papelDe(agente)];
+      const modeloCfg = r.modelo || cfg.ias?.antigravity?.[papelDe(agente)];
       const modeloPai = String(e.modelName || '').trim() || ultimoModeloDe(e.transcriptPath);
       const modeloSub = modeloSubagenteAntigravity(modeloCfg, modeloPai);
       const overwrite = {};

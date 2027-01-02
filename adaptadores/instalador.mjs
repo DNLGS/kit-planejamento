@@ -43,6 +43,9 @@ function shimsCli() {
   };
 }
 
+// Saída de comando que deu certo e passa disto vai para arquivo, e a conversa recebe só a prévia e o caminho (Claude Code 2.1.261+; o padrão dele é 30000).
+const SAIDA_MAXIMA = 12000;
+
 // Troca só as entradas do kit; o resto do settings.json fica como está. servidor: { porta, token } quando ligado.
 export function ajustarSettings(s, instalar, servidor = null) {
   const hooks = {};
@@ -63,6 +66,9 @@ export function ajustarSettings(s, instalar, servidor = null) {
   }
   const r = { ...s, hooks };
   if (!Object.keys(hooks).length) delete r.hooks;
+  // Valor escolhido pelo usuário vence, e fica quando o kit sai.
+  if (instalar) r.bashOutputMaxChars ??= SAIDA_MAXIMA;
+  else if (r.bashOutputMaxChars === SAIDA_MAXIMA) delete r.bashOutputMaxChars;
   return r;
 }
 

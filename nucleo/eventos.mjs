@@ -226,11 +226,11 @@ export function formatarPendentes(cfg, sessao) {
   return null;
 }
 
-// Monitor de pressão de contexto: sugere /compact entre tasks quando a sessão cruza o limiar de tokens.
+// Monitor de pressão de contexto: sugere conversa nova ou /compact entre tasks quando a sessão cruza o limiar de tokens.
 // Re-arma automaticamente se o contexto cair abaixo do limiar (após /compact).
 export function verificarPressaoContexto(cfg, { sessao, tokens }) {
   if (!cfg?.ativo || !sessao) return null;
-  const limiar = Number(cfg.limites?.alertaContexto ?? 150000);
+  const limiar = Number(cfg.limites?.alertaContexto ?? 100000);
   const passo = Math.max(10000, Number(cfg.limites?.intervaloAlertaContexto ?? 50000));
   const atual = Number(tokens || 0);
   if (!limiar || limiar <= 0 || !Number.isFinite(atual) || atual <= 0) return null;
@@ -249,7 +249,7 @@ export function verificarPressaoContexto(cfg, { sessao, tokens }) {
   atualizar(cfg.principal, (e) => {
     (e.contextoAviso ||= {})[sessao] = atual;
   });
-  return `Contexto alto (~${Math.round(atual / 1000)}k tokens). Ao concluir a task ou etapa atual (não no meio de uma edição), use /compact para manter precisão e velocidade.`;
+  return `Contexto alto (~${Math.round(atual / 1000)}k tokens): cada resposta relê tudo isso. Ao concluir a task ou etapa atual (não no meio de uma edição), diga ao usuário: próxima task é outro assunto → conversa nova (/kit-executar T-xxx); mesmo assunto → /compact.`;
 }
 
 // Vazio para quem não usa o Ollama.

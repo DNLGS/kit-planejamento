@@ -2,7 +2,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { mesmo } from '../../nucleo/caminhos.mjs';
-import { lerConfig } from '../../nucleo/config.mjs';
+import { lerConfig, lerModelo } from '../../nucleo/config.mjs';
 import { somarUso } from '../../nucleo/custo.mjs';
 import { encerrar, preparar, vincular } from '../../nucleo/despacho.mjs';
 import { lerEstado } from '../../nucleo/estado.mjs';
@@ -19,6 +19,13 @@ const ACAO = {
 };
 const acaoDe = (t) => ACAO[t] || (t.startsWith('mcp__') ? 'mcp' : 'outra');
 const ehEdicao = (t) => ['editar', 'criar'].includes(acaoDe(t));
+
+// A ferramenta Agent só aceita o apelido do modelo ("sonnet"), não o nome completo.
+function modeloDoAgente(valor) {
+  const m = lerModelo(valor);
+  const model = m?.modelo.match(/haiku|sonnet|opus|fable/)?.[0];
+  return model ? { model, ...(m.esforco && { effort: m.esforco }) } : {};
+}
 
 // O pedido do subagente está na transcrição dele; a marca [kit:...] diz qual é o despacho.
 function transcricaoDe(e) {
@@ -170,7 +177,7 @@ export function tratar(e, { projeto } = {}) {
     const negar = (m) => saida({ permissionDecision: 'deny', permissionDecisionReason: `[kit] ${m}` });
     if (!sub && acao === 'delegar' && cfg.ativo) {
       const r = preparar({ cfg, agente: t.subagent_type || 'general-purpose', prompt: t.prompt, ia: 'claude', cli: comandoCli(), sessao: e.session_id });
-      return r.negar ? negar(r.negar) : r.prompt === t.prompt ? null : saida({ permissionDecision: 'allow', updatedInput: { ...t, prompt: r.prompt } });
+      return r.negar ? negar(r.negar) : r.prompt === t.prompt ? null : saida({ permissionDecision: 'allow', updatedInput: { ...t, prompt: r.prompt, ...modeloDoAgente(r.modelo) } });
     }
     const v = sub && cfg.ativo ? achar(cfg, e) : null;
     const caminho = t.file_path || t.notebook_path || t.path;

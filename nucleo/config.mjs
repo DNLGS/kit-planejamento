@@ -8,7 +8,7 @@ export const CASA = () => process.env.KIT_CASA || os.homedir();
 export const INSTALADO = () => path.join(CASA(), '.kit-agentes');
 
 export const PAPEIS_SEM_LLM = ['verificar', 'construir'];
-export const PAPEIS = ['orquestrar', 'planejar', 'ler', 'testar', 'programar', 'programar.forte', 'revisar', 'anotar'];
+export const PAPEIS = ['orquestrar', 'planejar', 'ler', 'testar', 'programar', 'programar.forte', 'revisar', 'revisar.leve', 'anotar'];
 
 export const PADRAO = {
   docsDir: 'docs',
@@ -65,9 +65,9 @@ export const PADRAO = {
     guiaLinguagem: true,
   },
   // minutosPorSessao: cada sessão do rodar e da autocorreção é encerrada ao passar disso (0 = sem limite).
-  // alertaContexto: avisa o orquestrador para usar /compact entre tasks quando a sessão passa desse total de tokens (0 = desligado).
+  // alertaContexto: avisa o orquestrador para abrir conversa nova ou usar /compact entre tasks quando a sessão passa desse total de tokens (0 = desligado).
   // pacoteNuvem: teto maior na nuvem para pré-injetar código real de LER/ARQ e cortar round-trips de leitura.
-  limites: { linhasPorLeitura: 800, linhasPorTask: 3000, linhasLeitor: 6000, pacote: 8000, pacoteNuvem: 32000, maxLinhasPreInjecao: 200, maxAcoesRevisor: 0, kbLeituraOrquestrador: 60, rodadas: 3, maxDelegacoesPorTask: 6, maxTestadorPorTask: 2, maxRevisorPorTask: 3, paralelo: 4, fila: 10, minutosPorSessao: 180, minutosTotaisRodar: 0, custoMaximoRodar: 0, alertaContexto: 150000, intervaloAlertaContexto: 50000 },
+  limites: { linhasPorLeitura: 800, linhasPorTask: 3000, linhasLeitor: 6000, pacote: 8000, pacoteNuvem: 32000, maxLinhasPreInjecao: 200, maxAcoesRevisor: 0, kbLeituraOrquestrador: 60, rodadas: 3, maxDelegacoesPorTask: 6, maxTestadorPorTask: 2, maxRevisorPorTask: 3, paralelo: 4, fila: 10, minutosPorSessao: 180, minutosTotaisRodar: 0, custoMaximoRodar: 0, alertaContexto: 100000, intervaloAlertaContexto: 50000 },
   // Pipeline adaptativo por risco: 'padrao' (TDD integrado + checar-diff em RISCO baixo) | 'rapido' | 'rigoroso' (fluxo completo em todas as tasks).
   execucao: {
     perfil: 'padrao',

@@ -163,6 +163,11 @@ export const revisaoDispensavel = (t, cfg = null) => {
   return !ehRiscoAlto(t);
 };
 
+// Revisão que aceita o modelo leve (papel "revisar.leve"): fora de fiscal, dinheiro e segurança, ou task já revisada, em que falta só conferir a correção.
+const RISCO_REVISAO_FORTE = /fiscal|dinheiro|seguran[cç]a/i;
+export const revisaoLeve = (tasks, estado) => tasks.length > 0
+  && tasks.every((t) => Boolean(estado?.vereditos?.[t.id]?.revisor) || !RISCO_REVISAO_FORTE.test(t.campos?.RISCO || ''));
+
 export const sobrepoe = (a, b) => a.escrita.some((x) => b.escrita.some((y) => casa(x.caminho, y.caminho) || casa(y.caminho, x.caminho)));
 
 // Próximas executáveis: dependências prontas e sem arquivo em comum entre elas.

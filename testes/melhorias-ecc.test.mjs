@@ -203,6 +203,16 @@ test('eventos + adaptadores: monitor de pressão de contexto sugere /compact por
   assert.match(resCl?.hookSpecificOutput?.additionalContext || '', /\/compact/);
 });
 
+test('eventos: sem config, o aviso de contexto sai em 100 mil tokens e sugere conversa nova', (t) => {
+  const p = projeto();
+  t.after(p.fim);
+  assert.equal(verificarPressaoContexto(p.cfg, { sessao: 's1', tokens: 99000 }), null);
+  const aviso = verificarPressaoContexto(p.cfg, { sessao: 's1', tokens: 100000 });
+  assert.match(aviso, /100k tokens/);
+  assert.match(aviso, /conversa nova/);
+  assert.match(aviso, /\/compact/);
+});
+
 test('analisar: exibe horário de instalação no fuso local em vez de UTC cru', (t) => {
   const casa = fs.mkdtempSync(path.join(os.tmpdir(), 'kit-tz-'));
   const antesCasa = process.env.KIT_CASA;
