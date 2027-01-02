@@ -17,3 +17,4 @@
 | 2027-01 | [escriba-conferido](2027-01-escriba-conferido.md) | T-031, T-032 |
 | 2027-01 | [2027-01-02-aliviar-nuvem](2027-01-02-aliviar-nuvem.md) | T-033, T-034, T-035 |
 | 2027-01 | [2027-01-02-conversa-menor](2027-01-02-conversa-menor.md) | T-036, T-037 |
+| 2027-01 | [caixa-melhorias](2027-01-caixa-melhorias.md) | T-038 |

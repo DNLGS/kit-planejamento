@@ -530,7 +530,7 @@ export function montar({ cfg, ia, agente, task, tasks = null, worktree, liberado
     const comandos = Object.entries(cfg.comandos).filter(([, v]) => v).map(([k, v]) => `${k}: ${v}`).join(' · ');
     fixos.push(`docsDir: ${cfg.docsDir}\nPRÓXIMO ID: ${proximoId(cfg)}\nCOMANDOS DO PROJETO: ${comandos || 'nenhum'}`);
     const cheios = quaseCheios(cfg);
-    if (cheios.length) fixos.push(`PERTO DO LIMITE de ${MAX_LINHAS_MD} linhas: ${cheios.join(' · ')}. Vai acrescentar em um deles → antes, divida: índice curto no arquivo e partes em subpasta de mesmo nome, sem perder conteúdo.`);
+    if (cheios.length) fixos.push(`PERTO DO LIMITE de ${MAX_LINHAS_MD} linhas: ${cheios.join(' · ')}. Vai acrescentar em um deles → antes, divida: índice curto no arquivo e partes em subpasta de mesmo nome, sem perder conteúdo. Pedido só permite mexer no próprio arquivo → não divida; devolva FALTA: <arquivo> passa do limite — <motivo>.`);
     if (modelo) fixos.push(ler(path.join(MODELOS, `${modelo}.md`)).trim());
     const indice = indiceDocs(cfg);
     if (indice) fixos.push(`# ÍNDICE DOS DOCUMENTOS GRANDES (seção e linhas; abra só a faixa que precisa)\n${indice}`);

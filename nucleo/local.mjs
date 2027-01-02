@@ -1554,9 +1554,10 @@ const usoRemoto = (ex) => (ex.destinoAtivo?.remoto && (ex.promptTokens || ex.eva
 // O agente local não é cobrado (a execução acabou), mas o que o fez falhar vai para a caixa sem depender de alguém anotar.
 function anotarExecucao(ex, resposta) {
   const alvo = [ex.task?.id, ex.modeloAtivo].filter(Boolean).join(' ');
-  const anotar = (texto) => registrar(ex.cfg, { tipo: 'vigia', texto, alvo, ia: 'ollama', agente: ex.nomeAgente });
+  const anotar = (texto, motivo = '') => registrar(ex.cfg, { tipo: 'vigia', texto, alvo: [alvo, motivo].filter(Boolean).join(' · '), ia: 'ollama', agente: ex.nomeAgente });
   if (ex.cortes) anotar('resposta do modelo local cortada no teto de tokens');
-  if (ex.task && ['teste', 'codigo'].includes(ex.perfil.escreve) && /^\W*FALTA\b/m.test(resposta) && !alterados(ex.ctx).length) anotar('agente local terminou sem gravar nada');
+  const falta = resposta.match(/^\W*FALTA\b.*/m)?.[0].trim();
+  if (ex.task && ['teste', 'codigo'].includes(ex.perfil.escreve) && falta && !alterados(ex.ctx).length) anotar('agente local terminou sem gravar nada', falta);
 }
 
 const capturarArquivos = (ctx) => new Map([...ctx.originais.keys()].map((abs) => [abs, lerSeHouver(abs)]));

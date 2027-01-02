@@ -176,3 +176,13 @@ test('listarMelhorias marca anteriorInstalacao conforme data em instalado.json',
   assert.equal(antes?.anteriorInstalacao, true);
   assert.equal(depois?.anteriorInstalacao, false);
 });
+
+test('recusa de shell: a chave separa por programa e ignora o cd da frente', () => {
+  limparCaixa();
+  const cfg = cfgDe('proj-a');
+  const texto = 'programador só roda, um por vez e sem juntar com outro: npm test';
+  for (const alvo of ['type package.json', 'cd "E:\\a b\\c" && type .prettierrc', 'wsl docker run x']) {
+    registrar(cfg, { tipo: 'bloqueio', texto, alvo });
+  }
+  assert.deepEqual(listarMelhorias().map((g) => g.vezes).sort(), [1, 2]);
+});
