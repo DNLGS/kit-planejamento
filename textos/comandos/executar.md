@@ -28,13 +28,13 @@ Task de exclusão, instalação de lib ou comando fora do kit: você faz. Só pe
 
 ## POR LOTE (1 único comando composto)
 4. PRONTO pede formatador do projeto inteiro (`npm run format`) → antes de fechar, rode você o formatador só nos arquivos de ARQ; agente não roda.
-   Rode `{{KIT}} fechar <T-011 ...> [--commit "<mensagem>"] [--publicar "<título do PR>"] [--cobertura] [--sem-commits]` (um único passo determinístico sem LLM):
+   Rode `{{KIT}} fechar <T-011 ...> [--commit "<mensagem>"] [--publicar "<título do PR>"] [--cobertura] [--sem-commits]` (um único passo determinístico sem LLM). `fechar`, `testar`, `autocorrigir` e `local <agente>` podem passar de 10 min: rode em segundo plano e espere terminar (Claude Code: `run_in_background: true`, `timeout: 7200000`); em primeiro plano o shell corta no meio:
    - integra worktrees do lote, roda `checar-diff`, `compilar` (reaproveitando prova fresca), `verificar` (reaproveitando suíte fresca), `concluir`, `aprendizados processar`, `arquivar` (se 100% concluído) e, com `--commit`/`--publicar`, faz stage explícito só de `ARQ` + `docsDir`, commita e publica PR.
    - Se devolver `PRECISA REVISOR LLM`, delegue 1 único `revisor` para as tasks indicadas e repita `{{KIT}} fechar`.
    - Se devolver `FORMATAR:`, rode o formatador nos arquivos indicados e repita `{{KIT}} fechar`.
    - Se build ou suíte reprovarem → passo 2 e repita `{{KIT}} fechar`.
    - Se `aprendizados` reportar itens restantes para o `escriba`, use o que a linha indicar (`{{KIT}} local escriba "organize a fila"` com `anotar` no agente local; senão, o agente `escriba`) e aprove com `{{KIT}} aprendizados aprovar ...`; se não sobrar nada, siga.
-5. Se `fechar` indicar próximas tasks no ALVO, siga para o próximo lote. PR só no fim, um para todo o ALVO.
+5. Se `fechar` indicar próximas tasks no ALVO, siga para o próximo lote. PR só no fim, um para todo o ALVO. Se o kit avisou de contexto alto, não siga na mesma conversa: informe o que falta e indique abrir uma nova com `/kit-executar`.
 
 ## FECHAR E COMMITAR (assim que o ALVO ficar pronto)
 8. APRENDIZADOS
