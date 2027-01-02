@@ -12,6 +12,7 @@ import { lerEstado } from '../nucleo/estado.mjs';
 import { ajustarLocal } from '../nucleo/local.mjs';
 import { pastas } from '../nucleo/obsidian.mjs';
 import { procurarDireto } from '../nucleo/procurar.mjs';
+import { checarDiff } from '../nucleo/revisao-rapida.mjs';
 import { executarBuildDireto, executarVerificacaoDireta } from '../nucleo/verificar.mjs';
 import { projeto } from './apoio.mjs';
 
@@ -295,4 +296,21 @@ test('escriba no Antigravity: aceita linha em branco/###/negrito, persiste no St
   });
   assert.equal(filaEmUso(p.raiz), false);
   assert.equal(lerPendentes(p.cfg).length, 2);
+});
+
+test('checarDiff: comentário SQL removido ("-- x") e linha "++ x" contam como conteúdo', (t) => {
+  const p = projeto({
+    git: true,
+    arquivos: {
+      '.env': null,
+      'docs/planos/sql.md': '# SQL\n\n### T-070: Mudar sql\n- [ ] Concluída\n- TIPO: api · DEP: nenhuma · RISCO: baixo\n- OBJ: mudar\n- LIB: nenhuma\n- ARQ: src/a.sql · src/novo.sql (novo)\n- LER: src/cte.mjs\n- FAZER: 1) mudar\n- TESTES: nenhum\n- NUNCA: nada\n- PRONTO: ok\n',
+      'src/a.sql': '-- a/velho\nselect 1;\n',
+    },
+  });
+  t.after(p.fim);
+  fs.writeFileSync(path.join(p.raiz, 'src/a.sql'), '++ b/novo\nselect 1;\n');
+  fs.writeFileSync(path.join(p.raiz, 'src/novo.sql'), '++ linha\nselect 2;');
+  const r = checarDiff(p.cfg, { taskId: 'T-070', gravarEstado: false });
+  assert.equal(r.linhasRemovidas, 1, r.texto);
+  assert.equal(r.linhasAdicionadas, 3, r.texto);
 });

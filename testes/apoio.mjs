@@ -8,6 +8,8 @@ import { lerConfig, normalizar } from '../nucleo/config.mjs';
 // Casa e vault temporários: teste nunca lê nem grava no Obsidian de verdade.
 const CASA_TESTE = fs.mkdtempSync(path.join(os.tmpdir(), 'kit-casa-'));
 process.env.KIT_CASA = CASA_TESTE;
+// A suíte também roda dentro do hook de Stop, que tem o projeto da sessão aqui: o hook testado leria ele, não o projeto temporário.
+delete process.env.CLAUDE_PROJECT_DIR;
 // Nem sai para a internet: quem testa a pesquisa passa um fetch de mentira.
 process.env.KIT_SEM_INTERNET = '1';
 // O build deixa a saída no TEMP: aqui ela some junto com a casa.

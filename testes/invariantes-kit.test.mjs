@@ -69,10 +69,7 @@ test('prompt x trava: todo comando de consulta que o pacote anuncia é aceito', 
       const pacote = montar({ cfg: p.cfg, ia: 'claude', agente: nome, task: acharTask(p.cfg, 'T-012'), cli: CLI });
       const linha = pacote.match(/^busca: .*$/m)?.[0];
       assert.ok(linha, `${nome}: pacote sem a linha de busca`);
-      const comandos = linha.replace(/\s*\((?:ou|projeto).*$/, '').split(' · ').map((x) => preencher(x.replace(/^[^:]+: /, '')))
-        // DEFEITO CONHECIDO (caixa de melhorias): sem git e sem rg no Linux, pacote.mjs anuncia "find . -maxdepth 4" e BUSCA_SHELL recusa.
-        // Corrigido o pacote, tire este filtro. Não é todo/skip porque o relatório JUnit do kit conta os dois como falha/incompleto.
-        .filter((c) => !c.startsWith('find '));
+      const comandos = linha.replace(/\s*\((?:ou|projeto).*$/, '').split(' · ').map((x) => preencher(x.replace(/^[^:]+: /, '')));
       assert.ok(comandos.length, linha);
       for (const c of comandos) {
         assert.match(c, COMANDO_DOCUMENTADO, linha);

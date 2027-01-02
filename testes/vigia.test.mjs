@@ -287,6 +287,7 @@ test('agente local: ferramenta sem parâmetro devolve o formato certo, e faixa g
   assert.match(ferramentas, /mostrei 1-300 de 900 linhas[\s\S]*inicio=301/);
   assert.doesNotMatch(ferramentas, /Leia por faixa de até/);
   assert.ok(p.vigia().includes('agente local terminou sem gravar nada'));
+  assert.ok(listarMelhorias().some((g) => g.tipo === 'vigia' && g.alvo.includes('FALTA: contrato — não entendi')));
 });
 
 test('agente local: comando roda sem o "| tail", para a falha não virar sucesso, e repetido sem gravar é recusado', async (t) => {

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
@@ -309,4 +310,24 @@ test('worktree relida inteira, sem edição no checkout principal: integrar acei
   assert.match(integrar(p.cfg, 'T-001', { sessao: 's' }), /T-001 integrada/);
   // O autocrlf da máquina pode trocar o fim de linha no cherry-pick.
   assert.match(fs.readFileSync(path.join(p.raiz, 'src/a.mjs'), 'utf8'), /^export const a = 2;\r?\n$/);
+});
+
+test('sessão em .claude/worktrees: ARQ também editado no checkout principal durante a revisão, aprovação vence', (t) => {
+  const { p, wt } = worktreeReprovadaEEditada(t);
+  const sessao = path.join(p.raiz, '.claude/worktrees/x');
+  fs.mkdirSync(sessao, { recursive: true });
+  fs.cpSync(path.join(p.raiz, 'docs'), path.join(sessao, 'docs'), { recursive: true });
+  editar(p, 'src/a.mjs', 'export const a = 3;\n');
+  ler(p, 'src/a.mjs', { raiz: wt });
+  encerrar({ ...p.cfg, raiz: sessao }, 'rev-1', APROVADO);
+  assert.throws(() => integrar(p.cfg, 'T-001', { sessao: 's' }), VENCIDA);
+});
+
+test('revisor de task já commitada recebe SEM DIFF, não REPROVADO', (t) => {
+  const p = comTask(t);
+  execFileSync('git', ['-C', p.raiz, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', 'outro trabalho'], { windowsHide: true });
+  const prep = delegarRevisor(p);
+  assert.equal(prep.negar, undefined);
+  assert.match(prep.prompt, /SEM DIFF: nenhuma alteração encontrada para T-001/);
+  assert.doesNotMatch(prep.prompt, /VEREDITO: REPROVADO \(corrija/);
 });

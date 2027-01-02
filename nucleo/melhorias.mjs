@@ -145,10 +145,17 @@ function jaccardSugestao(a, b) {
   return inter / (ta.size + tb.size - inter);
 }
 // O mesmo problema em arquivo, task ou projeto diferente conta como um só. Sugestão normaliza acento e pontuação.
-const molde = (x) => (x.tipo === 'sugestao' ? normalizarSugestao(x.texto)
-  : x.texto
-    .replace(/(só roda, um por vez e sem juntar com outro:)\s*[\s\S]*/i, '$1 <comandos>')
-    .replace(/"[^"]*"/g, '"…"').replace(/\S*[\\/]\S*|[^\s:]*\.[A-Za-z]\w*/g, '…').replace(/\d+/g, 'N').replace(/N-N(?: ou N-N)+/g, 'N-N'));
+// Programa do comando recusado, sem o "cd" da frente: recusa de "sed" não é a mesma de "type".
+const CD_NA_FRENTE = /^\s*cd\s+(?:\/d\s+)?(?:"[^"]*"|'[^']*'|\S+)\s*(?:&&|;)\s*/i;
+const programaDe = (alvo) => String(alvo || '').replace(CD_NA_FRENTE, '').split(/\s+/)[0].replace(/^.*[\\/]/, '').toLowerCase();
+const RECUSA_SHELL = /(só roda, um por vez e sem juntar com outro:)\s*[\s\S]*/i;
+const molde = (x) => {
+  if (x.tipo === 'sugestao') return normalizarSugestao(x.texto);
+  const base = x.texto
+    .replace(RECUSA_SHELL, '$1 <comandos>')
+    .replace(/"[^"]*"/g, '"…"').replace(/\S*[\\/]\S*|[^\s:]*\.[A-Za-z]\w*/g, '…').replace(/\d+/g, 'N').replace(/N-N(?: ou N-N)+/g, 'N-N');
+  return RECUSA_SHELL.test(x.texto) ? `${base} [${programaDe(x.alvo)}]` : base;
+};
 const chaveDe = (x) => createHash('sha1').update(`${x.tipo}|${molde(x)}`).digest('hex').slice(0, 6);
 
 const lerLinhas = () => (fs.existsSync(arquivo()) ? fs.readFileSync(arquivo(), 'utf8').split('\n') : []).flatMap((linha) => {

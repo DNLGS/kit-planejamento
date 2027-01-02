@@ -83,6 +83,9 @@ test('índice: depois de cada mudança, a resposta é a mesma de uma busca sem �
 
 test('índice: arquivo recém-escrito não é dado como conferido', (t) => {
   const p = usar(t);
+  // Data à frente do relógio: continua "recente" mesmo que a máquina demore entre as duas buscas.
+  const logo = new Date(Date.now() + 3600e3);
+  fs.utimesSync(p.em('src/frete.mjs'), logo, logo);
   const lidos = contarLeituras(t);
   buscar(p.cfg);
   lidos.codigo();

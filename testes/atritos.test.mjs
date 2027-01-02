@@ -51,6 +51,7 @@ test('pacote: avisa o planejador do documento perto do limite e diz qual pasta v
   const pacote = (agente, extra) => montar({ cfg: p.cfg, ia: 'claude', agente, cli: 'kit', ...extra });
   const texto = pacote('planejador');
   assert.match(texto, /PERTO DO LIMITE de 400 linhas: docs\/SPEC\.md \(400\)\. .*divida/);
+  assert.match(texto, /só permite mexer no próprio arquivo.*FALTA/);
   assert.doesNotMatch(texto, /PLAN\.md \(|velho\.md/);
   assert.match(pacote('verificador', { task: acharTask(p.cfg, 'T-012') }), /Rode na raiz: cd ".*" && <comando> \(vale esta pasta, mesmo que o ambiente mostre uma worktree/);
   fs.writeFileSync(path.join(p.raiz, 'docs/SPEC.md'), linhas(100));

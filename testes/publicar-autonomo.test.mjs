@@ -605,3 +605,32 @@ test('planejador.md: documenta o critério objetivo de cada RISCO', () => {
   assert.ok(/dados\W[^\n]*(apenas|só|somente)[^\n]*migração[^\n]*(perda|corrupção)/i.test(texto), 'falta: dados apenas para persistência crítica, migração ou perda');
   assert.ok(/fiscal\W+dinheiro\W+(ou |e )?\W*seguranca\W[^\n]*(apenas|só|somente)[^\n]*(cálculo|financeir)[^\n]*(autenticação|permissão|travas)/i.test(texto), 'falta: fiscal/dinheiro/seguranca apenas para cálculo ou autenticação/permissão/travas');
 });
+
+const comSha = (sha) => statusGlab(['success'], 'success').replace('Pipeline state:', 'SHA: ' + sha + '\nPipeline state:');
+
+test('publicar gitlab: pipeline aprovado de um commit anterior não libera o merge', (t) => {
+  let antigo = '';
+  const r = comGitlab(t, {}, () => comSha(antigo));
+  r.commit('src/a.mjs', '1');
+  antigo = r.cabeca();
+  r.commit('src/a.mjs', '2');
+  assert.throws(() => r.ir(), /pipeline do último commit não apareceu/);
+  semMerge(r);
+});
+
+test('publicar gitlab: espera o pipeline do commit novo nascer e aí faz o merge', (t) => {
+  let antigo = '';
+  let vez = 0;
+  const r = comGitlab(t, {}, () => comSha(vez++ ? r.cabeca() : antigo));
+  r.commit('src/a.mjs', '1');
+  antigo = r.cabeca();
+  r.commit('src/a.mjs', '2');
+  assert.match(r.ir(), /MR com merge em main/);
+  assert.ok(vez > 1);
+});
+
+test('publicar gitlab: SHA desconhecido (merge testado pelo GitLab) continua valendo', (t) => {
+  const r = comGitlab(t, {}, () => comSha('a'.repeat(40)));
+  r.commit('src/a.mjs', '1');
+  assert.match(r.ir(), /MR com merge em main/);
+});

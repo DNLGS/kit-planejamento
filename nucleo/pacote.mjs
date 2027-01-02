@@ -530,7 +530,7 @@ export function montar({ cfg, ia, agente, task, tasks = null, worktree, liberado
     const comandos = Object.entries(cfg.comandos).filter(([, v]) => v).map(([k, v]) => `${k}: ${v}`).join(' · ');
     fixos.push(`docsDir: ${cfg.docsDir}\nPRÓXIMO ID: ${proximoId(cfg)}\nCOMANDOS DO PROJETO: ${comandos || 'nenhum'}`);
     const cheios = quaseCheios(cfg);
-    if (cheios.length) fixos.push(`PERTO DO LIMITE de ${MAX_LINHAS_MD} linhas: ${cheios.join(' · ')}. Vai acrescentar em um deles → antes, divida: índice curto no arquivo e partes em subpasta de mesmo nome, sem perder conteúdo.`);
+    if (cheios.length) fixos.push(`PERTO DO LIMITE de ${MAX_LINHAS_MD} linhas: ${cheios.join(' · ')}. Vai acrescentar em um deles → antes, divida: índice curto no arquivo e partes em subpasta de mesmo nome, sem perder conteúdo. Pedido só permite mexer no próprio arquivo → não divida; devolva FALTA: <arquivo> passa do limite — <motivo>.`);
     if (modelo) fixos.push(ler(path.join(MODELOS, `${modelo}.md`)).trim());
     const indice = indiceDocs(cfg);
     if (indice) fixos.push(`# ÍNDICE DOS DOCUMENTOS GRANDES (seção e linhas; abra só a faixa que precisa)\n${indice}`);
@@ -562,7 +562,7 @@ export function montar({ cfg, ia, agente, task, tasks = null, worktree, liberado
       comandos.push(`busca: Select-String -Path "*.ext" -Pattern "A|B" · listar arquivos: Get-ChildItem -Recurse -Name${extras} (projeto sem git; não use git grep${usaRg ? '' : ' nem rg'}; sem ;, |, $ ou subexpressões)`);
     } else {
       const exemploBusca = usaRg ? 'rg -n "<termo>"' : 'grep -rn "<termo>" .';
-      const exemploLista = usaRg ? 'rg --files' : 'find . -maxdepth 4';
+      const exemploLista = usaRg ? 'rg --files' : 'grep -rlI --exclude-dir=node_modules --exclude-dir=.git "" .';
       comandos.push(`busca: ${exemploBusca} · listar arquivos: ${exemploLista} (projeto sem git; sem ;, |, $ ou subexpressões)`);
     }
   }
@@ -578,6 +578,7 @@ export function montar({ cfg, ia, agente, task, tasks = null, worktree, liberado
   if (build && !build.preservar) comandos.push(`"build" já roda ${build.comando}: não rode à parte, mesmo que o pedido ou PRONTO cite.`);
   // Sem isto o agente filtra a saída com grep, é barrado e perde uma rodada.
   if (comandosDaTask && perfil.shell.length) comandos.push(dicaSaidaLonga(ia));
+  if (perfil.shell.length && comandos.some((c) => /: node --test\s/.test(c))) comandos.push('Ver uma falha só: o mesmo "node --test", com --test-name-pattern="<nome>" antes do arquivo (também aceita --test-reporter=dot).');
   // PRONTO de task antiga pode citar o formatador do projeto inteiro: sem este aviso, o agente tenta ou reclama que falta o comando.
   if (perfil.shell.length) {
     for (const c of comandosDoPronto(task).livres.filter((x) => ehFormatadorEmMassa(x, cfg))) comandos.push(`"${c}" em PRONTO formata o projeto inteiro: não rode nem devolva FALTA; é do orquestrador.`);

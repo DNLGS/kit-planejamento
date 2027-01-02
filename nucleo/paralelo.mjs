@@ -161,23 +161,36 @@ export function integrar(cfg, id, { forcar = '', sessao } = {}) {
     try { pendente = Boolean(git(cfg.principal, 'rev-parse', '-q', '--verify', ref)); } catch { /* não há operação pendente */ }
     if (pendente) throw new Error(`${id}: há operação git pendente (${ref}) no checkout principal. Conclua ou aborte antes de integrar`);
   }
-  const commits = git(cfg.principal, 'rev-list', '--reverse', `HEAD..${branch(id)}`).split('\n').filter(Boolean);
+  const commits = git(cfg.principal, 'rev-list', '--reverse', '--parents', `HEAD..${branch(id)}`).split('\n').filter(Boolean).map((l) => l.split(' '));
   if (!commits.length) throw new Error(`${id}: nada para integrar`);
+  const antes = git(cfg.principal, 'rev-parse', 'HEAD');
+  const base = git(cfg.principal, 'merge-base', 'HEAD', branch(id));
+  const mudou = git(cfg.principal, 'diff', '--name-only', '--no-renames', '-z', base, branch(id)).split('\0').filter(Boolean);
+  if (!mudou.length) throw new Error(`${id}: nada para integrar`);
+  // Integração anterior que só não conseguiu apagar a pasta: o conteúdo já está aqui, e repetir daria commit vazio.
+  const diferem = new Set(git(cfg.principal, 'diff', '--name-only', '--no-renames', '-z', 'HEAD', branch(id)).split('\0'));
+  const jaEntrou = !mudou.some((f) => diferem.has(f));
   try {
     const ident = (() => {
       try { git(cfg.principal, 'var', 'GIT_COMMITTER_IDENT'); git(cfg.principal, 'var', 'GIT_AUTHOR_IDENT'); return []; }
       catch { return ['-c', 'user.name=kit-agentes', '-c', 'user.email=kit-agentes@localhost']; }
     })();
-    git(cfg.principal, ...ident, 'cherry-pick', ...commits);
+    // Vários commits, ou merge da base no meio: entra só o resultado, num commit único. Um a um, o merge e o que já está aqui dariam conflito.
+    const [sha, ...pais] = commits[0];
+    const unico = commits.length === 1 && pais.length === 1 ? sha
+      : git(cfg.principal, ...ident, 'commit-tree', `${branch(id)}^{tree}`, '-p', base, '-m', `${id}: ${t.titulo}`);
+    if (!jaEntrou) git(cfg.principal, ...ident, 'cherry-pick', unico);
   } catch (e) {
     try { git(cfg.principal, 'cherry-pick', '--abort'); } catch { /* não chegou a começar */ }
     throw new Error(`${id} não integrada, nada foi alterado no checkout. ${e.message}`);
   }
   // O código mudou no checkout principal sem passar pelas ferramentas de edição: falta testar tudo junto.
   // A revisão desta task já viu o código; a das outras que dividem o arquivo, não. Forçada sem revisão ou direta: ninguém viu.
-  for (const f of git(cfg.principal, 'diff', '--name-only', `HEAD~${commits.length}`, 'HEAD').split('\n').filter(Boolean)) registrarEdicao(cfg, path.join(cfg.principal, f), sessao, { revisadaEm: semRevisao || direta(t) ? '' : id });
-  remover(cfg, id, true);
-  return `${id} integrada em ${git(cfg.principal, 'rev-parse', '--short', 'HEAD')}${semRevisao ? ` (forçada: ${forcar})` : ''}. Falta rodar a suíte com tudo junto`;
+  for (const f of git(cfg.principal, 'diff', '--name-only', antes, 'HEAD').split('\n').filter(Boolean)) registrarEdicao(cfg, path.join(cfg.principal, f), sessao, { revisadaEm: semRevisao || direta(t) ? '' : id });
+  let aviso = '';
+  // O commit já entrou: pasta presa por outro programa não pode virar erro de integração.
+  try { remover(cfg, id, true); } catch (e) { aviso = `. AVISO: a worktree não foi removida (${e.message}). Feche o que usa ${destino} e rode worktree descartar ${id}`; }
+  return `${id} ${jaEntrou ? 'já estava integrada' : 'integrada'} em ${git(cfg.principal, 'rev-parse', '--short', 'HEAD')}${semRevisao ? ` (forçada: ${forcar})` : ''}. Falta rodar a suíte com tudo junto${aviso}`;
 }
 
 // O que mudou na worktree, para o orquestrador conferir sem sair da pasta dele.
