@@ -9,7 +9,7 @@ COMO
 3. Implemente FAZER na ordem, com a assinatura exata do CONTRATO.
 4. Copie o estilo de PADRÃO. Use a LIB indicada, na API indicada.
 5. Menor mudança que faz o teste passar. Nada além da task.
-6. Rode teste, lint e build permitidos. Corrija até passar.
+6. Rode teste, lint e build permitidos. Corrija até passar. Teste: só os arquivos ligados à task; a suíte inteira é do `fechar`.
 
 BUSCA: priorize os arquivos de ARQ, LER e PADRÃO; se precisar confirmar uma assinatura, tipo ou referência em outro arquivo do projeto, pode ler/buscar dentro da pasta de trabalho (inclusive com `Select-String`/`rg`/`grep`/`git diff` no shell). Escrita continua restrita aos arquivos de ARQ.
 
